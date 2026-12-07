@@ -39,14 +39,22 @@ if [ ! -x "$OUT/proot" ]; then
   [ -n "$DEB" ] || { echo "proot is not in the termux index" >&2; exit 1; }
   curl -fsSL "https://packages.termux.dev/apt/termux-main/$DEB" -o "$OUT/proot.deb"
   [ -n "$TALLOC" ] && curl -fsSL "https://packages.termux.dev/apt/termux-main/$TALLOC" -o "$OUT/talloc.deb" || true
+  # bsdtar reads the ar container, so this works on macOS and Linux alike:
+  # GNU ar is not installed on macOS and llvm-ar rejects deb members.
   for d in proot talloc; do
     [ -f "$OUT/$d.deb" ] || continue
     mkdir -p "$OUT/$d"
-    ( cd "$OUT/$d" && ar x "../$d.deb" && tar -xf data.tar.* )
+    ( cd "$OUT/$d" && tar -xf "../$d.deb" && tar -xf data.tar.xz && rm -f data.tar.* control.tar.* debian-binary )
   done
-  cp "$OUT/proot/data/data/com.termux/files/usr/bin/proot" "$OUT/proot"
-  chmod 755 "$OUT/proot"
+  PREFIX=data/data/com.termux/files/usr
+  mkdir -p "$OUT/libexec/proot" "$OUT/lib"
+  install -m 755 "$OUT/proot/$PREFIX/bin/proot" "$OUT/proot.bin"
+  install -m 755 "$OUT/proot/$PREFIX/libexec/proot/loader" "$OUT/libexec/proot/loader"
+  install -m 755 "$OUT/proot/$PREFIX/libexec/proot/loader32" "$OUT/libexec/proot/loader32"
+  install -m 644 "$OUT/talloc/$PREFIX/lib/libtalloc.so.2.5.0" "$OUT/lib/libtalloc.so.2.5.0"
+  ln -sf libtalloc.so.2.5.0 "$OUT/lib/libtalloc.so.2"
   rm -rf "$OUT/proot" "$OUT/talloc" "$OUT/"*.deb "$OUT/Packages"
+  mv -f "$OUT/proot.bin" "$OUT/proot"
 fi
 
 # ---- pi: one file, pinned, copied into the rootfs ----
@@ -65,6 +73,8 @@ fi
 # ---- the layout the app checks for ----
 echo "==> verify"
 test -x "$OUT/proot"                  || { echo "missing proot" >&2; exit 1; }
+test -x "$OUT/libexec/proot/loader"   || { echo "missing proot loader" >&2; exit 1; }
+test -f "$OUT/lib/libtalloc.so.2"     || { echo "missing libtalloc" >&2; exit 1; }
 test -x "$OUT/rootfs/bin/sh"          || { echo "missing rootfs" >&2; exit 1; }
 test -x "$OUT/rootfs/usr/local/bin/pi" || { echo "missing pi" >&2; exit 1; }
 du -sh "$OUT"; ls -la "$OUT"
