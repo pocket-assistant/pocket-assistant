@@ -1,8 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-/// The pinned artefacts the runtime is assembled from. See runtime/README.md for
-/// why the rootfs is Ubuntu and why Pi is bundled rather than downloaded.
+/// The pinned artefacts the runtime is assembled from. See runtime/README.md.
 class RuntimePins {
   RuntimePins({
     required this.piVersion,
@@ -18,8 +17,6 @@ class RuntimePins {
   final String rootfsUrl;
   final String rootfsSha256;
 
-  /// Reads runtime/pins.json. Throws rather than defaulting: a runtime built from
-  /// an unpinned binary is the one thing this file exists to prevent.
   factory RuntimePins.fromJsonString(String source) {
     final decoded = jsonDecode(source);
     if (decoded is! Map<String, dynamic>) {
@@ -46,25 +43,31 @@ class RuntimePins {
   }
 }
 
-/// Where each artefact goes, and what counts as installed.
+/// Where each artefact lives, and what counts as installed.
 ///
-/// PRoot is not one file: it needs its loader and libtalloc beside it, and Pi
-/// lives inside the rootfs rather than next to it. Getting any of those wrong
-/// fails at exec time with an error that says nothing useful, so readiness is
-/// checked here rather than discovered on the device.
+/// Android splits this in two and the split is not negotiable: programs may only
+/// be executed from `nativeLibraryDir` (so proot and its loaders ship as
+/// `libproot*.so`), while the rootfs and Pi are copied into app storage on first
+/// run. Pi inside the rootfs is executed by PRoot's loader, not by execve.
 class RuntimeLayout {
-  RuntimeLayout({required this.directory});
+  RuntimeLayout({required this.dataDir, required this.nativeLibraryDir});
 
-  final Directory directory;
+  /// Writable storage: the extracted rootfs, PRoot's temp dir.
+  final Directory dataDir;
 
-  String get proot => '${directory.path}/proot';
-  String get loader => '${directory.path}/libexec/proot/loader';
-  String get libDir => '${directory.path}/lib';
-  String get talloc => '$libDir/libtalloc.so.2';
-  String get tmpDir => '${directory.path}/tmp';
-  String get rootfs => '${directory.path}/rootfs';
+  /// Where Android lets an app execute from; read from the platform on device.
+  final String nativeLibraryDir;
+
+  String get proot => '$nativeLibraryDir/libproot.so';
+  String get loader => '$nativeLibraryDir/libproot-loader.so';
+  String get loader32 => '$nativeLibraryDir/libproot-loader32.so';
+  String get talloc => '$nativeLibraryDir/libtalloc.so';
+
+  String get tmpDir => '${dataDir.path}/tmp';
+  String get rootfs => '${dataDir.path}/rootfs';
   String get pi => '$rootfs/usr/local/bin/pi';
   String get rootfsShell => '$rootfs/bin/sh';
+  String get stamp => '${dataDir.path}/runtime.version';
 
   bool get hasProot => File(proot).existsSync();
   bool get hasLoader => File(loader).existsSync();
@@ -74,7 +77,6 @@ class RuntimeLayout {
 
   bool get isReady => hasProot && hasLoader && hasTalloc && hasRootfs && hasPi;
 
-  /// What is missing, in install order.
   List<String> get missing => [
         if (!hasProot) 'proot',
         if (!hasLoader) 'proot loader',
@@ -82,24 +84,4 @@ class RuntimeLayout {
         if (!hasRootfs) 'rootfs',
         if (!hasPi) 'pi',
       ];
-}
-
-/// Installs the Pi binary into an extracted rootfs and makes it executable.
-class PiInstaller {
-  PiInstaller(this.layout);
-
-  final RuntimeLayout layout;
-
-  Future<void> install(File binary) async {
-    if (!layout.hasRootfs) {
-      throw StateError('Extract the rootfs before installing Pi: ${layout.rootfs}');
-    }
-    final target = Directory(layout.pi).parent;
-    if (!target.existsSync()) target.createSync(recursive: true);
-    await binary.copy(layout.pi);
-    final chmod = await Process.run('chmod', ['755', layout.pi]);
-    if (chmod.exitCode != 0) {
-      throw StateError('Could not make Pi executable: ${chmod.stderr}');
-    }
-  }
 }

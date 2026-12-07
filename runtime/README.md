@@ -1,54 +1,55 @@
 # runtime/
 
-Pinned artefacts for the on-device runtime. **No binaries are committed here** —
-only `pins.json` and this note. `tool/fetch_runtime.sh` downloads each artefact,
-verifies it against the pinned checksum, and assembles the layout the app expects.
+Pinned artefacts for the on-device runtime. **No binaries are committed** — only
+`pins.json` and this note. Two scripts, in order:
 
-## What the script produces (measured, 2026-12-07)
-
-```
-221 MB   total
- 220 MB  rootfs/                 ubuntu-base 24.04.3, extracted
- 118 MB    rootfs/usr/local/bin/pi   Pi 1.8.0, single-file Bun executable
- 296 KB  proot                   termux build, Android-linked
-  28 KB  libexec/proot/loader    + loader32
-  36 KB  lib/libtalloc.so.2      proot's only shared dependency
+```sh
+./tool/fetch_runtime.sh /tmp/rt      # download + verify into a scratch dir
+./tool/bundle_runtime.sh /tmp/rt     # move into the app, where Android decides the split
 ```
 
-Both tarballs verified against `pins.json` at fetch time (`shasum -a 256 -c`), and
-the script fails if `proot`, the loader, `libtalloc.so.2`, `rootfs/bin/sh` or
-`usr/local/bin/pi` is missing at the end.
+## Where the pieces end up, and why
 
-## The layout the app checks for
+Android only allows an app to execute from `nativeLibraryDir`, and only for files
+shipped as `jniLibs/*.so`. Everything else is copied out of assets on first run.
 
-`RuntimeLayout.isReady` requires all five of: `proot`, `libexec/proot/loader`,
-`lib/libtalloc.so.2`, `rootfs/bin/sh`, `rootfs/usr/local/bin/pi`. Missing any one
-of them fails at exec time with an error that says nothing useful, which is why
-readiness is checked before the app claims to have an agent.
+| Piece | Destination | Why there |
+|---|---|---|
+| proot | `jniLibs/arm64-v8a/libproot.so` | a program named like a library, because that is the only executable location |
+| PRoot loaders | `jniLibs/…/libproot-loader.so`, `libproot-loader32.so` | PRoot execs them; same rule |
+| libtalloc | `jniLibs/…/libtalloc.so` | `LD_LIBRARY_PATH` points at the native library dir |
+| rootfs | `assets/runtime/rootfs.tar.gz` (29 MB) | copied out and extracted with the platform `tar` on first run |
+| Pi | `assets/runtime/pi` (118 MB) | copied into the rootfs, then chmod-ed; PRoot's loader execs it, not `execve` |
+
+Both `jniLibs/` and `assets/runtime/` are gitignored: 150 MB of third-party
+binaries do not belong in history, and the checksums in `pins.json` are what make
+a rebuild reproducible.
+
+## Measured (2026-12-07)
+
+```
+221 MB   fetched runtime
+ 220 MB    rootfs/                 ubuntu-base 24.04.3 + Pi's 118 MB
+ 356 KB    jniLibs/                proot, both loaders, libtalloc
+ 146 MB    assets/runtime/         rootfs.tar.gz 29 MB + pi 118 MB
+```
 
 ## Three things PRoot needs that are not obvious
 
 1. `PROOT_LOADER` — the termux build bakes in a prefix that does not exist in our
-   app; without the variable PRoot cannot start a tracee.
+   app; without it PRoot cannot start a tracee.
 2. `LD_LIBRARY_PATH` — `proot` links against `libtalloc.so.2`, which Android's
    linker will not find on its own.
-3. `PROOT_TMP_DIR` — PRoot extracts its loader to a temp dir on some paths; point
-   it at app storage, not `/tmp`, which an app cannot write.
+3. `PROOT_TMP_DIR` — point it at app storage; `/tmp` is not writable by an app.
 
-`ProotRuntime.environment` sets all three. None of them is optional and none is
-discoverable from the error you get if it is missing.
+`ProotRuntime.environment` sets all three.
 
 ## Why Ubuntu and not Alpine
 
-Pi's `pi-linux-arm64` binary is dynamically linked against
-`/lib/ld-linux-aarch64.so.1` — glibc. Alpine is musl, so Pi does not start there
-at all. The rootfs is `ubuntu-base` for that reason, and it costs about 30 MB
-compressed.
+Pi's `pi-linux-arm64` is linked against `/lib/ld-linux-aarch64.so.1` — glibc.
+Alpine is musl, so Pi does not start there at all.
 
-## Why Pi is bundled rather than downloaded at first run
+## Open decision
 
-A first-run download makes the app depend on a URL that can move, on the device
-that is supposed to work offline. Bundling costs install size and is verifiable:
-the same checksum, every build, in `pins.json`.
-
-The cost is real and is the open decision: 221 MB of runtime beside a ~57 MB APK.
+Bundling costs ~146 MB of assets beside a ~57 MB APK. Option A for now; the
+downsize paths are an OBB/expansion file, or downloading the rootfs on first run.

@@ -16,15 +16,14 @@ class ProotRuntime {
 
   /// PRoot cannot find its own loader or libtalloc by itself on Android: the
   /// paths baked into the termux build point at a prefix that does not exist in
-  /// our app. These three variables are not optional.
+  /// our app. These are not optional and their absence is not self-explanatory.
   Map<String, String> get environment => {
         'PROOT_LOADER': layout.loader,
-        'LD_LIBRARY_PATH': layout.libDir,
+        'LD_LIBRARY_PATH': layout.nativeLibraryDir,
         'PROOT_TMP_DIR': layout.tmpDir,
         'HOME': '/root',
       };
 
-  /// The argv PRoot needs to look like a root filesystem without being one.
   /// `-0` fakes uid 0 inside; `-b` binds the device files Android apps expect;
   /// `-w` sets the working directory so Pi does not inherit ours.
   List<String> wrap(List<String> command) => [
@@ -49,16 +48,15 @@ class ProotRuntime {
   Future<Process> startPi() {
     if (!layout.isReady) {
       throw StateError(
-        'Runtime is incomplete at ${layout.directory.path}: missing ${layout.missing.join(", ")}. '
-        'Run $fetchRuntimeScript first.',
+        'Runtime is incomplete at ${layout.dataDir.path}: missing ${layout.missing.join(", ")}. '
+        'Run $fetchRuntimeScript and tool/bundle_runtime.sh, then reinstall the app.',
       );
     }
-    final tmp = Directory(layout.tmpDir);
-    if (!tmp.existsSync()) tmp.createSync(recursive: true);
+    Directory(layout.tmpDir).createSync(recursive: true);
     return Process.start(
       layout.proot,
       piArgs,
-      workingDirectory: layout.directory.path,
+      workingDirectory: layout.dataDir.path,
       environment: environment,
     );
   }
