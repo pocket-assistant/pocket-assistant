@@ -1,0 +1,72 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pocketassistant/agent/fake_harness.dart';
+import 'package:pocketassistant/screens/chat_screen.dart';
+import 'package:pocketassistant/theme/tokens.dart';
+
+Widget chat({Duration chunk = const Duration(milliseconds: 10)}) => MaterialApp(
+      theme: buildTheme(),
+      home: Scaffold(body: ChatScreen(harness: FakeHarness(chunkDelay: chunk))),
+    );
+
+/// pumpAndSettle returns while timers are still pending, so a turn is advanced
+/// by pumping until the status line leaves — the only signal the UI owns.
+Future<void> runTurn(WidgetTester tester) async {
+  for (var i = 0; i < 200; i++) {
+    if (find.text('Working…').evaluate().isEmpty &&
+        find.text('Combobulating…').evaluate().isEmpty &&
+        find.text('Reading the room…').evaluate().isEmpty) {
+      return;
+    }
+    await tester.pump(const Duration(milliseconds: 20));
+  }
+  fail('the turn never settled');
+}
+
+void main() {
+  testWidgets('a turn shows your message, a status line, then the answer', (tester) async {
+    await tester.pumpWidget(chat());
+    await tester.pumpAndSettle();
+    expect(find.text('Nothing said yet'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'hello');
+    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.pump();
+
+    expect(find.text('hello'), findsOneWidget);
+    expect(find.text('Working…'), findsOneWidget);
+
+    await runTurn(tester);
+    expect(find.text('Working…'), findsNothing);
+    expect(find.textContaining('I heard you'), findsOneWidget);
+  });
+
+  testWidgets('the send button is inert while a turn is in flight', (tester) async {
+    await tester.pumpWidget(chat());
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'one');
+    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.pump();
+    expect(find.text('Working…'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'two');
+    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.pump();
+    expect(find.text('two'), findsOneWidget);
+    expect(find.text('two'), findsOneWidget);
+
+    await runTurn(tester);
+    expect(find.text('Working…'), findsNothing);
+  });
+
+  testWidgets('an empty prompt does nothing', (tester) async {
+    await tester.pumpWidget(chat());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Nothing said yet'), findsOneWidget);
+  });
+}
