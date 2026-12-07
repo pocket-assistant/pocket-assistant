@@ -6,11 +6,11 @@ An agent that lives on your phone.
 
 ## Targets
 
-| Platform | Minimum | Devices being developed against |
+| Platform | Minimum | Tested on |
 |---|---|---|
-| Android | 17 (API 37) | Pixel 8a, Galaxy S26 Ultra |
-| iOS | 26 | none yet |
-| iPadOS | 26 | iPad Air (M4) |
+| Android | 17 (API 37) | Galaxy S26 Ultra (`SM-S948U`, Android 17) — **the main test device** |
+| iOS | 26 | nothing yet |
+| iPadOS | 26 | nothing yet |
 
 iOS and iPadOS ship as one universal app (`TARGETED_DEVICE_FAMILY = "1,2"`, bundle id
 `app.pocketassistant`). **iOS builds are out of scope for now** — the Xcode project is
