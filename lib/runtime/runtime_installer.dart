@@ -60,9 +60,9 @@ class RuntimeInstaller {
     layout.dataDir.createSync(recursive: true);
     Directory(layout.tmpDir).createSync(recursive: true);
 
-    final archive = File('${layout.dataDir.path}/rootfs.tar.gz');
+    final archive = File('${layout.dataDir.path}/rootfs.bin');
     _progress('Copying the rootfs out of the app');
-    await _channel.copyAsset(asset: '$assetRoot/rootfs.tar.gz', destination: archive.path);
+    await _channel.copyAsset(asset: '$assetRoot/rootfs.bin', destination: archive.path);
 
     _progress('Extracting');
     if (!Directory(layout.rootfs).existsSync()) {

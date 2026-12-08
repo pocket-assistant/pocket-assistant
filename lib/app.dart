@@ -89,7 +89,7 @@ class _ShellState extends State<Shell> {
               index: _index,
               children: [
                 HomeScreen(settings: widget.settings),
-                const ChatScreen(),
+                ChatScreen(settings: widget.settings),
                 const TasksScreen(),
               ],
             ),

@@ -26,6 +26,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // The runtime payload must stay byte-identical: aapt2 otherwise decompresses
+    // .gz assets and renames them (rootfs.tar.gz became rootfs.tar, 114 MB).
+    androidResources {
+        noCompress += listOf("bin", "pi", "gz")
+    }
+
     defaultConfig {
         applicationId = "app.pocketassistant"
         minSdk = 37

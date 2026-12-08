@@ -3,13 +3,16 @@ import 'package:flutter/material.dart';
 import '../agent/agent_harness.dart';
 import '../agent/conversation.dart';
 import '../agent/harness_factory.dart';
+import '../settings/app_settings.dart';
 import '../theme/tokens.dart';
 import '../widgets/empty_state.dart';
 
 /// One persistent session. A status line while the agent works, then the answer.
 /// Tool calls never appear here — that is the design, not an oversight.
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({this.harness, super.key});
+  const ChatScreen({required this.settings, this.harness, super.key});
+
+  final AppSettings settings;
 
   /// Injected by tests; the app uses the fake harness until the runtime ships.
   final AgentHarness? harness;
@@ -35,7 +38,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _attach(Conversation(widget.harness!));
       return;
     }
-    final choice = await buildHarness();
+    final choice = await buildHarness(widget.settings);
     if (!mounted) return;
     _harnessNote = choice.reason;
     _attach(Conversation(choice.harness));

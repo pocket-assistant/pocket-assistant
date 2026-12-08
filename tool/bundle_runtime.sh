@@ -29,7 +29,30 @@ install -m 644 "$SRC/lib/libtalloc.so.2.5.0" "$JNI/libtalloc.so"
 echo "==> rootfs"
 # Pi is shipped beside the rootfs rather than inside it: two files that can be
 # verified separately beats one blob that cannot.
-( cd "$SRC/rootfs" && tar -czf "$ASSETS/rootfs.tar.gz" --exclude=usr/local/bin/pi . )
+# toybox tar on Android refuses to create a symlink whose target is absolute and
+# outside the destination, and Ubuntu's rootfs is full of them (/var/lock ->
+# /run/lock, /etc/alternatives -> /usr/bin/...). Rewriting them relative is what
+# they mean inside a rootfs anyway, and it makes extraction a plain untar.
+python3 - "$SRC/rootfs" <<'PY'
+import os, sys
+root = sys.argv[1]
+rewritten = 0
+for dirpath, dirnames, filenames in os.walk(root):
+    for name in dirnames + filenames:
+        link = os.path.join(dirpath, name)
+        if not os.path.islink(link):
+            continue
+        target = os.readlink(link)
+        if not target.startswith('/'):
+            continue
+        rel = os.path.relpath(target, os.path.dirname(link))
+        os.unlink(link)
+        os.symlink(rel, link)
+        rewritten += 1
+print('absolute symlinks made relative:', rewritten)
+PY
+
+( cd "$SRC/rootfs" && tar -czf "$ASSETS/rootfs.bin" --exclude=usr/local/bin/pi . )
 install -m 644 "$SRC/rootfs/usr/local/bin/pi" "$ASSETS/pi"
 
 echo "==> sizes"

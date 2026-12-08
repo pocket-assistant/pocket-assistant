@@ -1,12 +1,20 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pocketassistant/agent/fake_harness.dart';
 import 'package:pocketassistant/screens/chat_screen.dart';
+import 'package:pocketassistant/settings/app_settings.dart';
 import 'package:pocketassistant/theme/tokens.dart';
 
 Widget chat({Duration chunk = const Duration(milliseconds: 10)}) => MaterialApp(
       theme: buildTheme(),
-      home: Scaffold(body: ChatScreen(harness: FakeHarness(chunkDelay: chunk))),
+      home: Scaffold(
+        body: ChatScreen(
+          settings: AppSettings(dataDir: Directory.systemTemp),
+          harness: FakeHarness(chunkDelay: chunk),
+        ),
+      ),
     );
 
 /// pumpAndSettle returns while timers are still pending, so a turn is advanced
