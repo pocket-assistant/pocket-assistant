@@ -1,9 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pocketassistant/settings/app_settings.dart';
 import 'package:pocketassistant/app.dart';
 
 void main() {
   testWidgets('the shell shows three tabs and starts on Home', (tester) async {
-    await tester.pumpWidget(const PocketAssistantApp());
+    await tester.pumpWidget(PocketAssistantApp(settingsOverride: AppSettings(dataDir: Directory.systemTemp)));
     await tester.pumpAndSettle();
 
     expect(find.text('Home'), findsOneWidget);
@@ -13,7 +16,7 @@ void main() {
   });
 
   testWidgets('the agent-built surface renders and the empty state explains it', (tester) async {
-    await tester.pumpWidget(const PocketAssistantApp());
+    await tester.pumpWidget(PocketAssistantApp(settingsOverride: AppSettings(dataDir: Directory.systemTemp)));
     await tester.pumpAndSettle();
 
     expect(find.text('Good morning, Riley'), findsOneWidget);
@@ -21,7 +24,7 @@ void main() {
   });
 
   testWidgets('switching tabs shows the chat and tasks empty states', (tester) async {
-    await tester.pumpWidget(const PocketAssistantApp());
+    await tester.pumpWidget(PocketAssistantApp(settingsOverride: AppSettings(dataDir: Directory.systemTemp)));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Chat'));

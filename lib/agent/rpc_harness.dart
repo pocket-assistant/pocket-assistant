@@ -10,12 +10,18 @@ import 'agent_harness.dart';
 /// purpose — a client that reacts to every event eventually renders tool calls,
 /// and Chat is not allowed to show those.
 class RpcHarness implements AgentHarness {
-  RpcHarness({required this.executable, required this.arguments, this.workingDirectory});
+  RpcHarness({
+    required this.executable,
+    required this.arguments,
+    this.workingDirectory,
+    this.environment,
+  });
 
   /// Usually the proot binary; it launches Pi inside the Alpine rootfs.
   final String executable;
   final List<String> arguments;
   final String? workingDirectory;
+  final Map<String, String>? environment;
 
   Process? _process;
   final List<String> _pending = [];
@@ -86,7 +92,12 @@ class RpcHarness implements AgentHarness {
     final existing = _process;
     if (existing != null) return existing;
     _buffer = '';
-    final process = await Process.start(executable, arguments, workingDirectory: workingDirectory);
+    final process = await Process.start(
+      executable,
+      arguments,
+      workingDirectory: workingDirectory,
+      environment: environment,
+    );
     process.stderr.transform(utf8.decoder).listen(_pending.add);
     _process = process;
     return process;

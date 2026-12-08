@@ -2,21 +2,37 @@ import 'package:flutter/material.dart';
 
 import '../a2ui/home_messages.dart';
 import '../a2ui/surface_host.dart';
+import '../settings/app_settings.dart';
 import '../theme/tokens.dart';
 import '../widgets/empty_state.dart';
+import 'settings_screen.dart';
 
 /// Home is composed by the agent. This screen renders whatever is on the
 /// surface, and says something calm when the surface is empty.
 class HomeScreen extends StatelessWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({required this.settings, super.key});
+
+  final AppSettings settings;
 
   @override
   Widget build(BuildContext context) {
     return SafeArea(
       bottom: false,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 24, 16, 24),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
+          Row(
+            children: [
+              IconButton(
+                tooltip: 'Settings',
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => SettingsScreen(settings: settings),
+                )),
+                icon: const Icon(Icons.menu, color: Pd.ink),
+              ),
+              const Spacer(),
+            ],
+          ),
           Center(
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),

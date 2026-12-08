@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../agent/agent_harness.dart';
 import '../agent/conversation.dart';
-import '../agent/fake_harness.dart';
+import '../agent/harness_factory.dart';
 import '../theme/tokens.dart';
 import '../widgets/empty_state.dart';
 
@@ -19,14 +19,32 @@ class ChatScreen extends StatefulWidget {
 }
 
 class _ChatScreenState extends State<ChatScreen> {
-  late final Conversation _conversation = Conversation(widget.harness ?? FakeHarness());
+  Conversation? _conversation;
+  String? _harnessNote;
   final TextEditingController _input = TextEditingController();
   final ScrollController _scroll = ScrollController();
 
   @override
   void initState() {
     super.initState();
-    _conversation.addListener(_onChanged);
+    _start();
+  }
+
+  Future<void> _start() async {
+    if (widget.harness != null) {
+      _attach(Conversation(widget.harness!));
+      return;
+    }
+    final choice = await buildHarness();
+    if (!mounted) return;
+    _harnessNote = choice.reason;
+    _attach(Conversation(choice.harness));
+  }
+
+  void _attach(Conversation conversation) {
+    _conversation = conversation;
+    conversation.addListener(_onChanged);
+    setState(() {});
   }
 
   void _onChanged() {
@@ -41,16 +59,18 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _send() async {
+    final conversation = _conversation;
+    if (conversation == null) return;
     final text = _input.text;
     if (text.trim().isEmpty) return;
     _input.clear();
-    await _conversation.send(text);
+    await conversation.send(text);
   }
 
   @override
   void dispose() {
-    _conversation.removeListener(_onChanged);
-    _conversation.dispose();
+    _conversation?.removeListener(_onChanged);
+    _conversation?.dispose();
     _input.dispose();
     _scroll.dispose();
     super.dispose();
@@ -58,7 +78,19 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final messages = _conversation.messages;
+    final conversation = _conversation;
+    if (conversation == null) {
+      // Harness still resolving: show the screen the user will get, not a spinner.
+      return const Padding(
+        padding: EdgeInsets.fromLTRB(16, 24, 16, 24),
+        child: EmptyState(
+          icon: Icons.chat_bubble_outline,
+          title: 'Nothing said yet',
+          body: 'One session, kept open. Say something, or ask Chief for a card on Home.',
+        ),
+      );
+    }
+    final messages = conversation.messages;
     return SafeArea(
       bottom: false,
       child: Column(
@@ -76,14 +108,19 @@ class _ChatScreenState extends State<ChatScreen> {
                 : ListView.builder(
                     controller: _scroll,
                     padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
-                    itemCount: messages.length + (_conversation.status == null ? 0 : 1),
+                    itemCount: messages.length + (conversation.status == null ? 0 : 1),
                     itemBuilder: (context, i) {
                       if (i < messages.length) return _Bubble(message: messages[i]);
-                      return _StatusLine(label: _conversation.status!);
+                      return _StatusLine(label: conversation.status!);
                     },
                   ),
           ),
-          _Composer(controller: _input, onSend: _send, busy: _conversation.busy),
+          if (_harnessNote != null && !_harnessNote!.startsWith('pi inside'))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
+              child: Text(_harnessNote!, style: const TextStyle(fontSize: 10, color: Pd.faint)),
+            ),
+          _Composer(controller: _input, onSend: _send, busy: conversation.busy),
         ],
       ),
     );

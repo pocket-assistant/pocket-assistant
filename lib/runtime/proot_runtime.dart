@@ -22,6 +22,9 @@ class ProotRuntime {
         'LD_LIBRARY_PATH': layout.nativeLibraryDir,
         'PROOT_TMP_DIR': layout.tmpDir,
         'HOME': '/root',
+        // inherited from the app, which uses Android's own PATH; the guest needs
+        // its own or every command inside fails with "not found"
+        'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
       };
 
   /// `-0` fakes uid 0 inside; `-b` binds the device files Android apps expect;
