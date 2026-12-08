@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../agent/harness_factory.dart';
 import '../settings/app_settings.dart';
+import '../settings/model_catalog.dart';
 import '../theme/tokens.dart';
 import 'providers_screen.dart';
 
@@ -58,7 +59,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                       _Row(
                         label: 'Model',
-                        value: settings.model.isEmpty ? 'not set' : settings.model,
+                        value: settings.model.isEmpty
+                            ? (settings.provider.canFetchModels ? 'fetch models' : 'not set')
+                            : settings.model,
+                        accent: settings.model.isEmpty,
                         onTap: () => _pickModel(context),
                       ),
                       _Row(
@@ -119,26 +123,102 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _pickModel(BuildContext context) async {
     final settings = widget.settings;
-    final models = settings.provider.models;
-    if (models.isEmpty) return;
-    final chosen = await showModalBottomSheet<String>(
+    if (!settings.provider.canFetchModels && settings.provider.models.isEmpty) return;
+
+    await showModalBottomSheet<void>(
       context: context,
       backgroundColor: Pd.canvas,
+      isScrollControlled: true,
       builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final m in models)
-              ListTile(
-                title: Text(m, style: const TextStyle(fontSize: 14)),
-                trailing: m == settings.model ? const Icon(Icons.check, color: Pd.accent) : null,
-                onTap: () => Navigator.of(context).pop(m),
-              ),
-          ],
+        child: SizedBox(
+          height: MediaQuery.of(context).size.height * 0.72,
+          child: ListenableBuilder(
+            listenable: settings,
+            builder: (context) {
+              final fetches = settings.provider.canFetchModels;
+              final list = fetches ? settings.models : [
+                for (final id in settings.provider.models)
+                  ModelInfo(id: id, name: id),
+              ];
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 18, 12, 6),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(settings.provider.label,
+                                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+                              const SizedBox(height: 2),
+                              Text(
+                                settings.modelsFetchedAt == null
+                                    ? (settings.lastFetchError ?? (fetches ? 'not fetched yet' : 'built in'))
+                                    : '${list.length} models · fetched just now',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: settings.lastFetchError == null ? Pd.muted : Pd.stuckAmber,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (fetches)
+                          TextButton(
+                            onPressed: settings.refreshModels,
+                            child: const Text('Refresh'),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1, color: Pd.hairline),
+                  Expanded(
+                    child: list.isEmpty
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Text(
+                                fetches
+                                    ? 'No models yet. Tap Refresh — the key is already stored.'
+                                    : 'No models built in for this provider.',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(fontSize: 12.5, color: Pd.muted),
+                              ),
+                            ),
+                          )
+                        : ListView.builder(
+                            itemCount: list.length,
+                            itemBuilder: (context, i) {
+                              final m = list[i];
+                              return ListTile(
+                                title: Text(m.name, style: const TextStyle(fontSize: 13.5)),
+                                subtitle: m.description == null
+                                    ? null
+                                    : Text(m.description!,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 11, color: Pd.muted)),
+                                trailing: m.id == settings.model
+                                    ? const Icon(Icons.check, color: Pd.accent)
+                                    : null,
+                                onTap: () async {
+                                  await settings.selectModel(m.id);
+                                  if (context.mounted) Navigator.of(context).pop();
+                                },
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
-    if (chosen != null) await settings.selectModel(chosen);
   }
 
   Future<void> _enterKey(BuildContext context) async {

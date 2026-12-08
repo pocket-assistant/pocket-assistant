@@ -4,69 +4,86 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-/// One entry in the provider list. Pi ships the ids; we only decide which ones we
-/// surface and what they are called.
+import 'model_catalog.dart';
+
+/// One entry in the provider list. Pi ships the ids; we decide which are surfaced.
 class ProviderOption {
   const ProviderOption({
     required this.id,
     required this.label,
-    required this.models,
+    this.models = const [],
+    this.baseUrl,
     this.note,
     this.custom = false,
   });
 
   final String id;
   final String label;
-  final List<String> models;
-  final String? note;
 
-  /// Custom endpoints take a base URL and a protocol rather than a provider id.
+  /// Only for providers whose model list we have not fetched yet; OpenCode's is
+  /// always fetched, never listed here.
+  final List<String> models;
+
+  /// OpenAI-compatible base URL. When present, the model list is fetched from
+  /// `\$baseUrl/models` rather than assumed.
+  final String? baseUrl;
+  final String? note;
   final bool custom;
+
+  bool get canFetchModels => baseUrl != null;
 }
 
-/// Pi's provider ids, plus the one endpoint we care about first.
 const providerCatalog = <ProviderOption>[
   ProviderOption(
     id: 'opencode-go',
     label: 'OpenCode Go',
-    models: ['opencode/space-bunny-free', 'opencode/grok-code'],
-    note: 'OpenAI-compatible · free tier available',
+    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+    note: 'OpenAI-compatible · model list fetched live',
   ),
-  ProviderOption(id: 'anthropic', label: 'Anthropic', models: ['claude-sonnet-4-5', 'claude-opus-4-1']),
-  ProviderOption(id: 'openai', label: 'OpenAI', models: ['gpt-5.4', 'gpt-5.4-mini']),
-  ProviderOption(id: 'google', label: 'Google', models: ['gemini-3-pro', 'gemini-3-flash']),
+  ProviderOption(
+    id: 'opencode',
+    label: 'OpenCode Zen',
+    baseUrl: 'https://opencode.ai/inference/openai/v1',
+    note: 'OpenAI-compatible · model list fetched live',
+  ),
+  ProviderOption(id: 'anthropic', label: 'Anthropic', models: ['claude-sonnet-4-5']),
+  ProviderOption(id: 'openai', label: 'OpenAI', models: ['gpt-5.4']),
+  ProviderOption(id: 'google', label: 'Google', models: ['gemini-3-pro']),
   ProviderOption(id: 'openrouter', label: 'OpenRouter', models: ['openrouter/auto']),
   ProviderOption(id: 'radius', label: 'Radius', models: ['radius/auto'], note: 'Pi\'s own gateway'),
   ProviderOption(
     id: 'custom',
     label: 'Compatible endpoint',
-    models: [],
     note: 'Any OpenAI- or Anthropic-compatible base URL',
     custom: true,
   ),
 ];
 
-/// The chosen provider and model, plus the key — which never sits in this file's
-/// JSON. The key lives in the platform keystore; only its presence is recorded
-/// here.
+/// The chosen provider, the fetched model list, and the key — which never appears
+/// in this file's JSON. Only its presence is recorded here.
 class AppSettings extends ChangeNotifier {
-  AppSettings({required Directory dataDir, FlutterSecureStorage? storage})
+  AppSettings({required Directory dataDir, FlutterSecureStorage? storage, ModelCatalog? catalog})
       : _directory = dataDir,
-        _storage = storage ?? const FlutterSecureStorage();
+        _storage = storage ?? const FlutterSecureStorage(),
+        _catalog = catalog ?? ModelCatalog();
 
   static const _keyName = 'provider.apiKey';
   static const _fileName = 'provider.json';
 
   final Directory _directory;
   final FlutterSecureStorage _storage;
+  final ModelCatalog _catalog;
 
   String providerId = 'opencode-go';
-  String model = 'opencode/space-bunny-free';
+  String model = '';
   String? baseUrl;
   bool hasKey = false;
+  List<ModelInfo> models = const [];
+  DateTime? modelsFetchedAt;
+  String? lastFetchError;
 
-  ProviderOption get provider =>
-      providerCatalog.firstWhere((p) => p.id == providerId, orElse: () => providerCatalog.first);
+  ProviderOption get provider => providerCatalog
+      .firstWhere((p) => p.id == providerId, orElse: () => providerCatalog.first);
 
   File get _file => File('${_directory.path}/$_fileName');
 
@@ -78,16 +95,26 @@ class AppSettings extends ChangeNotifier {
           providerId = (decoded['providerId'] as String?) ?? providerId;
           model = (decoded['model'] as String?) ?? model;
           baseUrl = decoded['baseUrl'] as String?;
+          final raw = decoded['models'];
+          if (raw is List) {
+            models = raw
+                .whereType<Map<String, Object?>>()
+                .map(ModelInfo.fromJson)
+                .toList(growable: false);
+          }
+          final at = decoded['modelsFetchedAt'] as String?;
+          if (at != null) modelsFetchedAt = DateTime.tryParse(at);
         }
       }
     } on FormatException {
       // A corrupt settings file is not worth failing startup over.
     }
+    // A model we did not fetch is a guess, and a guessed id fails at the first
+    // request. If this provider can fetch, an empty cache means no model yet.
+    if (provider.canFetchModels && models.isEmpty) model = '';
     try {
       hasKey = (await _storage.read(key: _keyName))?.isNotEmpty ?? false;
     } catch (_) {
-      // No keystore available (tests, or a device that refused): treat it as
-      // no key rather than failing to start.
       hasKey = false;
     }
     notifyListeners();
@@ -95,9 +122,14 @@ class AppSettings extends ChangeNotifier {
 
   Future<void> selectProvider(ProviderOption option) async {
     providerId = option.id;
-    model = option.models.isEmpty ? '' : option.models.first;
+    baseUrl = option.baseUrl;
+    model = option.models.isNotEmpty ? option.models.first : '';
+    models = const [];
+    modelsFetchedAt = null;
+    lastFetchError = null;
     notifyListeners();
     await _save();
+    if (option.canFetchModels) await refreshModels();
   }
 
   Future<void> selectModel(String value) async {
@@ -116,9 +148,34 @@ class AppSettings extends ChangeNotifier {
       hasKey = true;
     }
     notifyListeners();
+    // The point of the key is to talk to the provider, so fetching the list is
+    // the proof it works — not a separate step the user has to guess at.
+    if (hasKey && provider.canFetchModels) await refreshModels();
   }
 
   Future<String?> readKey() => _storage.read(key: _keyName);
+
+  /// Fetches the provider's model list. Failures are kept on the object rather
+  /// than thrown, so the screen can show why instead of an empty list.
+  Future<void> refreshModels() async {
+    final option = provider;
+    final url = option.baseUrl;
+    if (url == null) return;
+    lastFetchError = null;
+    notifyListeners();
+    try {
+      final key = await readKey();
+      final fetched = await _catalog.fetch(baseUrl: url, apiKey: key);
+      models = fetched;
+      modelsFetchedAt = DateTime.now();
+      // Do not auto-pick: the first model alphabetically is not a decision the
+      // app should make on the user's behalf.
+      await _save();
+    } catch (e) {
+      lastFetchError = e.toString();
+    }
+    notifyListeners();
+  }
 
   Future<void> _save() async {
     _directory.createSync(recursive: true);
@@ -126,6 +183,8 @@ class AppSettings extends ChangeNotifier {
       'providerId': providerId,
       'model': model,
       if (baseUrl != null) 'baseUrl': baseUrl,
+      if (modelsFetchedAt != null) 'modelsFetchedAt': modelsFetchedAt!.toIso8601String(),
+      'models': models.map((m) => m.toJson()).toList(),
     }));
   }
 }
