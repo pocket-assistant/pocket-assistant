@@ -15,6 +15,7 @@ class RpcHarness implements AgentHarness {
     required this.arguments,
     this.workingDirectory,
     this.environment,
+    this.turnTimeout = const Duration(minutes: 2),
   });
 
   /// Usually the proot binary; it launches Pi inside the Alpine rootfs.
@@ -23,84 +24,239 @@ class RpcHarness implements AgentHarness {
   final String? workingDirectory;
   final Map<String, String>? environment;
 
+  /// No single turn may outlive this. A dead process, or a prompt Pi never
+  /// answered, must not leave Chat spinning forever.
+  final Duration turnTimeout;
+
   Process? _process;
+  StreamSubscription<String>? _stdout;
+  StreamController<Map<String, Object?>>? _turnRecords;
   final List<String> _pending = [];
   int _nextId = 1;
-  bool _streaming = false;
+
+  String _buffer = '';
 
   @override
   Stream<AgentEvent> send(String text) async* {
-    final process = await _ensureStarted();
+    // Each turn starts empty. Reusing the previous buffer makes turn two repeat
+    // turn one, which reads as the model answering twice.
+    _buffer = '';
 
-    final id = 'req-${_nextId++}';
-    process.stdin.writeln(jsonEncode({'id': id, 'type': 'prompt', 'message': text}));
-    await process.stdin.flush();
-
-    yield const AgentStatusChanged('Working…');
-    _streaming = true;
-
-    await for (final record in _records(process)) {
-      final type = record['type'];
-      if (type == 'message_update') {
-        final inner = record['assistantMessageEvent'];
-        if (inner is Map && inner['type'] == 'text_delta') {
-          final delta = inner['delta'];
-          if (delta is String && delta.isNotEmpty) {
-            yield AgentTextDelta(_accumulate(delta));
-          }
-        }
-      } else if (type == 'tool_execution_start') {
-        // Tools exist but never surface in Chat; the label is all the user sees.
-        yield const AgentStatusChanged('Working…');
-      } else if (type == 'agent_settled') {
-        _streaming = false;
-        yield const AgentSettled();
-        return;
-      } else if (type == 'error') {
-        yield AgentFailed((record['message'] ?? 'unknown error').toString());
-        _streaming = false;
-        return;
-      }
+    Process process;
+    try {
+      process = await _ensureStarted();
+    } on ProcessException catch (e) {
+      yield AgentFailed('Pi could not start: ${e.message}');
+      return;
     }
 
-    if (!_streaming) return;
-    yield const AgentSettled();
+    final id = 'req-${_nextId++}';
+    final turn = StreamController<Map<String, Object?>>();
+    _turnRecords = turn;
+    Timer? deadline;
+
+    try {
+      final prompt = jsonEncode({'id': id, 'type': 'prompt', 'message': text});
+      try {
+        process.stdin.writeln(prompt);
+        await process.stdin.flush().timeout(turnTimeout);
+      } on TimeoutException {
+        _resetProcess(process);
+        yield const AgentFailed('Pi did not answer in time. Try again.');
+        return;
+      } catch (_) {
+        // The old process may have exited between turns before its exit future
+        // fired. Reset it and let the next send start a fresh one.
+        _resetProcess(process);
+        try {
+          process = await _ensureStarted();
+          process.stdin.writeln(prompt);
+          await process.stdin.flush().timeout(turnTimeout);
+        } on TimeoutException {
+          _resetProcess(process);
+          yield const AgentFailed('Pi did not answer in time. Try again.');
+          return;
+        } catch (_) {
+          _resetProcess(process);
+          yield const AgentFailed(
+            'Pi is not running. Open Settings › About › Runtime and try again.',
+          );
+          return;
+        }
+      }
+
+      yield const AgentStatusChanged('Working…');
+      deadline = Timer(turnTimeout, () {
+        if (!turn.isClosed) turn.addError(TimeoutException('turn timed out'));
+      });
+
+      await for (final record in turn.stream) {
+        final type = record['type'];
+        if (type == 'message_update') {
+          final inner = record['assistantMessageEvent'];
+          if (inner is Map && inner['type'] == 'text_delta') {
+            final delta = inner['delta'];
+            if (delta is String && delta.isNotEmpty) {
+              yield AgentTextDelta(_accumulate(delta));
+            }
+          }
+        } else if (type == 'tool_execution_start') {
+          // Tools exist but never surface in Chat; the label is all the user sees.
+          yield const AgentStatusChanged('Working…');
+        } else if (type == 'response') {
+          // A prompt that Pi refuses is answered with success:false, not with an
+          // agent event. Waiting for agent_settled here would hang forever.
+          if (record['success'] == false) {
+            yield AgentFailed(_rejectionMessage(record));
+            return;
+          }
+        } else if (type == 'message_end') {
+          final message = record['message'];
+          if (message is Map) {
+            final stopReason = message['stopReason'];
+            final errorMessage = message['errorMessage'];
+            if (stopReason == 'aborted') {
+              yield const AgentFailed(
+                'The turn was aborted before an answer arrived.',
+              );
+              return;
+            }
+            if (stopReason == 'error' ||
+                (errorMessage is String && errorMessage.isNotEmpty)) {
+              yield AgentFailed(_messageError(stopReason, errorMessage));
+              return;
+            }
+          }
+        } else if (type == 'agent_settled') {
+          if (record['aborted'] == true) {
+            yield const AgentFailed(
+              'The turn was aborted before an answer arrived.',
+            );
+            return;
+          }
+          yield const AgentSettled();
+          return;
+        } else if (type == 'error') {
+          yield AgentFailed((record['message'] ?? 'unknown error').toString());
+          return;
+        }
+      }
+
+      // stdout closed without agent_settled: the process died mid-turn.
+      final exit = await _exitCode(process);
+      _resetProcess(process);
+      yield AgentFailed(_exitMessage(exit));
+    } on TimeoutException {
+      _resetProcess(process);
+      yield const AgentFailed('Pi did not answer in time. Try again.');
+    } catch (e) {
+      _resetProcess(process);
+      yield AgentFailed('Pi stopped: $e');
+    } finally {
+      deadline?.cancel();
+      if (identical(_turnRecords, turn)) _turnRecords = null;
+      await turn.close();
+    }
   }
 
-  String _buffer = '';
   String _accumulate(String delta) {
     _buffer += delta;
     return _buffer;
   }
 
-  Stream<Map<String, Object?>> _records(Process process) async* {
-    await for (final line in process.stdout
+  /// stdout is single-subscription: listening once per turn throws on turn two.
+  /// The stream lives as long as the process, and [send] takes records from it
+  /// through a fresh controller per turn.
+  void _listenTo(Process process) {
+    _stdout = process.stdout
         .transform(utf8.decoder)
-        .transform(const LineSplitter())) {
-      if (line.trim().isEmpty) continue;
-      try {
-        final decoded = jsonDecode(line);
-        if (decoded is Map<String, Object?>) yield decoded;
-      } on FormatException {
-        // stderr carries diagnostics; a non-JSON line on stdout is not fatal.
-        continue;
-      }
+        .transform(const LineSplitter())
+        .listen(
+          _onLine,
+          onError: (Object error, StackTrace stack) =>
+              _turnRecords?.addError(error, stack),
+          onDone: () => _turnRecords?.close(),
+        );
+  }
+
+  void _onLine(String line) {
+    if (line.trim().isEmpty) return;
+    try {
+      final decoded = jsonDecode(line);
+      if (decoded is Map<String, Object?>) _turnRecords?.add(decoded);
+    } on FormatException {
+      // stderr carries diagnostics; a non-JSON line on stdout is not fatal.
+      return;
     }
   }
 
   Future<Process> _ensureStarted() async {
     final existing = _process;
     if (existing != null) return existing;
-    _buffer = '';
     final process = await Process.start(
       executable,
       arguments,
       workingDirectory: workingDirectory,
       environment: environment,
     );
+    _pending.clear();
     process.stderr.transform(utf8.decoder).listen(_pending.add);
+    _listenTo(process);
+    process.exitCode.then((_) {
+      if (identical(_process, process)) _process = null;
+    });
     _process = process;
     return process;
+  }
+
+  void _resetProcess(Process process) {
+    if (identical(_process, process)) {
+      _process = null;
+      _stdout?.cancel();
+      _stdout = null;
+    }
+    process.kill();
+  }
+
+  Future<int?> _exitCode(Process process) async {
+    try {
+      return await process.exitCode.timeout(const Duration(seconds: 1));
+    } on TimeoutException {
+      return null;
+    }
+  }
+
+  String _rejectionMessage(Map<String, Object?> record) {
+    final error = record['error'];
+    if (error is String && error.trim().isNotEmpty) {
+      return 'Pi rejected the prompt: ${error.trim()}';
+    }
+    return 'Pi rejected the prompt.';
+  }
+
+  String _messageError(Object? stopReason, Object? errorMessage) {
+    if (errorMessage is String && errorMessage.trim().isNotEmpty) {
+      return 'Pi stopped: ${errorMessage.trim()}';
+    }
+    return 'Pi stopped with an error (${stopReason ?? 'error'}).';
+  }
+
+  String _exitMessage(int? code) {
+    final head = code == null
+        ? 'Pi exited before answering'
+        : 'Pi exited before answering (code $code)';
+    final tail = _diagnosticsTail;
+    return tail.isEmpty ? head : '$head. $tail';
+  }
+
+  String get _diagnosticsTail {
+    final text = _pending.join().trim();
+    if (text.isEmpty) return '';
+    final lines = const LineSplitter().convert(text);
+    final tail = lines.length <= 3
+        ? text
+        : lines.sublist(lines.length - 3).join(' ');
+    return tail.length <= 400 ? tail : tail.substring(tail.length - 400);
   }
 
   /// Diagnostics Pi wrote to stderr. Exposed for the runtime screen, not Chat.
@@ -108,7 +264,13 @@ class RpcHarness implements AgentHarness {
 
   @override
   Future<void> dispose() async {
-    _process?.kill();
+    final turn = _turnRecords;
+    _turnRecords = null;
+    await turn?.close();
+    await _stdout?.cancel();
+    _stdout = null;
+    final process = _process;
     _process = null;
+    process?.kill();
   }
 }

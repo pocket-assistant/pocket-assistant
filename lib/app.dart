@@ -90,7 +90,7 @@ class _ShellState extends State<Shell> {
               children: [
                 HomeScreen(settings: widget.settings),
                 ChatScreen(settings: widget.settings),
-                const TasksScreen(),
+                TasksScreen(settings: widget.settings),
               ],
             ),
           ),

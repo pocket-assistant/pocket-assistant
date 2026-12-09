@@ -29,7 +29,9 @@ class RuntimePins {
     }
     String need(Map m, String key, String from) {
       final v = m[key];
-      if (v is! String || v.isEmpty) throw FormatException('$from is missing $key');
+      if (v is! String || v.isEmpty) {
+        throw FormatException('$from is missing $key');
+      }
       return v;
     }
 
@@ -60,28 +62,35 @@ class RuntimeLayout {
 
   String get proot => '$nativeLibraryDir/libproot.so';
   String get loader => '$nativeLibraryDir/libproot-loader.so';
-  String get loader32 => '$nativeLibraryDir/libproot-loader32.so';
   String get talloc => '$nativeLibraryDir/libtalloc.so';
+  String get shmem => '$nativeLibraryDir/libandroid-shmem.so';
 
   String get tmpDir => '${dataDir.path}/tmp';
   String get rootfs => '${dataDir.path}/rootfs';
   String get pi => '$rootfs/usr/local/bin/pi';
   String get rootfsShell => '$rootfs/bin/sh';
+  String get resolvConf => '$rootfs/etc/resolv.conf';
   String get stamp => '${dataDir.path}/runtime.version';
 
   bool get hasProot => File(proot).existsSync();
   bool get hasLoader => File(loader).existsSync();
   bool get hasTalloc => File(talloc).existsSync();
+
+  /// proot's DT_NEEDED lists libandroid-shmem.so. Without it the linker stops
+  /// before proot runs, so a missing copy is a missing runtime, not a warning.
+  bool get hasShmem => File(shmem).existsSync();
   bool get hasRootfs => File(rootfsShell).existsSync();
   bool get hasPi => File(pi).existsSync();
 
-  bool get isReady => hasProot && hasLoader && hasTalloc && hasRootfs && hasPi;
+  bool get isReady =>
+      hasProot && hasLoader && hasTalloc && hasShmem && hasRootfs && hasPi;
 
   List<String> get missing => [
-        if (!hasProot) 'proot',
-        if (!hasLoader) 'proot loader',
-        if (!hasTalloc) 'libtalloc',
-        if (!hasRootfs) 'rootfs',
-        if (!hasPi) 'pi',
-      ];
+    if (!hasProot) 'proot',
+    if (!hasLoader) 'proot loader',
+    if (!hasTalloc) 'libtalloc',
+    if (!hasShmem) 'libandroid-shmem',
+    if (!hasRootfs) 'rootfs',
+    if (!hasPi) 'pi',
+  ];
 }

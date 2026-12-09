@@ -6,6 +6,7 @@ import '../agent/harness_factory.dart';
 import '../settings/app_settings.dart';
 import '../theme/tokens.dart';
 import '../widgets/empty_state.dart';
+import '../widgets/menu_button.dart';
 
 /// One persistent session. A status line while the agent works, then the answer.
 /// Tool calls never appear here — that is the design, not an oversight.
@@ -21,27 +22,97 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Conversation? _conversation;
   String? _harnessNote;
+  String? _resolvedSignature;
+  int _resolveToken = 0;
   final TextEditingController _input = TextEditingController();
   final ScrollController _scroll = ScrollController();
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.settings.addListener(_onSettingsChanged);
     _start();
   }
 
-  Future<void> _start() async {
-    if (widget.harness != null) {
-      _attach(Conversation(widget.harness!));
+  @override
+  void didUpdateWidget(covariant ChatScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final settingsChanged = !identical(oldWidget.settings, widget.settings);
+    final harnessChanged = !identical(oldWidget.harness, widget.harness);
+    if (settingsChanged) {
+      oldWidget.settings.removeListener(_onSettingsChanged);
+      widget.settings.addListener(_onSettingsChanged);
+    }
+    if (harnessChanged) {
+      final old = _conversation;
+      if (old != null) {
+        old.removeListener(_onChanged);
+        old.dispose();
+        _conversation = null;
+      }
+    }
+    if (settingsChanged || harnessChanged) {
+      _resolvedSignature = null;
+      _start();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The runtime is installed outside Settings' ChangeNotifier, so coming back
+    // to the app is the other moment its readiness can have changed.
+    if (state == AppLifecycleState.resumed) _resolveIfChanged();
+  }
+
+  void _onSettingsChanged() => _resolveIfChanged();
+
+  /// Rebuild only when the things that decide the harness changed. Fetching a
+  /// model list, for instance, must not restart the session.
+  Future<void> _resolveIfChanged() async {
+    if (widget.harness != null) return;
+    final token = ++_resolveToken;
+    final signature = await _harnessSignature();
+    if (!mounted || token != _resolveToken) return;
+    if (signature == _resolvedSignature && _conversation != null) return;
+    await _start(token: token, signature: signature);
+  }
+
+  Future<String> _harnessSignature() async {
+    final ready = await runtimeInstalled();
+    final settings = widget.settings;
+    return '${settings.providerId}|${settings.model}|${settings.hasKey}|$ready';
+  }
+
+  Future<void> _start({int? token, String? signature}) async {
+    final resolution = token ?? ++_resolveToken;
+    final injected = widget.harness;
+    if (injected != null) {
+      if (_conversation == null) _attach(Conversation(injected));
       return;
     }
+
+    final resolvedSignature = signature ?? await _harnessSignature();
+    if (!mounted || resolution != _resolveToken) return;
+
     final choice = await buildHarness(widget.settings);
-    if (!mounted) return;
+    if (!mounted || resolution != _resolveToken) {
+      await choice.harness.dispose();
+      return;
+    }
+
+    _resolvedSignature = resolvedSignature;
     _harnessNote = choice.reason;
-    _attach(Conversation(choice.harness));
+    final current = _conversation;
+    if (current == null) {
+      _attach(Conversation(choice.harness));
+    } else {
+      current.replaceHarness(choice.harness);
+      setState(() {});
+    }
   }
 
   void _attach(Conversation conversation) {
@@ -72,6 +143,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    widget.settings.removeListener(_onSettingsChanged);
+    WidgetsBinding.instance.removeObserver(this);
     _conversation?.removeListener(_onChanged);
     _conversation?.dispose();
     _input.dispose();
@@ -84,12 +157,22 @@ class _ChatScreenState extends State<ChatScreen> {
     final conversation = _conversation;
     if (conversation == null) {
       // Harness still resolving: show the screen the user will get, not a spinner.
-      return const Padding(
-        padding: EdgeInsets.fromLTRB(16, 24, 16, 24),
-        child: EmptyState(
-          icon: Icons.chat_bubble_outline,
-          title: 'Nothing said yet',
-          body: 'One session, kept open. Say something, or ask Chief for a card on Home.',
+      return SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            ScreenMenu(settings: widget.settings, center: const _AgentIdentity()),
+            const Expanded(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(16, 24, 16, 24),
+                child: EmptyState(
+                  icon: Icons.chat_bubble_outline,
+                  title: 'Nothing said yet',
+                  body: 'One session, kept open. Say something, or ask Chief for a card on Home.',
+                ),
+              ),
+            ),
+          ],
         ),
       );
     }
@@ -98,6 +181,7 @@ class _ChatScreenState extends State<ChatScreen> {
       bottom: false,
       child: Column(
         children: [
+          ScreenMenu(settings: widget.settings, center: const _AgentIdentity()),
           Expanded(
             child: messages.isEmpty
                 ? const Padding(
@@ -118,7 +202,9 @@ class _ChatScreenState extends State<ChatScreen> {
                     },
                   ),
           ),
-          if (_harnessNote != null && !_harnessNote!.startsWith('pi inside'))
+          if (conversation.error != null)
+            _ErrorNote(message: conversation.error!),
+          if (_harnessNote != null && !_harnessNote!.startsWith('pi ·'))
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
               child: Text(_harnessNote!, style: const TextStyle(fontSize: 10, color: Pd.faint)),
@@ -126,6 +212,57 @@ class _ChatScreenState extends State<ChatScreen> {
           _Composer(controller: _input, onSend: _send, busy: conversation.busy),
         ],
       ),
+    );
+  }
+}
+
+class _ErrorNote extends StatelessWidget {
+  const _ErrorNote({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.error_outline, size: 14, color: Pd.stuckAmber),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(fontSize: 11.5, height: 1.35, color: Pd.stuckAmber),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Who the conversation is with, shown in the chat header.
+class _AgentIdentity extends StatelessWidget {
+  const _AgentIdentity();
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 28,
+          height: 28,
+          decoration: const BoxDecoration(color: Pd.accentSoft, shape: BoxShape.circle),
+          child: const Icon(Icons.auto_awesome, size: 15, color: Pd.accent),
+        ),
+        const SizedBox(width: 8),
+        const Text(
+          'Chief',
+          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: Pd.ink),
+        ),
+      ],
     );
   }
 }
