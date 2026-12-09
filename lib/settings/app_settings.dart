@@ -155,6 +155,10 @@ class AppSettings extends ChangeNotifier {
 
   Future<String?> readKey() => _storage.read(key: _keyName);
 
+  /// Runtime installation lives outside this file, but it decides whether Chat
+  /// can start Pi. Screens call this so Chat re-resolves without an app restart.
+  void runtimeChanged() => notifyListeners();
+
   /// Fetches the provider's model list. Failures are kept on the object rather
   /// than thrown, so the screen can show why instead of an empty list.
   Future<void> refreshModels() async {

@@ -75,7 +75,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const SizedBox(height: 20),
                     const _SectionLabel('About'),
                     _Card(children: [
-                      const _Row(label: 'Version', value: '0.1.0'),
+                      const _Row(label: 'Version', value: '0.1.6'),
                       _Row(
                         label: 'Runtime',
                         value: _runtimeReady == null ? 'checking…' : (_runtimeReady! ? 'installed' : 'not installed'),
@@ -113,6 +113,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       await installRuntimeIfNeeded((_) {});
       await _probeRuntime();
+      widget.settings.runtimeChanged();
       if (context.mounted) Navigator.of(context).pop();
       messenger.showSnackBar(const SnackBar(content: Text('Runtime installed.')));
     } catch (e) {

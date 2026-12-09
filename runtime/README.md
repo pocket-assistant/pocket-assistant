@@ -4,8 +4,16 @@ Pinned artefacts for the on-device runtime. **No binaries are committed** — on
 `pins.json` and this note. Two scripts, in order:
 
 ```sh
-./tool/fetch_runtime.sh /tmp/rt      # download + verify into a scratch dir
+./tool/fetch_runtime.sh /tmp/rt      # download + verify + patch into a scratch dir
 ./tool/bundle_runtime.sh /tmp/rt     # move into the app, where Android decides the split
+./tool/verify_runtime.sh             # re-check what the APK will ship
+```
+
+`fetch_runtime.sh` needs `curl`, `python3`, `tar`, and `dpkg-deb` (or `bsdtar`),
+`readelf` and `patchelf`. On Debian:
+
+```sh
+apt-get install -y dpkg binutils patchelf python3
 ```
 
 ## Where the pieces end up, and why
@@ -16,33 +24,90 @@ shipped as `jniLibs/*.so`. Everything else is copied out of assets on first run.
 | Piece | Destination | Why there |
 |---|---|---|
 | proot | `jniLibs/arm64-v8a/libproot.so` | a program named like a library, because that is the only executable location |
-| PRoot loaders | `jniLibs/…/libproot-loader.so`, `libproot-loader32.so` | PRoot execs them; same rule |
-| libtalloc | `jniLibs/…/libtalloc.so` | `LD_LIBRARY_PATH` points at the native library dir |
-| rootfs | `assets/runtime/rootfs.tar.gz` (29 MB) | copied out and extracted with the platform `tar` on first run |
+| PRoot loader | `jniLibs/…/libproot-loader.so` | PRoot execs it; same rule |
+| libtalloc | `jniLibs/…/libtalloc.so` | named by `libproot.so`; it ships flat beside it |
+| libandroid-shmem | `jniLibs/…/libandroid-shmem.so` | second `DT_NEEDED` of proot; shm emulation on Android |
+| rootfs | `assets/runtime/rootfs.bin` (29 MB) | copied out and extracted with the platform `tar` on first run |
 | Pi | `assets/runtime/pi` (118 MB) | copied into the rootfs, then chmod-ed; PRoot's loader execs it, not `execve` |
 
 Both `jniLibs/` and `assets/runtime/` are gitignored: 150 MB of third-party
 binaries do not belong in history, and the checksums in `pins.json` are what make
-a rebuild reproducible.
+a rebuild reproducible. CI runs both scripts before the build, so a fresh
+checkout still produces an APK that can actually start PRoot.
 
-## Measured (2026-12-07)
+`loader32` is deliberately **not** shipped. It is a 32-bit ARM ELF and belongs in
+`armeabi-v7a`; our rootfs and Pi are arm64 and PRoot only uses it for 32-bit
+tracees. Shipping it in `arm64-v8a` only made an ABI mismatch look valid.
+
+## Measured (2026-12-08)
 
 ```
-221 MB   fetched runtime
+224 MB   fetched runtime
  220 MB    rootfs/                 ubuntu-base 24.04.3 + Pi's 118 MB
- 356 KB    jniLibs/                proot, both loaders, libtalloc
- 146 MB    assets/runtime/         rootfs.tar.gz 29 MB + pi 118 MB
+  400 KB   jniLibs/                proot, loader, libtalloc, libandroid-shmem
+ 146 MB   assets/runtime/          rootfs.bin 29 MB + pi 118 MB
 ```
 
-## Three things PRoot needs that are not obvious
+## Packaging: the jniLibs must be extracted
+
+AGP 9's default (modern) packaging leaves `jniLibs` compressed inside the APK and
+sets `android:extractNativeLibs="false"`, so `nativeLibraryDir` is empty and
+there is no PRoot to exec. `android/app/build.gradle.kts` sets:
+
+```kotlin
+packaging { jniLibs { useLegacyPackaging = true } }
+```
+
+which restores install-time extraction. The build succeeding proves nothing
+here; check that the APK contains `lib/arm64-v8a/libproot.so` **and** that the
+merged manifest says `extractNativeLibs=true`.
+
+## Four things PRoot needs that are not obvious
 
 1. `PROOT_LOADER` — the termux build bakes in a prefix that does not exist in our
    app; without it PRoot cannot start a tracee.
-2. `LD_LIBRARY_PATH` — `proot` links against `libtalloc.so.2`, which Android's
-   linker will not find on its own.
+2. `LD_LIBRARY_PATH` — `proot` links against `libtalloc.so` and
+   `libandroid-shmem.so`, which Android's linker will not search for on its own.
+   The fetch step also rewrites proot's `RUNPATH` to `$ORIGIN` as a belt-and-braces
+   measure.
 3. `PROOT_TMP_DIR` — point it at app storage; `/tmp` is not writable by an app.
+4. `libtalloc.so.2` vs `libtalloc.so` — the termux binary's `DT_NEEDED` says
+   `libtalloc.so.2`, but jniLibs only packages names ending in `.so`. Renaming the
+   file alone leaves an unresolvable dependency, so `fetch_runtime.sh` runs
+   `patchelf --replace-needed libtalloc.so.2 libtalloc.so` and then proves it with
+   `readelf -d`. `tool/verify_runtime.sh` re-checks the bundled result.
 
-`ProotRuntime.environment` sets all three.
+## DNS
+
+The pinned ubuntu-base tarball ships a **0-byte** `/etc/resolv.conf`, and PRoot
+does not proxy DNS: the guest libc reads that file verbatim. With it empty every
+provider lookup fails inside Pi with "Temporary failure in name resolution".
+
+`RuntimeDns` writes `<rootfs>/etc/resolv.conf`:
+
+- at install time, forced;
+- before every `Process.start`, if the file has no usable `nameserver` line.
+
+It asks `RuntimeChannel.dnsServers()` (Kotlin: `ConnectivityManager` →
+`LinkProperties.dnsServers`) for the phone's current resolvers and falls back to
+`1.1.1.1` / `8.8.8.8` when the platform cannot answer. That needs
+`ACCESS_NETWORK_STATE`. A dangling symlink (as systemd-resolved images ship) is
+replaced with a real file.
+
+## Smoke test
+
+After installing, `RuntimeInstaller` runs `proot … /usr/local/bin/pi --version`
+once (`ProotRuntime.smokeTest`) and throws with the command's own stderr if it
+fails. File-existence checks cannot catch a bad SONAME, a wrong loader path, or
+an ELF the linker refuses to map; this can, and it runs before a user sees a
+broken chat.
+
+## 16 KB pages
+
+Android 17 devices use 16 KB pages and refuse to map `PT_LOAD` segments aligned
+below `0x4000`. `tool/verify_runtime.sh` checks this for every bundled ELF; the
+current termux/Ubuntu payloads are all `0x4000`-aligned. The same script reports
+each `DT_NEEDED` as system, bundled, or missing.
 
 ## Why Ubuntu and not Alpine
 
