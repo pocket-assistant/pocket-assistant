@@ -56,6 +56,15 @@ class _CatalogScreenState extends State<CatalogScreen> {
   }
 
   Future<void> _connect(NangoCatalogProvider provider) async {
+    // Refuse before the browser: Nango's connect page would say "missing client ID,
+    // secret and/or scopes", which is accurate and useless from here.
+    if (!provider.connectsAsIs) {
+      setState(() {
+        _error = '${provider.displayName} needs its own OAuth app registered in Nango first. '
+            'Turn on "Works out of the box" to see apps that connect without that.';
+      });
+      return;
+    }
     setState(() { _busyKey = provider.key; _error = null; });
     final client = await widget.settings.client();
     if (client == null) return;

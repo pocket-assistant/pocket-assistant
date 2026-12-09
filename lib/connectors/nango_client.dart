@@ -310,18 +310,26 @@ class NangoClient implements NangoApi {
   /// behave like a store rather than a to-do list for a dashboard.
   @override
   Future<void> ensureIntegration(String provider, {bool nangoManaged = false}) async {
+    final credentials = nangoManaged ? {'type': 'NANGO_MANAGED'} : null;
     try {
       await _send('POST', '/integrations', payload: {
         'unique_key': provider,
         'provider': provider,
         // Without this Nango creates the integration expecting your own OAuth app,
-        // and the connect flow fails with a missing-client-id error later.
-        if (nangoManaged) 'credentials': {'type': 'NANGO_MANAGED'},
+        // and the connect flow fails later with "missing client ID, secret and/or
+        // scopes" inside the browser, where nothing here can see it.
+        'credentials': ?credentials,
       });
+      return;
     } on NangoException catch (e) {
-      // Already there is not a failure; anything else is.
-      if (e.statusCode == 409) return;
-      if (!(e.statusCode == 400 && e.message.toLowerCase().contains('already'))) rethrow;
+      final exists = e.statusCode == 409 ||
+          (e.statusCode == 400 && e.message.toLowerCase().contains('already'));
+      if (!exists) rethrow;
+      // An integration created before the managed app was requested keeps its empty
+      // credentials; patch them so the connect flow can actually work.
+      if (credentials != null) {
+        await _send('PATCH', '/integrations/$provider', payload: {'credentials': credentials});
+      }
     }
   }
 
