@@ -49,3 +49,8 @@ app.*.map.json
 out/
 android/app/src/main/jniLibs/
 android/app/src/main/assets/runtime/
+
+# Release signing material
+android/key.properties
+*.jks
+*.keystore

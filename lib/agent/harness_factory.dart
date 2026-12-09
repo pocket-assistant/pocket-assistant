@@ -29,6 +29,20 @@ const _keyEnvironment = <String, String>{
 /// The one sentence Chat shows when Pi is never started because there is no key.
 const missingKeyMessage = 'Add an API key in Settings';
 
+/// The environment Pi needs for one provider. Providers with a base URL go through
+/// the loopback proxy and get its placeholder; providers Pi talks to directly need
+/// the real key in the environment, because there is no proxy for them.
+Map<String, String> providerEnvironment({
+  required String providerId,
+  required String key,
+  required bool proxied,
+  String placeholder = '',
+}) {
+  final envName = _keyEnvironment[providerId];
+  if (envName == null || key.isEmpty) return const {};
+  return {envName: proxied ? placeholder : key};
+}
+
 class HarnessChoice {
   const HarnessChoice(this.harness, {required this.real, required this.reason});
 
@@ -123,8 +137,15 @@ Future<HarnessChoice> buildHarness(AppSettings settings, {ConnectorSettings? con
         apiKey: key,
       );
       await proxy.start();
-      environment[envName] = proxy.placeholder;
       config.routeProviderTo(settings.providerId, proxy.baseUrl);
+    }
+    if (key != null) {
+      environment.addAll(providerEnvironment(
+        providerId: settings.providerId,
+        key: key,
+        proxied: proxy != null,
+        placeholder: proxy?.placeholder ?? '',
+      ));
     }
 
     final harness = RpcHarness(

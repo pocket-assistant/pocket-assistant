@@ -123,11 +123,15 @@ class NangoClient implements NangoApi {
     required String baseUrl,
     required this.apiKey,
     HttpClient? http,
+    this.timeout = const Duration(seconds: 10),
   })  : baseUrl = Uri.parse(baseUrl.trim().replaceAll(RegExp(r'/+$'), '')),
-        _http = http ?? HttpClient();
+        _http = http ?? HttpClient() {
+    _http.connectionTimeout = timeout;
+  }
 
   final Uri baseUrl;
   final String apiKey;
+  final Duration timeout;
   final HttpClient _http;
 
   /// Proves the key works. A saved key that does not is the worst state this
@@ -258,8 +262,8 @@ class NangoClient implements NangoApi {
       request.add(utf8.encode(jsonEncode(payload)));
     }
 
-    final response = await request.close();
-    final text = await response.transform(utf8.decoder).join();
+    final response = await request.close().timeout(timeout);
+    final text = await response.transform(utf8.decoder).join().timeout(timeout);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw NangoException(response.statusCode, _message(text));
     }
@@ -397,14 +401,13 @@ class NangoClient implements NangoApi {
         await _send('PATCH', '/integrations/$provider', payload: {'credentials': credentials});
         debugPrint('nango integration patched: $provider');
       } on NangoException catch (patchError) {
-        debugPrint('nango patch failed ($patchError), recreating $provider');
-        await _send('DELETE', '/integrations/$provider');
-        await _send('POST', '/integrations', payload: {
-          'unique_key': provider,
-          'provider': provider,
-          'credentials': credentials,
-        });
-        debugPrint('nango integration recreated: $provider');
+        // Never delete: connections hang off the integration, so deleting it
+        // can take the user's authorizations with it. Make them fix it in Nango.
+        throw NangoException(
+          patchError.statusCode,
+          'Integration "$provider" exists but cannot be switched to the managed app '
+          '(${patchError.message}). Fix or remove it in Nango; its connections were left untouched.',
+        );
       }
     }
   }

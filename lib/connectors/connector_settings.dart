@@ -105,12 +105,31 @@ class ConnectorSettings extends ChangeNotifier {
     return _clientFactory(baseUrl, key);
   }
 
+  /// The key is sent to this URL, so only a scheme that protects it is accepted.
+  /// Loopback may use http because the request never leaves the phone.
+  static void _requireSafeUrl(String url) {
+    final uri = Uri.tryParse(url);
+    final host = uri?.host ?? '';
+    final loopback = host == '127.0.0.1' || host == '::1' || host == 'localhost';
+    final safe = uri != null &&
+        uri.hasAuthority &&
+        uri.userInfo.isEmpty &&
+        (uri.scheme == 'https' || (uri.scheme == 'http' && loopback));
+    if (!safe) {
+      throw NangoException(
+        400,
+        'Use an https Nango URL. Plain http is only allowed for localhost.',
+      );
+    }
+  }
+
   /// Validates before storing: a saved key that does not work is the worst state
   /// this screen can be in, and it is indistinguishable from a Nango outage.
   /// Throws [NangoException] when Nango refuses the key.
   Future<void> saveKey({required String key, required String url}) async {
     final trimmedKey = key.trim();
     final trimmedUrl = url.trim().isEmpty ? defaultBaseUrl : url.trim();
+    _requireSafeUrl(trimmedUrl);
 
     final validate = validator;
     if (validate != null) {
@@ -148,6 +167,7 @@ class ConnectorSettings extends ChangeNotifier {
   /// moving from cloud to self-hosted; the key is re-validated against it.
   Future<void> saveUrl(String url) async {
     final trimmed = url.trim().isEmpty ? defaultBaseUrl : url.trim();
+    _requireSafeUrl(trimmed);
     final key = await readKey();
     if (key != null && key.isNotEmpty) {
       await saveKey(key: key, url: trimmed);

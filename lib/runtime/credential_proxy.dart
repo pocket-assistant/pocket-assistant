@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 /// An HTTP proxy on loopback that holds the provider key.
 ///
@@ -15,8 +16,16 @@ class CredentialProxy {
   CredentialProxy({
     required this.upstreamBaseUrl,
     required this.apiKey,
-    this.placeholder = 'proxy-managed',
-  });
+    String? placeholder,
+  }) : placeholder = placeholder ?? _newToken();
+
+  /// The launch token Pi must present. It is written into the guest environment,
+  /// so another app on the phone cannot call the proxy even if it finds the port.
+  static String _newToken() {
+    final random = Random.secure();
+    final bytes = List<int>.generate(24, (_) => random.nextInt(256));
+    return base64UrlEncode(bytes);
+  }
 
   /// e.g. https://opencode.ai/inference/go/openai/v1
   final Uri upstreamBaseUrl;
@@ -65,6 +74,15 @@ class CredentialProxy {
 
   Future<void> _handle(HttpRequest request) async {
     try {
+      if (request.headers.value(HttpHeaders.authorizationHeader) != 'Bearer $placeholder') {
+        request.response.statusCode = HttpStatus.unauthorized;
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(jsonEncode({
+          'error': {'type': 'proxy_auth', 'message': 'unauthorized'},
+        }));
+        await request.response.close();
+        return;
+      }
       final target = targetFor(request.uri.path, request.uri.query);
       final upstream = await _client.openUrl(request.method, target);
 

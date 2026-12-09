@@ -33,8 +33,7 @@ class AgentMcp {
     if (expiry == null) return false;
     if (DateTime.now().isBefore(expiry.subtract(margin))) return false;
     debugPrint('agent mcp: sessions expiring, re-minting');
-    await write();
-    return true;
+    return await write() > 0;
   }
 
   File get _configFile => File('${layout.rootfs}/root/.pi/agent/mcp.json');
@@ -60,6 +59,7 @@ class AgentMcp {
         byIntegration.putIfAbsent(connection.integration, () => connection);
       }
       final servers = <String, Object?>{};
+      DateTime? soonest;
       for (final entry in byIntegration.entries) {
         final integration = entry.key;
         final connection = entry.value;
@@ -73,7 +73,7 @@ class AgentMcp {
           );
           if (session.mcpUrl.isEmpty || session.sessionToken.isEmpty) continue;
           final expiry = session.expiresAt;
-          if (_expiresAt == null || expiry.isBefore(_expiresAt!)) _expiresAt = expiry;
+          if (soonest == null || expiry.isBefore(soonest)) soonest = expiry;
           servers[integration] = {
             'url': session.mcpUrl,
             // The session token is short-lived and scoped to this integration; it is
@@ -94,11 +94,13 @@ class AgentMcp {
       }
 
       if (servers.isEmpty) {
+        _expiresAt = null;
         _deleteConfig();
         return 0;
       }
       _configFile.parent.createSync(recursive: true);
       _configFile.writeAsStringSync(const JsonEncoder.withIndent('  ').convert({'mcpServers': servers}));
+      _expiresAt = soonest;
       return servers.length;
     } catch (e) {
       debugPrint('agent mcp: could not reach Nango: $e');
