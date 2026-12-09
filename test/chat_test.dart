@@ -12,7 +12,9 @@ Widget chat({Duration chunk = const Duration(milliseconds: 10), AgentHarness? ha
       theme: buildTheme(),
       home: Scaffold(
         body: ChatScreen(
-          settings: AppSettings(dataDir: Directory.systemTemp),
+          settings: AppSettings(
+            dataDir: Directory.systemTemp.createTempSync('pocket-chat-'),
+          ),
           harness: harness ?? FakeHarness(chunkDelay: chunk),
         ),
       ),

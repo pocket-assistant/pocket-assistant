@@ -82,6 +82,8 @@ class AppSettings extends ChangeNotifier {
   DateTime? modelsFetchedAt;
   String? lastFetchError;
 
+  Directory get dataDir => _directory;
+
   ProviderOption get provider => providerCatalog
       .firstWhere((p) => p.id == providerId, orElse: () => providerCatalog.first);
 

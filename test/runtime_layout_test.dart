@@ -68,7 +68,7 @@ void main() {
     );
 
     test('argv binds the filesystems and fakes uid 0', () {
-      expect(runtime.piArgs.take(11), [
+      expect(runtime.piArgs.take(13), [
         '-0',
         '-r',
         '/data/app/rootfs',
@@ -78,14 +78,19 @@ void main() {
         '/proc',
         '-b',
         '/sys',
+        '-b',
+        '/data/app/workspace:/workspace',
         '-w',
-        '/root',
+        '/workspace',
       ]);
-      expect(runtime.piArgs.sublist(11), [
+      expect(runtime.piArgs.sublist(13), [
         '/usr/local/bin/pi',
         '--mode',
         'rpc',
-        '--no-session',
+        '--session-dir',
+        '/workspace/.pi/sessions',
+        '--session-id',
+        'pocket',
       ]);
     });
 

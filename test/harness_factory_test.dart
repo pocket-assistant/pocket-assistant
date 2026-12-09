@@ -14,6 +14,9 @@ void main() {
     final args = buildPiArgs(settings);
 
     expect(args, isNot(contains('--no-tools')));
+    expect(args, isNot(contains('--no-session')));
+    expect(args[args.indexOf('--session-dir') + 1], '/workspace/.pi/sessions');
+    expect(args[args.indexOf('--session-id') + 1], 'pocket');
     final index = args.indexOf('--tools');
     expect(index, isNonNegative);
     expect(
