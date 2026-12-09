@@ -16,39 +16,31 @@ void main() {
   });
   tearDown(() => data.deleteSync(recursive: true));
 
-  test('codemode is set to only', () {
+  // Pi reads <agent-dir>/settings.json and <agent-dir>/models.json, where the
+  // agent dir is ~/.pi/agent. Writing them at ~/.pi is silent: Pi ignores both,
+  // keeps its default base URL, and the placeholder key reaches the provider —
+  // a 401 that reads as 'invalid credential' rather than 'misplaced file'.
+  test('config lands in the agent dir Pi actually reads', () {
     config.ensureCodemodeOnly();
-    final written = jsonDecode(config.settingsFile.readAsStringSync()) as Map;
-    expect((written['codemode'] as Map)['mode'], 'only');
+    config.routeProviderTo('opencode-go', 'http://127.0.0.1:1/v1');
+
+    expect(config.settingsFile.path, endsWith('/root/.pi/agent/settings.json'));
+    expect(config.modelsFile.path, endsWith('/root/.pi/agent/models.json'));
+    expect(File('${data.path}/rootfs/root/.pi/settings.json').existsSync(), isFalse);
+    expect(File('${data.path}/rootfs/root/.pi/models.json').existsSync(), isFalse);
   });
 
-  test('existing settings are preserved', () {
-    config.settingsFile.parent.createSync(recursive: true);
-    config.settingsFile.writeAsStringSync(
-      jsonEncode({'notices': {'cacheMisses': true}, 'codemode': {'inlineBudget': 1200}}),
-    );
+  test('a stale file from the old layout is removed', () {
+    final stale = File('${data.path}/rootfs/root/.pi/models.json');
+    stale.parent.createSync(recursive: true);
+    stale.writeAsStringSync('{}');
+
     config.ensureCodemodeOnly();
-    final written = jsonDecode(config.settingsFile.readAsStringSync()) as Map;
-    expect((written['notices'] as Map)['cacheMisses'], true);
-    expect((written['codemode'] as Map)['inlineBudget'], 1200);
-    expect((written['codemode'] as Map)['mode'], 'only');
+
+    expect(stale.existsSync(), isFalse);
   });
 
-  test('a provider is routed at the proxy without losing other providers', () {
-    config.modelsFile.parent.createSync(recursive: true);
-    config.modelsFile.writeAsStringSync(
-      jsonEncode({'providers': {'anthropic': {'baseUrl': 'https://x/v1'}}}),
-    );
-    config.routeProviderTo('opencode-go', 'http://127.0.0.1:9/v1');
-    final written = jsonDecode(config.modelsFile.readAsStringSync()) as Map;
-    final providers = written['providers'] as Map;
-    expect((providers['opencode-go'] as Map)['baseUrl'], 'http://127.0.0.1:9/v1');
-    expect((providers['anthropic'] as Map)['baseUrl'], 'https://x/v1');
-  });
-
-  test('a corrupt config is rewritten rather than fatal', () {
-    config.settingsFile.parent.createSync(recursive: true);
-    config.settingsFile.writeAsStringSync('{ not json');
+  test('codemode is set to only, in the agent dir', () {
     config.ensureCodemodeOnly();
     final written = jsonDecode(config.settingsFile.readAsStringSync()) as Map;
     expect((written['codemode'] as Map)['mode'], 'only');

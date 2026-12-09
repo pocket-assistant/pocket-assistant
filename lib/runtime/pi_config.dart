@@ -13,7 +13,7 @@ class PiConfig {
 
   final RuntimeLayout layout;
 
-  Directory get _agentDir => Directory('${layout.rootfs}/root/.pi');
+  Directory get _agentDir => Directory('${layout.rootfs}/root/.pi/agent');
   File get settingsFile => File('${_agentDir.path}/settings.json');
   File get modelsFile => File('${_agentDir.path}/models.json');
 
@@ -21,7 +21,13 @@ class PiConfig {
   /// `tools.bash(...)` and friends are the only surface the model has. That is the
   /// point — one place where a call can be seen, and one place where the approval
   /// gate will have to sit.
+  /// Pi reads `<agent-dir>/settings.json` and `<agent-dir>/models.json`, where the
+  /// agent dir is `~/.pi/agent`. Writing them at `~/.pi` (which an earlier build
+  /// did) is silent: Pi ignores both files, keeps its default base URL, and the
+  /// placeholder key reaches the provider as a real one — a 401 that looks like a
+  /// bad credential rather than a misplaced file.
   void ensureCodemodeOnly() {
+    _removeStaleFiles();
     _agentDir.createSync(recursive: true);
     final existing = _read(settingsFile);
     existing['codemode'] = {
@@ -44,6 +50,16 @@ class PiConfig {
     };
     existing['providers'] = providers;
     modelsFile.writeAsStringSync(const JsonEncoder.withIndent('  ').convert(existing));
+  }
+
+
+  /// Files written by the earlier, wrong layout. Harmless to Pi, confusing to a
+  /// human reading the rootfs and wondering which copy is live.
+  void _removeStaleFiles() {
+    for (final name in ['settings.json', 'models.json']) {
+      final stale = File('${layout.rootfs}/root/.pi/$name');
+      if (stale.existsSync()) stale.deleteSync();
+    }
   }
 
   Map<String, Object?> _read(File file) {
