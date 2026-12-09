@@ -75,7 +75,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const SizedBox(height: 20),
                     const _SectionLabel('About'),
                     _Card(children: [
-                      const _Row(label: 'Version', value: '0.1.9'),
+                      const _Row(label: 'Version', value: '0.2.0'),
                       _Row(
                         label: 'Runtime',
                         value: _runtimeReady == null ? 'checking…' : (_runtimeReady! ? 'installed' : 'not installed'),

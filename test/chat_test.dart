@@ -54,12 +54,12 @@ void main() {
     await tester.tap(find.byKey(const Key('chat-send')));
     await tester.pump();
 
-    expect(find.text('hello'), findsOneWidget);
+    expect(find.text('hello', findRichText: true), findsOneWidget);
     expect(find.text('Working…'), findsOneWidget);
 
     await runTurn(tester);
     expect(find.text('Working…'), findsNothing);
-    expect(find.textContaining('I heard you'), findsOneWidget);
+    expect(find.textContaining('I heard you', findRichText: true), findsOneWidget);
   });
 
   testWidgets('the send button is inert while a turn is in flight', (tester) async {
@@ -74,8 +74,8 @@ void main() {
     await tester.enterText(find.byType(TextField), 'two');
     await tester.tap(find.byKey(const Key('chat-send')));
     await tester.pump();
-    expect(find.text('two'), findsOneWidget);
-    expect(find.text('two'), findsOneWidget);
+    expect(find.text('two', findRichText: true), findsOneWidget);
+    expect(find.text('two', findRichText: true), findsOneWidget);
 
     await runTurn(tester);
     expect(find.text('Working…'), findsNothing);

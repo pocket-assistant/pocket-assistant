@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:gpt_markdown/gpt_markdown.dart';
 
 import '../agent/agent_harness.dart';
 import '../agent/conversation.dart';
@@ -353,7 +354,7 @@ class _Bubble extends StatelessWidget {
           ),
           border: mine ? null : Border.all(color: Pd.hairline),
         ),
-        child: Text(
+        child: GptMarkdown(
           message.text,
           style: const TextStyle(fontSize: 14, height: 20 / 14, color: Pd.ink),
         ),
