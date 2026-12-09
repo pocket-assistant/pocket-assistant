@@ -49,10 +49,10 @@ jobs:
           key: runtime-${{ hashFiles('runtime/pins.json') }}-${{ runner.os }}
 
       - name: Fetch runtime
-        run: ./tool/fetch_runtime.sh /tmp/rt
+        run: bash ./tool/fetch_runtime.sh /tmp/rt
 
       - name: Bundle runtime into the app
-        run: ./tool/bundle_runtime.sh /tmp/rt
+        run: bash ./tool/bundle_runtime.sh /tmp/rt
 
       - name: Analyze
         run: flutter analyze --fatal-infos

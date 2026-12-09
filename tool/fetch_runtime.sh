@@ -5,7 +5,7 @@
 # an unverified URL: a runtime assembled from a swapped binary is worse than a
 # runtime that refused to build.
 #
-#   ./tool/fetch_runtime.sh out/runtime
+#   bash ./tool/fetch_runtime.sh out/runtime
 #
 # Then push the result to the app's support directory (see runtime/README.md).
 set -euo pipefail

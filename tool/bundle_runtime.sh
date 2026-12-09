@@ -5,7 +5,7 @@
 #   assets/runtime/rootfs.bin        copied out on first run, then extracted
 #   assets/runtime/pi                copied into the rootfs, then chmod-ed
 #
-#   ./tool/bundle_runtime.sh /tmp/rt3
+#   bash ./tool/bundle_runtime.sh /tmp/rt3
 #
 # Neither destination is committed: they are 150 MB of third-party binaries.
 set -euo pipefail
@@ -86,7 +86,7 @@ PY
 install -m 644 "$SRC/rootfs/usr/local/bin/pi" "$ASSETS/pi"
 
 echo "==> verify"
-"$ROOT/tool/verify_runtime.sh" "$JNI"
+bash "$ROOT/tool/verify_runtime.sh" "$JNI"
 
 echo "==> sizes"
 du -sh "$JNI" "$ASSETS"

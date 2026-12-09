@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Checks the executable payload the APK will actually ship.
 #
-#   ./tool/verify_runtime.sh                      # android/app/src/main/jniLibs/arm64-v8a
-#   ./tool/verify_runtime.sh /tmp/rt/jniLibs
+#   bash ./tool/verify_runtime.sh                      # android/app/src/main/jniLibs/arm64-v8a
+#   bash ./tool/verify_runtime.sh /tmp/rt/jniLibs
 #
 # Three failures are cheap to catch here and expensive to catch on a phone:
 #

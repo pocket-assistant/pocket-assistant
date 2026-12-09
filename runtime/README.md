@@ -4,9 +4,9 @@ Pinned artefacts for the on-device runtime. **No binaries are committed** — on
 `pins.json` and this note. Two scripts, in order:
 
 ```sh
-./tool/fetch_runtime.sh /tmp/rt      # download + verify + patch into a scratch dir
-./tool/bundle_runtime.sh /tmp/rt     # move into the app, where Android decides the split
-./tool/verify_runtime.sh             # re-check what the APK will ship
+bash ./tool/fetch_runtime.sh /tmp/rt      # download + verify + patch into a scratch dir
+bash ./tool/bundle_runtime.sh /tmp/rt     # move into the app, where Android decides the split
+bash ./tool/verify_runtime.sh             # re-check what the APK will ship
 ```
 
 `fetch_runtime.sh` needs `curl`, `python3`, `tar`, and `dpkg-deb` (or `bsdtar`),

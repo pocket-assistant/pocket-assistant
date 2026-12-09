@@ -31,8 +31,8 @@ Elsewhere: install Flutter 3.47.2 stable and SDK platform 37. The SDK package is
 `android/app/src/main/jniLibs/` and `android/app/src/main/assets/runtime/` are gitignored (~150 MB). A plain `flutter build apk` produces an installable app that launches, but Chat silently uses `FakeHarness` ("runtime not installed"). To build a functional APK:
 
 ```sh
-./tool/fetch_runtime.sh /tmp/rt
-./tool/bundle_runtime.sh /tmp/rt
+bash ./tool/fetch_runtime.sh /tmp/rt
+bash ./tool/bundle_runtime.sh /tmp/rt
 flutter build apk --debug
 ```
 
