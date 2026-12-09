@@ -269,6 +269,12 @@ class RpcHarness implements AgentHarness {
   List<String> get diagnostics => List.unmodifiable(_pending);
 
   @override
+  Future<void> restart() async {
+    _process?.kill();
+    _process = null;
+  }
+
+  @override
   Future<void> dispose() async {
     final turn = _turnRecords;
     _turnRecords = null;

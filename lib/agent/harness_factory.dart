@@ -50,6 +50,9 @@ class MissingKeyHarness implements AgentHarness {
   }
 
   @override
+  Future<void> restart() async {}
+
+  @override
   Future<void> dispose() async {}
 }
 
@@ -111,13 +114,6 @@ Future<HarnessChoice> buildHarness(AppSettings settings, {ConnectorSettings? con
     // reinstall of the rootfs cannot silently fall back to declared tools.
     config.ensureCodemodeOnly();
 
-    // The user's connections become MCP servers named after the integrations, so the
-    // model calls github__* rather than a Nango tool. Best effort: Nango being down
-    // must not stop the agent from talking.
-    if (connectors != null && connectors.hasKey) {
-      final servers = await AgentMcp(settings: connectors, layout: layout).write();
-      if (servers == 0) debugPrint('agent mcp: no servers written');
-    }
 
     CredentialProxy? proxy;
     final environment = Map<String, String>.from(runtime.environment);
@@ -160,6 +156,9 @@ class _ProxiedHarness implements AgentHarness {
   Stream<AgentEvent> send(String text) => _inner.send(text);
 
   @override
+  Future<void> restart() => _inner.restart();
+
+  @override
   Future<void> dispose() async {
     await _inner.dispose();
     await _proxy.stop();
@@ -180,5 +179,21 @@ Future<bool> runtimeInstalled() async {
     return RuntimeLayout(dataDir: directory, nativeLibraryDir: nativeLibs).isReady;
   } catch (_) {
     return false;
+  }
+}
+
+/// The MCP writer for this session, or null when there is no Nango key. Chat owns
+/// it so it can re-mint before a turn: Pi reads mcp.json once per process, so a
+/// refreshed file only reaches the model after the process restarts.
+Future<AgentMcp?> buildMcp(ConnectorSettings connectors) async {
+  if (!connectors.hasKey) return null;
+  try {
+    final directory = await getApplicationSupportDirectory();
+    final nativeLibs = await const RuntimeChannel().nativeLibraryDir();
+    final layout = RuntimeLayout(dataDir: directory, nativeLibraryDir: nativeLibs);
+    return AgentMcp(settings: connectors, layout: layout);
+  } catch (e) {
+    debugPrint('agent mcp: unavailable: $e');
+    return null;
   }
 }

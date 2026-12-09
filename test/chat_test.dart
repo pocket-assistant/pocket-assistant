@@ -29,6 +29,9 @@ class _FailingHarness implements AgentHarness {
   }
 
   @override
+  Future<void> restart() async {}
+
+  @override
   Future<void> dispose() async {}
 }
 

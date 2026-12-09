@@ -134,6 +134,10 @@ class Conversation extends ChangeNotifier {
     if (turn != null && !turn.isCompleted) turn.complete();
   }
 
+  /// Restart the underlying process. The transcript is the app's, not the process's,
+  /// and Pi resumes its own session from disk, so nothing is lost.
+  Future<void> restart() => _harness.restart();
+
   @override
   void dispose() {
     _stopTurn();

@@ -34,6 +34,10 @@ abstract interface class AgentHarness {
   /// Start a turn. [text] is the user's message, verbatim.
   Stream<AgentEvent> send(String text);
 
+  /// Drop the running process so the next [send] starts a fresh one. Used when the
+  /// configuration on disk changed and the process would not see it otherwise.
+  Future<void> restart();
+
   /// Release any process or socket. Safe to call twice.
   Future<void> dispose();
 }

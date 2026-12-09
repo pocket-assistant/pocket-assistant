@@ -9,6 +9,7 @@ import '../agent/background.dart';
 import '../agent/chat_store.dart';
 import '../agent/conversation.dart';
 import '../agent/harness_factory.dart';
+import '../connectors/agent_mcp.dart';
 import '../connectors/connector_settings.dart';
 import '../settings/app_settings.dart';
 import '../theme/tokens.dart';
@@ -32,6 +33,7 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Conversation? _conversation;
+  AgentMcp? _mcp;
   String? _harnessNote;
   String? _resolvedSignature;
   int _resolveToken = 0;
@@ -110,7 +112,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final resolvedSignature = signature ?? await _harnessSignature();
     if (!mounted || resolution != _resolveToken) return;
 
-    final choice = await buildHarness(widget.settings, connectors: widget.connectors);
+    final connectors = widget.connectors;
+    if (connectors != null) {
+      _mcp = await buildMcp(connectors);
+      await _mcp?.write();
+    }
+    final choice = await buildHarness(widget.settings, connectors: connectors);
     if (!mounted || resolution != _resolveToken) {
       await choice.harness.dispose();
       return;
@@ -165,6 +172,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     });
     setState(() {});
     unawaited(BackgroundWork.start());
+
+    // MCP sessions are short-lived and Pi reads them once per process, so a long
+    // conversation would otherwise lose its tools silently.
+    final mcp = _mcp;
+    if (mcp != null && await mcp.refreshIfNeeded()) {
+      await conversation.restart();
+    }
     try {
       await conversation.send(text);
     } finally {

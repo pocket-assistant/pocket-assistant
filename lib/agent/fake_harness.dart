@@ -46,6 +46,9 @@ class FakeHarness implements AgentHarness {
 
   @override
   @override
+  Future<void> restart() async {}
+
+  @override
   Future<void> dispose() async {
     _disposed = true;
   }

@@ -19,9 +19,23 @@ class AgentMcp {
   final RuntimeLayout layout;
 
   /// Pinned tools are in the model's context from the first token, so an integration
-  /// with 120 tools would crowd out the conversation. Twenty-five is a guess that
-  /// should be revisited against a real integration's tool list.
+  /// with 120 tools would crowd out the conversation. The cap picks the tools most
+  /// likely to answer a request, not the 25 that sort first.
   final int maxToolsPerIntegration;
+
+  /// The soonest expiry among the sessions written; null until a write happens.
+  DateTime? _expiresAt;
+
+  /// True when the sessions are close enough to expiry that Pi must be restarted:
+  /// Pi reads mcp.json once per process, so a fresh file alone changes nothing.
+  Future<bool> refreshIfNeeded({Duration margin = const Duration(minutes: 5)}) async {
+    final expiry = _expiresAt;
+    if (expiry == null) return false;
+    if (DateTime.now().isBefore(expiry.subtract(margin))) return false;
+    debugPrint('agent mcp: sessions expiring, re-minting');
+    await write();
+    return true;
+  }
 
   File get _configFile => File('${layout.rootfs}/root/.pi/agent/mcp.json');
 
@@ -51,13 +65,15 @@ class AgentMcp {
         final connection = entry.value;
         try {
           final tools = await client.integrationTools(integration);
-          final pinned = tools.take(maxToolsPerIntegration).toList(growable: false);
+          final pinned = rankTools(tools, limit: maxToolsPerIntegration);
           final session = await client.createAgentSession(
             integration: integration,
             connectionId: connection.id,
             pinnedTools: pinned,
           );
           if (session.mcpUrl.isEmpty || session.sessionToken.isEmpty) continue;
+          final expiry = session.expiresAt;
+          if (_expiresAt == null || expiry.isBefore(_expiresAt!)) _expiresAt = expiry;
           servers[integration] = {
             'url': session.mcpUrl,
             // The session token is short-lived and scoped to this integration; it is
@@ -95,4 +111,33 @@ class AgentMcp {
   void _deleteConfig() {
     if (_configFile.existsSync()) _configFile.deleteSync();
   }
+}
+
+
+/// Scores a tool by what it is likely to be asked to do, because the alphabetical
+/// twenty-five of a 120-tool integration are mostly administrative: `actions_delete_`
+/// sorts before `issues_list_`.
+///
+/// Reads score highest, writes next, unknown tools in the middle, and anything that
+/// destroys data last — an agent that cannot list issues is useless, and one that
+/// starts by deleting a repository is worse than useless.
+List<String> rankTools(List<String> tools, {int limit = 25}) {
+  const read = ['list', 'get', 'search', 'find', 'fetch', 'read', 'show', 'describe'];
+  const write = ['create', 'update', 'add', 'comment', 'post', 'send', 'write', 'set', 'edit'];
+  const destructive = ['delete', 'remove', 'destroy', 'archive', 'transfer', 'rename', 'purge', 'revoke'];
+
+  int score(String name) {
+    final lower = name.toLowerCase();
+    if (destructive.any(lower.contains)) return -10;
+    if (read.any(lower.contains)) return 10;
+    if (write.any(lower.contains)) return 5;
+    return 0;
+  }
+
+  final ranked = [...tools]
+    ..sort((a, b) {
+      final byScore = score(b).compareTo(score(a));
+      return byScore != 0 ? byScore : a.compareTo(b);
+    });
+  return ranked.take(limit).toList(growable: false);
 }
