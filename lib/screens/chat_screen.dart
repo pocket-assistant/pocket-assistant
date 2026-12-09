@@ -1,12 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import '../agent/agent_harness.dart';
 import '../agent/conversation.dart';
 import '../agent/harness_factory.dart';
 import '../settings/app_settings.dart';
 import '../theme/tokens.dart';
+import '../widgets/chief_pill.dart';
 import '../widgets/empty_state.dart';
-import '../widgets/menu_button.dart';
+import 'settings_screen.dart';
 
 /// One persistent session. A status line while the agent works, then the answer.
 /// Tool calls never appear here — that is the design, not an oversight.
@@ -29,6 +33,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   int _resolveToken = 0;
   final TextEditingController _input = TextEditingController();
   final ScrollController _scroll = ScrollController();
+  DateTime? _busySince;
+  Timer? _ticker;
 
   @override
   void initState() {
@@ -138,11 +144,24 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final text = _input.text;
     if (text.trim().isEmpty) return;
     _input.clear();
-    await conversation.send(text);
+    _busySince = DateTime.now();
+    _ticker?.cancel();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+    setState(() {});
+    try {
+      await conversation.send(text);
+    } finally {
+      _ticker?.cancel();
+      _ticker = null;
+      if (mounted) setState(() => _busySince = null);
+    }
   }
 
   @override
   void dispose() {
+    _ticker?.cancel();
     widget.settings.removeListener(_onSettingsChanged);
     WidgetsBinding.instance.removeObserver(this);
     _conversation?.removeListener(_onChanged);
@@ -161,7 +180,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         bottom: false,
         child: Column(
           children: [
-            ScreenMenu(settings: widget.settings, center: const _AgentIdentity()),
+            _ChatHeader(settings: widget.settings),
             const Expanded(
               child: Padding(
                 padding: EdgeInsets.fromLTRB(16, 24, 16, 24),
@@ -181,7 +200,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       bottom: false,
       child: Column(
         children: [
-          ScreenMenu(settings: widget.settings, center: const _AgentIdentity()),
+          _ChatHeader(settings: widget.settings),
           Expanded(
             child: messages.isEmpty
                 ? const Padding(
@@ -194,11 +213,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   )
                 : ListView.builder(
                     controller: _scroll,
-                    padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                     itemCount: messages.length + (conversation.status == null ? 0 : 1),
                     itemBuilder: (context, i) {
                       if (i < messages.length) return _Bubble(message: messages[i]);
-                      return _StatusLine(label: conversation.status!);
+                      return _StatusLine(label: conversation.status!, since: _busySince);
                     },
                   ),
           ),
@@ -242,27 +261,70 @@ class _ErrorNote extends StatelessWidget {
   }
 }
 
-/// Who the conversation is with, shown in the chat header.
-class _AgentIdentity extends StatelessWidget {
-  const _AgentIdentity();
+/// Chat's own header: menu at the top left, the portrait centred, and the
+/// name pill overlapping it. Fixed height so the thread always starts at 145.
+class _ChatHeader extends StatelessWidget {
+  const _ChatHeader({required this.settings});
+
+  final AppSettings settings;
+
+  void _openSettings(BuildContext context) {
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => SettingsScreen(settings: settings),
+    ));
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 28,
-          height: 28,
-          decoration: const BoxDecoration(color: Pd.accentSoft, shape: BoxShape.circle),
-          child: const Icon(Icons.auto_awesome, size: 15, color: Pd.accent),
-        ),
-        const SizedBox(width: 8),
-        const Text(
-          'Chief',
-          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: Pd.ink),
-        ),
-      ],
+    return SizedBox(
+      height: 145,
+      child: Stack(
+        children: [
+          Positioned(
+            left: 16,
+            top: 32,
+            child: SizedBox(
+              width: 40,
+              height: 40,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(20),
+                onTap: () => _openSettings(context),
+                child: Center(
+                  child: SvgPicture.asset('assets/figma/menu.svg', width: 24, height: 24),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            top: 32,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: Container(
+                width: 68,
+                height: 68,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFFD9C4B4),
+                  border: Border.all(color: Colors.white, width: 2),
+                  boxShadow: const [
+                    BoxShadow(color: Color(0x1F1C1712), blurRadius: 10, offset: Offset(0, 2)),
+                  ],
+                ),
+                child: ClipOval(
+                  child: SvgPicture.asset('assets/figma/avatar.svg', width: 68, height: 68),
+                ),
+              ),
+            ),
+          ),
+          const Positioned(
+            top: 85,
+            left: 0,
+            right: 0,
+            child: Center(child: ChiefPill()),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -278,7 +340,7 @@ class _Bubble extends StatelessWidget {
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
-        constraints: const BoxConstraints(maxWidth: 300),
+        constraints: const BoxConstraints(maxWidth: 296),
         margin: const EdgeInsets.only(bottom: 12),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
@@ -293,7 +355,7 @@ class _Bubble extends StatelessWidget {
         ),
         child: Text(
           message.text,
-          style: const TextStyle(fontSize: 14, height: 1.42, color: Pd.ink),
+          style: const TextStyle(fontSize: 14, height: 20 / 14, color: Pd.ink),
         ),
       ),
     );
@@ -301,28 +363,37 @@ class _Bubble extends StatelessWidget {
 }
 
 class _StatusLine extends StatelessWidget {
-  const _StatusLine({required this.label});
+  const _StatusLine({required this.label, this.since});
 
   final String label;
+  final DateTime? since;
+
+  String? get _elapsed {
+    final start = since;
+    if (start == null) return null;
+    final seconds = DateTime.now().difference(start).inSeconds;
+    return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+  }
 
   @override
   Widget build(BuildContext context) {
+    final elapsed = _elapsed;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12, left: 4),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: const BoxDecoration(color: Pd.liveGreen, shape: BoxShape.circle),
-          ),
+          SvgPicture.asset('assets/figma/pulse.svg', width: 8, height: 8),
           const SizedBox(width: 9),
           Text(
             label,
             style: const TextStyle(
                 fontSize: 15.5, fontWeight: FontWeight.w500, color: Pd.muted),
           ),
+          if (elapsed != null) ...[
+            const SizedBox(width: 9),
+            Text(elapsed, style: const TextStyle(fontSize: 12, color: Pd.faint)),
+          ],
         ],
       ),
     );
@@ -345,6 +416,9 @@ class _Composer extends StatelessWidget {
         color: Pd.surface,
         borderRadius: BorderRadius.circular(28),
         border: Border.all(color: Pd.hairline),
+        boxShadow: const [
+          BoxShadow(color: Color(0x1A1C1712), blurRadius: 5, offset: Offset(0, 2)),
+        ],
       ),
       child: Row(
         children: [
@@ -352,7 +426,7 @@ class _Composer extends StatelessWidget {
             width: 36,
             height: 36,
             decoration: const BoxDecoration(color: Pd.accentSoft, shape: BoxShape.circle),
-            child: const Icon(Icons.add, size: 20, color: Pd.accent),
+            child: SvgPicture.asset('assets/figma/plus.svg', width: 20, height: 20),
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -371,6 +445,7 @@ class _Composer extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           GestureDetector(
+            key: const Key('chat-send'),
             onTap: busy ? null : onSend,
             child: Container(
               width: 40,
@@ -378,8 +453,11 @@ class _Composer extends StatelessWidget {
               decoration: BoxDecoration(
                 color: busy ? Pd.hairline : Pd.accent,
                 shape: BoxShape.circle,
+                boxShadow: const [
+                  BoxShadow(color: Color(0x291C1712), blurRadius: 5, offset: Offset(0, 2)),
+                ],
               ),
-              child: const Icon(Icons.arrow_upward, size: 20, color: Colors.white),
+              child: SvgPicture.asset('assets/figma/send.svg', width: 20, height: 20),
             ),
           ),
         ],

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import '../theme/tokens.dart';
 
@@ -11,9 +12,9 @@ class BottomBar extends StatelessWidget {
   final ValueChanged<int> onChanged;
 
   static const _tabs = [
-    (icon: Icons.home_outlined, active: Icons.home_rounded, label: 'Home'),
-    (icon: Icons.chat_bubble_outline, active: Icons.chat_bubble, label: 'Chat'),
-    (icon: Icons.checklist_outlined, active: Icons.checklist_rounded, label: 'Tasks'),
+    (asset: 'assets/figma/tab-home.svg', label: 'Home'),
+    (asset: 'assets/figma/tab-chat.svg', label: 'Chat'),
+    (asset: 'assets/figma/tab-tasks.svg', label: 'Tasks'),
   ];
 
   @override
@@ -39,10 +40,14 @@ class BottomBar extends StatelessWidget {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(
-                      i == index ? _tabs[i].active : _tabs[i].icon,
-                      size: 24,
-                      color: i == index ? Pd.accent : Pd.muted,
+                    SvgPicture.asset(
+                      _tabs[i].asset,
+                      width: 24,
+                      height: 24,
+                      colorFilter: ColorFilter.mode(
+                        i == index ? Pd.accent : Pd.muted,
+                        BlendMode.srcIn,
+                      ),
                     ),
                     const SizedBox(height: 4),
                     Text(
