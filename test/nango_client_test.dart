@@ -1,0 +1,141 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pocketassistant/connectors/nango_client.dart';
+
+/// A stand-in Nango that records what it was asked.
+class _FakeNango {
+  late HttpServer server;
+  String? seenAuth;
+  String? seenPath;
+  Map<String, String> seenQuery = const {};
+  String? seenBody;
+  int status = 200;
+  Object? response;
+
+  Future<void> start() async {
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      seenAuth = request.headers.value(HttpHeaders.authorizationHeader);
+      seenPath = request.uri.path;
+      seenQuery = request.uri.queryParameters;
+      final body = await utf8.decodeStream(request);
+      seenBody = body.isEmpty ? null : body;
+      request.response.statusCode = status;
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(jsonEncode(response ?? const {}));
+      await request.response.close();
+    });
+  }
+
+  String get baseUrl => 'http://127.0.0.1:${server.port}';
+  Future<void> stop() => server.close(force: true);
+}
+
+void main() {
+  late _FakeNango nango;
+
+  setUp(() async {
+    nango = _FakeNango();
+    await nango.start();
+  });
+  tearDown(() => nango.stop());
+
+  NangoClient client({String? baseUrl}) =>
+      NangoClient(baseUrl: baseUrl ?? nango.baseUrl, apiKey: 'nango-secret');
+
+  group('validateKey', () {
+    test('asks /connections and sends the key as a bearer token', () async {
+      nango.response = {'connections': []};
+      await client().validateKey();
+      expect(nango.seenPath, '/connections');
+      expect(nango.seenAuth, 'Bearer nango-secret');
+      expect(nango.seenQuery['limit'], '1');
+    });
+
+    test('a 401 is an auth failure the screen can name', () async {
+      nango.status = 401;
+      nango.response = {'message': 'Invalid API key'};
+      await expectLater(
+        client().validateKey(),
+        throwsA(isA<NangoException>()
+            .having((e) => e.isAuthFailure, 'isAuthFailure', isTrue)
+            .having((e) => e.message, 'message', contains('Invalid API key'))),
+      );
+    });
+
+    test('a self-hosted base URL with a trailing slash still resolves', () async {
+      nango.response = {'connections': []};
+      await client(baseUrl: '${nango.baseUrl}/nango/').validateKey();
+      expect(nango.seenPath, '/nango/connections');
+    });
+  });
+
+  test('connections parse into integrations, not raw ids', () async {
+    nango.response = {
+      'connections': [
+        {'id': 'gh-1', 'provider_config_key': 'github', 'created': '2026-12-01T10:00:00Z', 'tags': {'device': 'abc'}},
+        {'id': 'sl-1', 'provider_config_key': 'slack'},
+      ],
+    };
+    final list = await client().connections();
+    expect(list, hasLength(2));
+    expect(list.first.integration, 'github');
+    expect(list.first.tags['device'], 'abc');
+    expect(list.last.createdAt, isNull);
+  });
+
+  test('an agent session scopes the tenant by tag', () async {
+    nango.response = {
+      'data': {
+        'session_id': 's1',
+        'session_token': 'nango_agent_session_x',
+        'mcp_url': 'https://api.nango.dev/session/s1/mcp',
+        'expires_at': '2099-01-01T00:00:00Z',
+      },
+    };
+    final session = await client().createAgentSession(
+      tags: {'device': 'abc'},
+      integrations: ['github'],
+    );
+
+    final sent = jsonDecode(nango.seenBody!) as Map;
+    expect((sent['tenant'] as Map)['connections'], isNotNull);
+    expect(sent['integrations'], ['github']);
+    expect(session.mcpUrl, 'https://api.nango.dev/session/s1/mcp');
+    expect(session.isExpired, isFalse);
+  });
+
+  test('a session in the past reads as expired', () async {
+    nango.response = {
+      'data': {
+        'session_id': 's1',
+        'session_token': 't',
+        'mcp_url': 'u',
+        'expires_at': '2020-01-01T00:00:00Z',
+      },
+    };
+    final session = await client().createAgentSession();
+    expect(session.isExpired, isTrue);
+  });
+
+  test('a connect session returns the link the user opens', () async {
+    nango.response = {
+      'data': {
+        'token': 'connect-token',
+        'connect_link': 'https://app.nango.dev/connect?token=connect-token',
+        'expires_at': '2099-01-01T00:00:00Z',
+      },
+    };
+    final session = await client().createConnectSession(
+      tags: {'device': 'abc'},
+      allowedIntegrations: ['github'],
+    );
+
+    final sent = jsonDecode(nango.seenBody!) as Map;
+    expect(sent['allowed_integrations'], ['github']);
+    expect(sent['tags'], {'device': 'abc'});
+    expect(session.connectLink, contains('connect?token='));
+  });
+}
