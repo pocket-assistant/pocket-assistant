@@ -58,7 +58,12 @@ class AgentMcp {
             // The session token is short-lived and scoped to this integration; it is
             // written literally because the file already lives inside the guest.
             'headers': {'Authorization': 'Bearer ${session.sessionToken}'},
-            'exposure': 'direct',
+            // `codemode` exposure is what pairs with codemode.mode=only: Pi lists the
+            // server in the system prompt's mcp_servers section, and the model reaches
+            // the tools through searchTools/describeTool inside a script. 'direct' would
+            // declare them, which mode=only then hides — invisible either way.
+            'exposure': 'codemode',
+            'description': '$integration: ${pinned.length} tools via Nango',
           };
           debugPrint('agent mcp: $integration -> ${pinned.length} tools');
         } on NangoException catch (e) {

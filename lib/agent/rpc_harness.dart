@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -200,7 +201,12 @@ class RpcHarness implements AgentHarness {
       environment: environment,
     );
     _pending.clear();
-    process.stderr.transform(utf8.decoder).listen(_pending.add);
+    process.stderr.transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
+      _pending.add(line);
+      // Pi writes diagnostics to stderr and protocol records to stdout; without this
+      // an MCP server that fails to connect is invisible on the device.
+      debugPrint('pi: $line');
+    });
     _listenTo(process);
     process.exitCode.then((_) {
       if (identical(_process, process)) _process = null;
