@@ -75,13 +75,15 @@ void main() {
   test('connections parse into integrations, not raw ids', () async {
     nango.response = {
       'connections': [
-        {'id': 'gh-1', 'provider_config_key': 'github', 'created': '2026-12-01T10:00:00Z', 'tags': {'device': 'abc'}},
+        {'id': 3516992, 'connection_id': 'gh-1', 'provider_config_key': 'github', 'created': '2026-12-01T10:00:00Z', 'tags': {'device': 'abc'}},
         {'id': 'sl-1', 'provider_config_key': 'slack'},
       ],
     };
     final list = await client().connections();
     expect(list, hasLength(2));
     expect(list.first.integration, 'github');
+    // the internal row id must not be mistaken for the connection id
+    expect(list.first.id, 'gh-1');
     expect(list.first.tags['device'], 'abc');
     expect(list.last.createdAt, isNull);
   });

@@ -233,7 +233,9 @@ class NangoClient implements NangoApi {
   NangoConnection _connection(Map<String, Object?> json) {
     final tags = json['tags'];
     return NangoConnection(
-      id: (json['id'] ?? json['connection_id'] ?? '').toString(),
+      // connection_id is the id the API uses; 'id' is Nango's internal row number,
+      // and patching with it answers 'Failed to find connection'.
+      id: (json['connection_id'] ?? json['id'] ?? '').toString(),
       providerConfigKey: (json['provider_config_key'] ?? json['provider'] ?? '').toString(),
       createdAt: DateTime.tryParse((json['created'] ?? json['created_at'] ?? '').toString()),
       tags: tags is Map
