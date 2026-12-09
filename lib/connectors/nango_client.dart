@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'dart:io';
 
 /// A failure from Nango that the UI should say out loud rather than swallow.
@@ -200,6 +201,24 @@ class NangoClient implements NangoApi {
     );
   }
 
+
+  /// Nango's own word for the setup cost. Parsed defensively: guessing `none` here
+  /// made the catalogue offer Connect for GitHub, and sending NANGO_MANAGED for a
+  /// provider without a managed app answers invalid_union on [credentials, type].
+  static String _setupTypeOf(Map<String, Object?> json) {
+    final setup = json['setup'];
+    if (setup is Map) {
+      final type = setup['type'];
+      if (type is String && type.isNotEmpty) return type;
+      if (setup['nango_managed'] == true) return 'nango-managed-app';
+    }
+    if (setup is String && setup.isNotEmpty) return setup;
+    if (json['nango_managed'] == true) return 'nango-managed-app';
+    // Unknown is treated as 'needs setup': better to hide a usable app than to send
+    // the user into a browser flow that cannot succeed.
+    return 'required';
+  }
+
   NangoConnection _connection(Map<String, Object?> json) {
     final tags = json['tags'];
     return NangoConnection(
@@ -278,6 +297,11 @@ class NangoClient implements NangoApi {
     });
     final raw = body['data'];
     if (raw is! List) return const [];
+    if (raw.isNotEmpty && raw.first is Map<String, Object?>) {
+      // One line per fetch: the catalogue's shape is the thing most likely to differ
+      // from its documentation, and this is where we find out.
+      debugPrint('nango catalog sample setup: ${((raw.first as Map)['setup']).toString()}');
+    }
     return raw.whereType<Map<String, Object?>>().map((json) {
       return NangoCatalogProvider(
         key: (json['name'] ?? '').toString(),
@@ -286,7 +310,7 @@ class NangoClient implements NangoApi {
         categories: (json['categories'] is List)
             ? (json['categories'] as List).map((c) => c.toString()).toList(growable: false)
             : const [],
-        setupType: json['setup'] is Map ? ((json['setup'] as Map)['type'] ?? 'none').toString() : 'none',
+        setupType: _setupTypeOf(json),
       );
     }).toList(growable: false);
   }
