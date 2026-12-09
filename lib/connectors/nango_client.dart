@@ -100,8 +100,7 @@ abstract interface class NangoApi {
   Future<List<String>> integrationTools(String integrationKey, {int limit});
   Future<void> ensureIntegration(String provider, {bool nangoManaged});
   Future<NangoAgentSession> createAgentSession({
-    String? endUserId,
-    Map<String, String> tags,
+    required Map<String, String> tags,
     String? integration,
     List<String> pinnedTools,
   });
@@ -149,23 +148,23 @@ class NangoClient implements NangoApi {
   /// `github` rather than `nango`: the scoping happens here.
   @override
   Future<NangoAgentSession> createAgentSession({
-    String? endUserId,
-    Map<String, String> tags = const {},
+    required Map<String, String> tags,
     String? integration,
     List<String> pinnedTools = const [],
   }) async {
+    if (tags.isEmpty) {
+      // The API answers invalid_type on [tenant, connections, any, 0, tags]: a
+      // tenant selector must name something, and 'this install' is all we have.
+      throw ArgumentError('an agent session needs at least one tenant tag');
+    }
     final body = await _send('POST', '/sessions', payload: {
-      if (endUserId != null || tags.isNotEmpty)
-        'tenant': {
-          'connections': {
-            'any': [
-              {
-                'end_user_id': ?endUserId,
-                if (tags.isNotEmpty) 'tags': tags,
-              },
-            ],
-          },
+      'tenant': {
+        'connections': {
+          'any': [
+            {'tags': tags},
+          ],
         },
+      },
       if (integration != null) 'toolset': {integration: '*'},
       if (integration != null && pinnedTools.isNotEmpty)
         'pinned_tools': {integration: pinnedTools},

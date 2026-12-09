@@ -48,7 +48,7 @@ class AgentMcp {
           final tools = await client.integrationTools(integration);
           final pinned = tools.take(maxToolsPerIntegration).toList(growable: false);
           final session = await client.createAgentSession(
-            endUserId: settings.installId,
+            tags: {'device': settings.installId},
             integration: integration,
             pinnedTools: pinned,
           );
