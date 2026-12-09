@@ -48,13 +48,14 @@ class MissingKeyHarness implements AgentHarness {
   Future<void> dispose() async {}
 }
 
-/// Pi's argv for one session. Tools are off on purpose: nothing is hooked up yet,
-/// and a model that can run bash inside a fresh rootfs is a decision, not a default.
+/// Pi's argv for one session. The built-in tools run inside the PRoot rootfs,
+/// and codemode lets the model call them from JavaScript. Pi does not ask before
+/// a tool call, so the rootfs is the boundary.
 List<String> buildPiArgs(AppSettings settings) {
   final args = <String>[
     '--mode', 'rpc',
     '--no-session',
-    '--no-tools',
+    '--tools', 'read,bash,edit,write,grep,find,ls,codemode',
     '--provider', settings.providerId,
   ];
   if (settings.model.isNotEmpty) args.addAll(['--model', settings.model]);

@@ -6,6 +6,22 @@ import 'package:pocketassistant/agent/harness_factory.dart';
 import 'package:pocketassistant/settings/app_settings.dart';
 
 void main() {
+  test('Pi starts with the built-in tools and codemode enabled', () {
+    final settings = AppSettings(dataDir: Directory.systemTemp)
+      ..providerId = 'opencode-go'
+      ..model = 'deepseek-v4.1-flash';
+
+    final args = buildPiArgs(settings);
+
+    expect(args, isNot(contains('--no-tools')));
+    final index = args.indexOf('--tools');
+    expect(index, isNonNegative);
+    expect(
+      args[index + 1].split(','),
+      containsAll(['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls', 'codemode']),
+    );
+  });
+
   test('no stored key returns a harness that fails before Pi starts', () async {
     final settings = AppSettings(dataDir: Directory.systemTemp)
       ..providerId = 'opencode-go'
