@@ -41,6 +41,7 @@ class _FakeApi implements NangoApi {
 
   @override
   Future<NangoConnectSession> createConnectSession({
+    required String endUserId,
     Map<String, String> tags = const {},
     List<String>? allowedIntegrations,
   }) async =>

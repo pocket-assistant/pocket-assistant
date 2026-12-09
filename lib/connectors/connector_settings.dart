@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -58,6 +59,10 @@ class ConnectorSettings extends ChangeNotifier {
   String? keyLast4;
   bool hasKey = false;
 
+  /// A stable id for this install. Nango needs an end user on every connection,
+  /// and 'this phone' is the only identity the app honestly has today.
+  String installId = '';
+
   File get _file => File('${_directory.path}/$_fileName');
 
   Future<void> load() async {
@@ -67,10 +72,15 @@ class ConnectorSettings extends ChangeNotifier {
         if (decoded is Map<String, dynamic>) {
           baseUrl = (decoded['baseUrl'] as String?) ?? defaultBaseUrl;
           keyLast4 = decoded['keyLast4'] as String?;
+          installId = (decoded['installId'] as String?) ?? '';
         }
       }
     } on FormatException {
       // A corrupt settings file is not worth refusing to start over.
+    }
+    if (installId.isEmpty) {
+      installId = _newInstallId();
+      _save();
     }
     try {
       hasKey = (await _secrets.read(_keyName))?.isNotEmpty ?? false;
@@ -148,10 +158,17 @@ class ConnectorSettings extends ChangeNotifier {
     notifyListeners();
   }
 
+  static String _newInstallId() {
+    final random = Random.secure();
+    final bytes = List<int>.generate(8, (_) => random.nextInt(256));
+    return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  }
+
   void _save() {
     _directory.createSync(recursive: true);
     _file.writeAsStringSync(jsonEncode({
       'baseUrl': baseUrl,
+      'installId': installId,
       if (keyLast4 != null) 'keyLast4': keyLast4,
     }));
   }

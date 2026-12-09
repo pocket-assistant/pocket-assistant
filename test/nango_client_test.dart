@@ -129,12 +129,14 @@ void main() {
       },
     };
     final session = await client().createConnectSession(
+      endUserId: "device-1",
       tags: {'device': 'abc'},
       allowedIntegrations: ['github'],
     );
 
     final sent = jsonDecode(nango.seenBody!) as Map;
     expect(sent['allowed_integrations'], ['github']);
+    expect((sent['end_user'] as Map)['id'], 'device-1');
     expect(sent['tags'], {'device': 'abc'});
     expect(session.connectLink, contains('connect?token='));
   });

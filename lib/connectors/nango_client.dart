@@ -91,6 +91,7 @@ abstract interface class NangoApi {
     List<String>? integrations,
   });
   Future<NangoConnectSession> createConnectSession({
+    required String endUserId,
     Map<String, String> tags,
     List<String>? allowedIntegrations,
   });
@@ -164,10 +165,14 @@ class NangoClient implements NangoApi {
 
   @override
   Future<NangoConnectSession> createConnectSession({
+    required String endUserId,
     Map<String, String> tags = const {},
     List<String>? allowedIntegrations,
   }) async {
     final body = await _send('POST', '/connect/sessions', payload: {
+      // Nango requires an end user even though the schema calls it deprecated:
+      // without it the API answers invalid_body on [end_user].
+      'end_user': {'id': endUserId},
       if (tags.isNotEmpty) 'tags': tags,
       'allowed_integrations': ?allowedIntegrations,
     });
@@ -231,6 +236,18 @@ class NangoClient implements NangoApi {
       if (decoded is Map) {
         final message = decoded['message'] ?? decoded['error'];
         if (message != null) return message.toString();
+        // validation failures carry their detail here, not in message
+        final errors = decoded['errors'];
+        if (errors is List && errors.isNotEmpty) {
+          final first = errors.first;
+          if (first is Map) {
+            final detail = first['message'];
+            final path = first['path'];
+            if (detail != null) {
+              return path == null ? detail.toString() : '$detail (${path.toString()})';
+            }
+          }
+        }
       }
     } on FormatException {
       // fall through to the raw body

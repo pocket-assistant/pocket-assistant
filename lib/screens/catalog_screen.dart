@@ -57,7 +57,10 @@ class _CatalogScreenState extends State<CatalogScreen> {
     if (client == null) return;
     try {
       await client.ensureIntegration(provider.key);
-      final session = await client.createConnectSession(allowedIntegrations: [provider.key]);
+      final session = await client.createConnectSession(
+        endUserId: widget.settings.installId,
+        allowedIntegrations: [provider.key],
+      );
       final link = session.connectLink;
       if (link == null || link.isEmpty) {
         throw NangoException(200, 'Nango returned no connect link');
