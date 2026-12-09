@@ -97,11 +97,13 @@ abstract interface class NangoApi {
   Future<List<NangoConnection>> connections({int limit});
   Future<List<NangoCatalogProvider>> catalog({String? search, int limit, int page});
   Future<Set<String>> integrationKeys();
+  Future<List<String>> integrationTools(String integrationKey, {int limit});
   Future<void> ensureIntegration(String provider, {bool nangoManaged});
   Future<NangoAgentSession> createAgentSession({
+    String? endUserId,
     Map<String, String> tags,
-    Map<String, Object?>? toolset,
-    List<String>? integrations,
+    String? integration,
+    List<String> pinnedTools,
   });
   Future<NangoConnectSession> createConnectSession({
     required String endUserId,
@@ -147,21 +149,30 @@ class NangoClient implements NangoApi {
   /// `github` rather than `nango`: the scoping happens here.
   @override
   Future<NangoAgentSession> createAgentSession({
+    String? endUserId,
     Map<String, String> tags = const {},
-    Map<String, Object?>? toolset,
-    List<String>? integrations,
+    String? integration,
+    List<String> pinnedTools = const [],
   }) async {
     final body = await _send('POST', '/sessions', payload: {
-      if (tags.isNotEmpty)
+      if (endUserId != null || tags.isNotEmpty)
         'tenant': {
           'connections': {
             'any': [
-              {'tags': tags},
+              {
+                'end_user_id': ?endUserId,
+                if (tags.isNotEmpty) 'tags': tags,
+              },
             ],
           },
         },
-      'toolset': ?toolset,
-      'integrations': ?integrations,
+      if (integration != null) 'toolset': {integration: '*'},
+      if (integration != null && pinnedTools.isNotEmpty)
+        'pinned_tools': {integration: pinnedTools},
+      // The meta tools are what make a session look like Nango to the model; with
+      // every tool pinned we want the integration's own tool names instead.
+      if (integration != null && pinnedTools.isNotEmpty)
+        'meta_tools': {'nango_tool_search': false, 'nango_execute': false},
     });
     final data = body['data'];
     if (data is! Map<String, Object?>) {
@@ -317,6 +328,23 @@ class NangoClient implements NangoApi {
 
   /// Integration keys configured in the environment. Connecting an app needs one to
   /// exist, so the catalog has to be able to create it on the way in.
+  /// The tools an integration exposes. A session lists none of them unless they are
+  /// pinned by name, which is why this has to come first.
+  @override
+  Future<List<String>> integrationTools(String integrationKey, {int limit = 100}) async {
+    final body = await _send('GET', '/integrations/\$integrationKey/functions', query: {
+      'type': 'tool',
+      'limit': '\$limit',
+    });
+    final raw = body['data'];
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map<String, Object?>>()
+        .map((json) => (json['name'] ?? '').toString())
+        .where((name) => name.isNotEmpty)
+        .toList(growable: false);
+  }
+
   @override
   Future<Set<String>> integrationKeys() async {
     final body = await _send('GET', '/integrations');

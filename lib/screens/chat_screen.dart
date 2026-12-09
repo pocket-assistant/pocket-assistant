@@ -9,6 +9,7 @@ import '../agent/background.dart';
 import '../agent/chat_store.dart';
 import '../agent/conversation.dart';
 import '../agent/harness_factory.dart';
+import '../connectors/connector_settings.dart';
 import '../settings/app_settings.dart';
 import '../theme/tokens.dart';
 import '../widgets/chief_pill.dart';
@@ -17,9 +18,10 @@ import '../widgets/empty_state.dart';
 /// One persistent session. A status line while the agent works, then the answer.
 /// Tool calls never appear here — that is the design, not an oversight.
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({required this.settings, this.harness, super.key});
+  const ChatScreen({required this.settings, this.connectors, this.harness, super.key});
 
   final AppSettings settings;
+  final ConnectorSettings? connectors;
 
   /// Injected by tests; the app uses the fake harness until the runtime ships.
   final AgentHarness? harness;
@@ -108,7 +110,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final resolvedSignature = signature ?? await _harnessSignature();
     if (!mounted || resolution != _resolveToken) return;
 
-    final choice = await buildHarness(widget.settings);
+    final choice = await buildHarness(widget.settings, connectors: widget.connectors);
     if (!mounted || resolution != _resolveToken) {
       await choice.harness.dispose();
       return;

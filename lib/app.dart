@@ -105,7 +105,7 @@ class _ShellState extends State<Shell> {
               index: _index,
               children: [
                 HomeScreen(settings: widget.settings),
-                ChatScreen(settings: widget.settings),
+                ChatScreen(settings: widget.settings, connectors: widget.connectors),
                 TasksScreen(settings: widget.settings),
               ],
             ),

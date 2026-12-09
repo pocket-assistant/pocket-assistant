@@ -29,13 +29,17 @@ class _FakeApi implements NangoApi {
   Future<Set<String>> integrationKeys() async => const {};
 
   @override
+  Future<List<String>> integrationTools(String integrationKey, {int limit = 100}) async => const [];
+
+  @override
   Future<void> ensureIntegration(String provider, {bool nangoManaged = false}) async {}
 
   @override
   Future<NangoAgentSession> createAgentSession({
+    String? endUserId,
     Map<String, String> tags = const {},
-    Map<String, Object?>? toolset,
-    List<String>? integrations,
+    String? integration,
+    List<String> pinnedTools = const [],
   }) async =>
       throw UnimplementedError();
 

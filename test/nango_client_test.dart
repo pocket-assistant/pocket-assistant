@@ -97,12 +97,14 @@ void main() {
     };
     final session = await client().createAgentSession(
       tags: {'device': 'abc'},
-      integrations: ['github'],
+      integration: 'github',
+      pinnedTools: ['list_issues'],
     );
 
     final sent = jsonDecode(nango.seenBody!) as Map;
     expect((sent['tenant'] as Map)['connections'], isNotNull);
-    expect(sent['integrations'], ['github']);
+    expect(sent['toolset'], {'github': '*'});
+    expect(sent['pinned_tools'], {'github': ['list_issues']});
     expect(session.mcpUrl, 'https://api.nango.dev/session/s1/mcp');
     expect(session.isExpired, isFalse);
   });

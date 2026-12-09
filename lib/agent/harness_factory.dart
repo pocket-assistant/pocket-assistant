@@ -1,10 +1,13 @@
+import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../runtime/credential_proxy.dart';
+import '../connectors/agent_mcp.dart';
 import '../runtime/pi_config.dart';
 import '../runtime/proot_runtime.dart';
 import '../runtime/runtime_installer.dart';
 import '../runtime/runtime_layout.dart';
+import '../connectors/connector_settings.dart';
 import '../settings/app_settings.dart';
 import 'agent_harness.dart';
 import 'fake_harness.dart';
@@ -70,7 +73,7 @@ List<String> buildPiArgs(AppSettings settings) {
 /// If the runtime is installed and a model is chosen, this speaks to a real Pi
 /// inside the rootfs. Otherwise it says exactly why not — a silent fallback to a
 /// fake that looks real is the worst outcome available here.
-Future<HarnessChoice> buildHarness(AppSettings settings) async {
+Future<HarnessChoice> buildHarness(AppSettings settings, {ConnectorSettings? connectors}) async {
   // Credentials come before the runtime: launching Pi without a key only turns
   // a Settings omission into a process that fails later, less clearly.
   final envName = _keyEnvironment[settings.providerId];
@@ -107,6 +110,14 @@ Future<HarnessChoice> buildHarness(AppSettings settings) async {
     // Every tool is reached through a codemode script. Written before launch so a
     // reinstall of the rootfs cannot silently fall back to declared tools.
     config.ensureCodemodeOnly();
+
+    // The user's connections become MCP servers named after the integrations, so the
+    // model calls github__* rather than a Nango tool. Best effort: Nango being down
+    // must not stop the agent from talking.
+    if (connectors != null && connectors.hasKey) {
+      final servers = await AgentMcp(settings: connectors, layout: layout).write();
+      if (servers == 0) debugPrint('agent mcp: no servers written');
+    }
 
     CredentialProxy? proxy;
     final environment = Map<String, String>.from(runtime.environment);
