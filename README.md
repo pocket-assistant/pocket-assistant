@@ -17,6 +17,7 @@ Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi �
 ```
 
 - **Home** is agent-composed: an A2UI v1.0 surface the agent writes with tool calls.
+  Codemode runs in `only` mode, so every tool is a `tools.*` call inside a script.
 - **Chat** is one persistent session: a status line while the agent works, then the
   final answer. Tool calls never render there.
 - **Tasks** is shared: the agent files work, the user completes it.

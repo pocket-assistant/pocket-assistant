@@ -1,0 +1,59 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'runtime_layout.dart';
+
+/// Pi's configuration inside the guest.
+///
+/// Written on every launch rather than baked into the rootfs image: the image is a
+/// downloaded artefact with a pinned checksum, and a setting that lives in it can
+/// only be changed by shipping a new one.
+class PiConfig {
+  PiConfig(this.layout);
+
+  final RuntimeLayout layout;
+
+  Directory get _agentDir => Directory('${layout.rootfs}/root/.pi');
+  File get settingsFile => File('${_agentDir.path}/settings.json');
+  File get modelsFile => File('${_agentDir.path}/models.json');
+
+  /// `codemode.mode = only`: every tool is reached through a codemode script, so
+  /// `tools.bash(...)` and friends are the only surface the model has. That is the
+  /// point — one place where a call can be seen, and one place where the approval
+  /// gate will have to sit.
+  void ensureCodemodeOnly() {
+    _agentDir.createSync(recursive: true);
+    final existing = _read(settingsFile);
+    existing['codemode'] = {
+      ...(existing['codemode'] is Map ? Map<String, Object?>.from(existing['codemode'] as Map) : <String, Object?>{}),
+      'mode': 'only',
+    };
+    settingsFile.writeAsStringSync(const JsonEncoder.withIndent('  ').convert(existing));
+  }
+
+  /// Points one provider at a base URL (the loopback credential proxy).
+  void routeProviderTo(String providerId, String baseUrl) {
+    _agentDir.createSync(recursive: true);
+    final existing = _read(modelsFile);
+    final providers = existing['providers'] is Map
+        ? Map<String, Object?>.from(existing['providers'] as Map)
+        : <String, Object?>{};
+    providers[providerId] = {
+      ...(providers[providerId] is Map ? Map<String, Object?>.from(providers[providerId] as Map) : <String, Object?>{}),
+      'baseUrl': baseUrl,
+    };
+    existing['providers'] = providers;
+    modelsFile.writeAsStringSync(const JsonEncoder.withIndent('  ').convert(existing));
+  }
+
+  Map<String, Object?> _read(File file) {
+    if (!file.existsSync()) return <String, Object?>{};
+    try {
+      final decoded = jsonDecode(file.readAsStringSync());
+      if (decoded is Map<String, Object?>) return Map<String, Object?>.from(decoded);
+    } on FormatException {
+      // A corrupt config is ours to rewrite, not the user's to debug.
+    }
+    return <String, Object?>{};
+  }
+}

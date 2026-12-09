@@ -72,10 +72,21 @@ whatever it can read in `/workspace`; the proxy gives us the place to enforce a 
 
 ## Codemode
 
-`codemode.mode` stays `on`: declared tools remain declared and codemode adds the script
-lane beside them. `only` was considered and rejected for now, because it hides tools
-from the model's declaration surface and makes the approval gate's job harder to
-reason about.
+`codemode.mode` is **`only`**, written into the guest's `settings.json` on every
+launch (`PiConfig.ensureCodemodeOnly`). Every tool the model uses is reached through
+a codemode script — `tools.bash(...)`, `tools.read(...)` — and no tool is declared to
+the model directly.
+
+That is one surface instead of two, which matters for two reasons:
+
+1. The model cannot sidestep the script lane, so there is exactly one place a call
+   can be observed.
+2. The approval gate has a single interception point per call: the codemode bridge,
+   not Pi's `tool_call` event plus every declared tool beside it.
+
+The cost is that a script can make several calls and only the last one is visible in
+the answer; the per-call records have to come from the bridge, which is where the
+gate will sit anyway.
 
 ## Not decided
 

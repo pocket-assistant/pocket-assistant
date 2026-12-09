@@ -1,9 +1,7 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:path_provider/path_provider.dart';
 
 import '../runtime/credential_proxy.dart';
+import '../runtime/pi_config.dart';
 import '../runtime/proot_runtime.dart';
 import '../runtime/runtime_installer.dart';
 import '../runtime/runtime_layout.dart';
@@ -105,6 +103,11 @@ Future<HarnessChoice> buildHarness(AppSettings settings) async {
     // The key stays here, in the app. Pi is pointed at a loopback proxy and given
     // a placeholder, so the guest never holds a usable credential — PRoot leaves
     // the guest on the phone's network stack, which makes 127.0.0.1 reachable.
+    final config = PiConfig(layout);
+    // Every tool is reached through a codemode script. Written before launch so a
+    // reinstall of the rootfs cannot silently fall back to declared tools.
+    config.ensureCodemodeOnly();
+
     CredentialProxy? proxy;
     final environment = Map<String, String>.from(runtime.environment);
     if (upstream != null && envName != null && key != null && key.isNotEmpty) {
@@ -114,7 +117,7 @@ Future<HarnessChoice> buildHarness(AppSettings settings) async {
       );
       await proxy.start();
       environment[envName] = proxy.placeholder;
-      _writeModelsJson(layout, settings.providerId, proxy.baseUrl);
+      config.routeProviderTo(settings.providerId, proxy.baseUrl);
     }
 
     final harness = RpcHarness(
@@ -133,19 +136,6 @@ Future<HarnessChoice> buildHarness(AppSettings settings) async {
   } catch (e) {
     return HarnessChoice(FakeHarness(), real: false, reason: 'runtime unavailable: \$e');
   }
-}
-
-/// Points Pi's provider at the loopback proxy. `baseUrl` is the only field Pi
-/// needs changed; its models and authentication stay as they are.
-void _writeModelsJson(RuntimeLayout layout, String providerId, String baseUrl) {
-  final dir = Directory('\${layout.rootfs}/root/.pi');
-  dir.createSync(recursive: true);
-  final file = File('\${dir.path}/models.json');
-  file.writeAsStringSync(jsonEncode({
-    'providers': {
-      providerId: {'baseUrl': baseUrl},
-    },
-  }));
 }
 
 /// Keeps the proxy alive for exactly as long as the harness that needs it.
