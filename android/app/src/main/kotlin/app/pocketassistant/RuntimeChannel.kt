@@ -2,7 +2,6 @@ package app.pocketassistant
 
 import android.content.Context
 import android.net.ConnectivityManager
-import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -16,7 +15,7 @@ import java.io.File
 ///   copy is inert until it is chmod-ed inside writable storage.
 ///
 /// This channel exposes both, because Dart cannot reach either on its own.
-class RuntimeChannel(private val activity: FlutterActivity) {
+class RuntimeChannel(private val context: Context) {
 
     companion object {
         const val CHANNEL = "pocketassistant/runtime"
@@ -25,7 +24,7 @@ class RuntimeChannel(private val activity: FlutterActivity) {
     fun register(engine: FlutterEngine) {
         MethodChannel(engine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
-                "nativeLibraryDir" -> result.success(activity.applicationInfo.nativeLibraryDir)
+                "nativeLibraryDir" -> result.success(context.applicationInfo.nativeLibraryDir)
                 "dnsServers" -> {
                     try {
                         result.success(dnsServers())
@@ -42,7 +41,7 @@ class RuntimeChannel(private val activity: FlutterActivity) {
                         try {
                             val target = File(destination)
                             target.parentFile?.mkdirs()
-                            activity.assets.open(assetPath).use { input ->
+                            context.assets.open(assetPath).use { input ->
                                 target.outputStream().use { output -> input.copyTo(output) }
                             }
                             result.success(target.length())
@@ -61,7 +60,7 @@ class RuntimeChannel(private val activity: FlutterActivity) {
     /// values are the ones Android is already using, which only the platform
     /// can report. Link-local IPv6 addresses keep their %iface scope suffix.
     private fun dnsServers(): List<String> {
-        val manager = activity.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return emptyList()
         val network = manager.activeNetwork ?: return emptyList()
         val properties = manager.getLinkProperties(network) ?: return emptyList()

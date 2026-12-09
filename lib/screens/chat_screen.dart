@@ -5,6 +5,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 
 import '../agent/agent_harness.dart';
+import '../agent/background.dart';
 import '../agent/chat_store.dart';
 import '../agent/conversation.dart';
 import '../agent/harness_factory.dart';
@@ -162,9 +163,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (mounted) setState(() {});
     });
     setState(() {});
+    unawaited(BackgroundWork.start());
     try {
       await conversation.send(text);
     } finally {
+      unawaited(BackgroundWork.stop());
       _ticker?.cancel();
       _ticker = null;
       if (mounted) setState(() => _busySince = null);
@@ -196,7 +199,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           children: [
             _ChatHeader(settings: widget.settings),
             const Expanded(
-              child: Padding(
+              child: SingleChildScrollView(
                 padding: EdgeInsets.fromLTRB(16, 24, 16, 24),
                 child: EmptyState(
                   icon: Icons.chat_bubble_outline,
@@ -217,7 +220,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           _ChatHeader(settings: widget.settings),
           Expanded(
             child: messages.isEmpty
-                ? const Padding(
+                ? const SingleChildScrollView(
                     padding: EdgeInsets.fromLTRB(16, 24, 16, 24),
                     child: EmptyState(
                       icon: Icons.chat_bubble_outline,
@@ -290,6 +293,31 @@ class _ChatHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The keyboard can leave less height than the full portrait header. Drop to
+    // the menu row so the composer and the thread never overflow.
+    final compact = MediaQuery.viewInsetsOf(context).bottom > 0;
+    if (compact) {
+      return SizedBox(
+        height: 56,
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Padding(
+            padding: const EdgeInsets.only(left: 16),
+            child: SizedBox(
+              width: 40,
+              height: 40,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(20),
+                onTap: () => _openSettings(context),
+                child: Center(
+                  child: SvgPicture.asset('assets/figma/menu.svg', width: 24, height: 24),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return SizedBox(
       height: 145,
       child: Stack(

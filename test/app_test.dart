@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pocketassistant/settings/app_settings.dart';
 import 'package:pocketassistant/app.dart';
@@ -24,6 +25,22 @@ void main() {
 
     expect(find.text('Good morning, Riley'), findsNothing);
     expect(find.text('Nothing needs you'), findsNothing);
+  });
+
+  testWidgets('chat does not overflow when the keyboard opens', (tester) async {
+    tester.view.physicalSize = const Size(384, 832);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(PocketAssistantApp(settingsOverride: settings()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Chat'));
+    await tester.pumpAndSettle();
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 400);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('switching tabs shows the chat and tasks empty states', (tester) async {
