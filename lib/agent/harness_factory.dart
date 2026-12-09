@@ -21,12 +21,31 @@ const _keyEnvironment = <String, String>{
   'radius': 'RADIUS_API_KEY',
 };
 
+/// The one sentence Chat shows when Pi is never started because there is no key.
+const missingKeyMessage = 'Add an API key in Settings';
+
 class HarnessChoice {
   const HarnessChoice(this.harness, {required this.real, required this.reason});
 
   final AgentHarness harness;
   final bool real;
   final String reason;
+}
+
+/// Fails a turn before Pi is launched. A missing key is a Settings problem, and
+/// saying so is more useful than a runtime that exits on its first request.
+class MissingKeyHarness implements AgentHarness {
+  const MissingKeyHarness([this.message = missingKeyMessage]);
+
+  final String message;
+
+  @override
+  Stream<AgentEvent> send(String text) async* {
+    yield AgentFailed(message);
+  }
+
+  @override
+  Future<void> dispose() async {}
 }
 
 /// Pi's argv for one session. Tools are off on purpose: nothing is hooked up yet,
@@ -48,9 +67,17 @@ List<String> buildPiArgs(AppSettings settings) {
 /// inside the rootfs. Otherwise it says exactly why not — a silent fallback to a
 /// fake that looks real is the worst outcome available here.
 Future<HarnessChoice> buildHarness(AppSettings settings) async {
+  // Credentials come before the runtime: launching Pi without a key only turns
+  // a Settings omission into a process that fails later, less clearly.
+  final envName = _keyEnvironment[settings.providerId];
+  if (!settings.hasKey || envName == null) {
+    return const HarnessChoice(MissingKeyHarness(), real: false, reason: missingKeyMessage);
+  }
+
   if (settings.model.isEmpty) {
     return HarnessChoice(FakeHarness(), real: false, reason: 'no model chosen yet');
   }
+
   try {
     final directory = await getApplicationSupportDirectory();
     final nativeLibs = await const RuntimeChannel().nativeLibraryDir();
@@ -67,8 +94,10 @@ Future<HarnessChoice> buildHarness(AppSettings settings) async {
     final runtime = ProotRuntime(layout);
     final environment = Map<String, String>.from(runtime.environment);
     final key = await settings.readKey();
-    final envName = _keyEnvironment[settings.providerId];
-    if (key != null && key.isNotEmpty && envName != null) environment[envName] = key;
+    if (key == null || key.isEmpty) {
+      return const HarnessChoice(MissingKeyHarness(), real: false, reason: missingKeyMessage);
+    }
+    environment[envName] = key;
 
     return HarnessChoice(
       RpcHarness(
@@ -78,10 +107,10 @@ Future<HarnessChoice> buildHarness(AppSettings settings) async {
         environment: environment,
       ),
       real: true,
-      reason: 'pi · \${settings.providerId} · \${settings.model}',
+      reason: 'pi · ${settings.providerId} · ${settings.model}',
     );
   } catch (e) {
-    return HarnessChoice(FakeHarness(), real: false, reason: 'runtime unavailable: \$e');
+    return HarnessChoice(FakeHarness(), real: false, reason: 'runtime unavailable: $e');
   }
 }
 

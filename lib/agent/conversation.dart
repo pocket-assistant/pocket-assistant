@@ -19,9 +19,11 @@ class ChatMessage {
 class Conversation extends ChangeNotifier {
   Conversation(this._harness);
 
-  final AgentHarness _harness;
+  AgentHarness _harness;
   final List<ChatMessage> _messages = [];
   StreamSubscription<AgentEvent>? _sub;
+  Completer<void>? _turn;
+  ChatMessage? _reply;
   String? _status;
   String? _error;
   bool _busy = false;
@@ -32,6 +34,17 @@ class Conversation extends ChangeNotifier {
   bool get busy => _busy;
   bool get isEmpty => _messages.isEmpty;
 
+  /// Swap the harness under a live session. The transcript belongs to the user,
+  /// so a Settings change must not throw it away.
+  void replaceHarness(AgentHarness harness) {
+    if (identical(harness, _harness)) return;
+    _stopTurn();
+    unawaited(_harness.dispose());
+    _harness = harness;
+    _error = null;
+    notifyListeners();
+  }
+
   Future<void> send(String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty || _busy) return;
@@ -41,33 +54,41 @@ class Conversation extends ChangeNotifier {
     _messages.add(ChatMessage(role: Role.you, text: trimmed));
     final reply = ChatMessage(role: Role.chief, text: '', streaming: true);
     _messages.add(reply);
+    _reply = reply;
     notifyListeners();
 
     final completer = Completer<void>();
-    _sub = _harness.send(trimmed).listen(
-      (event) {
-        switch (event) {
-          case AgentStatusChanged(label: final label):
-            _status = label;
-          case AgentTextDelta(text: final delta):
-            reply.text = delta;
-          case AgentSettled():
-            _finish(reply, completer);
-          case AgentFailed(message: final message):
-            _error = message;
-            _finish(reply, completer);
-        }
-        notifyListeners();
-      },
-      onError: (Object e) {
-        _error = e.toString();
-        _finish(reply, completer);
-        notifyListeners();
-      },
-      onDone: () {
-        if (!completer.isCompleted) _finish(reply, completer);
-      },
-    );
+    _turn = completer;
+    try {
+      _sub = _harness.send(trimmed).listen(
+        (event) {
+          switch (event) {
+            case AgentStatusChanged(label: final label):
+              _status = label;
+            case AgentTextDelta(text: final delta):
+              reply.text = delta;
+            case AgentSettled():
+              _finish(reply, completer);
+            case AgentFailed(message: final message):
+              _error = message;
+              _finish(reply, completer);
+          }
+          notifyListeners();
+        },
+        onError: (Object e) {
+          _error = e.toString();
+          _finish(reply, completer);
+          notifyListeners();
+        },
+        onDone: () {
+          if (!completer.isCompleted) _finish(reply, completer);
+        },
+      );
+    } catch (e) {
+      _error = e.toString();
+      _finish(reply, completer);
+      notifyListeners();
+    }
     return completer.future;
   }
 
@@ -78,15 +99,35 @@ class Conversation extends ChangeNotifier {
     }
     _status = null;
     _busy = false;
+    _reply = null;
+    if (identical(_turn, completer)) _turn = null;
     _sub?.cancel();
     _sub = null;
     if (!completer.isCompleted) completer.complete();
   }
 
+  /// Cancel the in-flight turn, if any, and let its send future finish. Used
+  /// when the harness is replaced or the conversation is disposed.
+  void _stopTurn() {
+    _sub?.cancel();
+    _sub = null;
+    final reply = _reply;
+    _reply = null;
+    if (reply != null) {
+      reply.streaming = false;
+      if (reply.text.trim().isEmpty) reply.text = 'Stopped.';
+    }
+    _status = null;
+    _busy = false;
+    final turn = _turn;
+    _turn = null;
+    if (turn != null && !turn.isCompleted) turn.complete();
+  }
+
   @override
   void dispose() {
-    _sub?.cancel();
-    _harness.dispose();
+    _stopTurn();
+    unawaited(_harness.dispose());
     super.dispose();
   }
 }

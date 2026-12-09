@@ -32,6 +32,28 @@ android {
         noCompress += listOf("bin", "pi", "gz")
     }
 
+    // PRoot is a program, but Android only lets an app exec files from
+    // nativeLibraryDir, so it ships as jniLibs/libproot.so. Under AGP 9's default
+    // (modern) packaging the .so files stay compressed inside the APK and
+    // nativeLibraryDir is empty: there is then nothing to exec at all.
+    // useLegacyPackaging extracts them on install (android:extractNativeLibs=true),
+    // which is what makes an exec-able nativeLibraryDir. Verified by opening the
+    // built APK and looking for lib/arm64-v8a/libproot.so, not just by the build
+    // succeeding.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            // The payload is already stripped; stripping again would either do
+            // nothing or damage the loader stubs. Keep them byte-identical.
+            keepDebugSymbols += listOf(
+                "**/libproot.so",
+                "**/libproot-loader.so",
+                "**/libtalloc.so",
+                "**/libandroid-shmem.so",
+            )
+        }
+    }
+
     defaultConfig {
         applicationId = "app.pocketassistant"
         minSdk = 37

@@ -29,6 +29,31 @@ jobs:
       - name: Dependencies
         run: flutter pub get
 
+      # The runtime binaries are gitignored (150 MB of third-party ELFs), so a
+      # fresh checkout has no payload. Without these two steps the APK still
+      # builds, installs and launches — and then fails the first time it tries
+      # to exec PRoot. That is exactly the failure this job exists to prevent,
+      # so it fetches and bundles before building rather than testing the build
+      # alone.
+      - name: Runtime toolchain
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends patchelf binutils
+
+      # fetch_runtime.sh reuses any complete artefacts already present, so the
+      # cache saves the 150 MB download. Keyed on pins.json; the termux package
+      # revision is resolved from the live index, so clear the cache to pick up
+      # a rebuilt proot.
+      - name: Cache fetched runtime
+        uses: actions/cache@v4
+        with:
+          path: /tmp/rt
+          key: runtime-${{ hashFiles('runtime/pins.json') }}-${{ runner.os }}
+
+      - name: Fetch runtime
+        run: ./tool/fetch_runtime.sh /tmp/rt
+
+      - name: Bundle runtime into the app
+        run: ./tool/bundle_runtime.sh /tmp/rt
+
       - name: Analyze
         run: flutter analyze --fatal-infos
 
@@ -37,6 +62,19 @@ jobs:
 
       - name: Build debug APK
         run: flutter build apk --debug
+
+      # Presence in the APK is cheap to assert and would have caught a missing
+      # payload before anyone installed the thing.
+      - name: Verify the APK carries the runtime
+        run: |
+          set -e
+          APK=build/app/outputs/flutter-apk/app-debug.apk
+          for f in lib/arm64-v8a/libproot.so lib/arm64-v8a/libproot-loader.so \
+                   lib/arm64-v8a/libtalloc.so lib/arm64-v8a/libandroid-shmem.so \
+                   assets/runtime/rootfs.bin assets/runtime/pi; do
+            unzip -l "$APK" | grep -q " $f$" || { echo "APK is missing $f" >&2; exit 1; }
+          done
+          ls -l "$APK"
 
       - uses: actions/upload-artifact@v4
         with:

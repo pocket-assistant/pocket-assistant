@@ -1,0 +1,63 @@
+# AGENTS.md
+
+Pocket Assistant: a Flutter app that runs an on-device agent (Pi) inside a PRoot Ubuntu rootfs. Android only; the iOS project is kept in-tree but not built.
+
+## Read first
+- `docs/ARCHITECTURE.md` for the decisions and the open questions.
+- `README.md`'s "Status: scaffold" line is stale: the real Pi path exists now. Trust the code and CI over that line.
+- `runtime/README.md` and `tool/*.sh` before touching the runtime.
+
+## Toolchain (this workspace)
+Flutter 3.47.2 / Dart 3.13.2, Java 17, Android platform 37, NDK 28.2.13676358. They live under `/workspace/toolchains`; `android/local.properties` points there and is gitignored. Export for every shell:
+
+```sh
+export ANDROID_SDK_ROOT=/workspace/toolchains/android-sdk
+export ANDROID_HOME=$ANDROID_SDK_ROOT
+export JAVA_HOME=$(dirname $(dirname $(readlink -f $(which java))))
+export PATH=/workspace/toolchains/flutter/bin:$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$JAVA_HOME/bin:$PATH
+```
+
+Elsewhere: install Flutter 3.47.2 stable and SDK platform 37. The SDK package is `platforms;android-37.0`; Gradle looks for `platforms/android-37`, so a symlink may be required.
+
+## Commands
+- `flutter pub get`
+- `flutter analyze --fatal-infos` — CI gate; infos are fatal.
+- `flutter test` — 34 tests; no device or runtime needed.
+- Single file: `flutter test test/rpc_harness_test.dart`
+- Single test: `flutter test --plain-name "two consecutive turns"`
+- `flutter build apk --debug`
+
+## The runtime payload is the trap
+`android/app/src/main/jniLibs/` and `android/app/src/main/assets/runtime/` are gitignored (~150 MB). A plain `flutter build apk` produces an installable app that launches, but Chat silently uses `FakeHarness` ("runtime not installed"). To build a functional APK:
+
+```sh
+./tool/fetch_runtime.sh /tmp/rt
+./tool/bundle_runtime.sh /tmp/rt
+flutter build apk --debug
+```
+
+Requires `python3`, `patchelf`, `readelf` (binutils), and `dpkg-deb` or `bsdtar`. `tool/verify_runtime.sh` checks the shipped jniLibs (NEEDED, AArch64, 16 KB PT_LOAD); `bundle_runtime.sh` calls it.
+
+Do not remove these, they were each a device failure:
+- `--hard-dereference` when tarring the rootfs: Android denies `link()` inside app data.
+- Absolute-symlink rewrite relative to the rootfs root, plus the escape guard: toybox tar rejects absolute or escaping symlinks.
+- `useLegacyPackaging = true` and `keepDebugSymbols`: jniLibs must extract to `nativeLibraryDir` or PRoot cannot execute.
+- proot's `DT_NEEDED` retargeted to `libtalloc.so`, plus `libandroid-shmem`; loader32 is intentionally not shipped.
+
+## App architecture
+- `lib/agent/agent_harness.dart` is the only seam (status/delta/settled/failed). `harness_factory.dart` picks `RpcHarness` when model, key and runtime are ready; otherwise `FakeHarness`/`MissingKeyHarness` with a reason shown in Chat.
+- `RpcHarness` speaks Pi's JSONL RPC over stdio. Subscribe to stdout once per process, one controller per turn, reset the text buffer per send, and surface `response success:false`, `message_end` errors and process exit. `test/rpc_harness_test.dart` drives it with a fake process.
+- `lib/runtime/`: `runtime_layout.dart` owns paths/readiness (proot, loader, talloc, shmem, rootfs, pi); `runtime_installer.dart` copies assets, wipes the partial rootfs, extracts, installs Pi, writes DNS and smoke-tests; `proot_runtime.dart` owns argv/env; `runtime_dns.dart` writes resolv.conf.
+- `lib/settings/app_settings.dart`: provider/model/key. The key lives only in `flutter_secure_storage`; `provider.json` stores no secret. OpenCode Go models are fetched live from `baseUrl`; built-in providers use hardcoded model IDs.
+- Screens: Home is the agent-composed A2UI surface; Chat is one session with a status line and a final answer, no tool cards; Tasks; Settings/Providers. `ScreenMenu` is the shared top bar, and Chat adds the Chief identity in its centre.
+
+## Tests
+Widget tests inject `settingsOverride` and a harness; they do not touch path_provider or secure storage. Follow that pattern or you will hit MissingPluginException. Runtime tests use temp directories and do not need a device.
+
+## Gotchas
+- `minSdk = 37`: only Android 17 devices install. The Galaxy S26 Ultra is the test device.
+- On device: Settings → About → Runtime → Install. It wipes the partial rootfs first, so retries are safe.
+- The version shown in Settings is hardcoded in `settings_screen.dart`; bump it with `pubspec.yaml`.
+- `runtime/pins.json` claims checksums are verified at install time; today they are only verified at fetch time. Don't rely on the app re-checking.
+- No codegen, migrations, or backend. Never commit runtime binaries.
+- CI fetches and bundles the runtime, then asserts the APK payload. Keep that order: fetch/bundle → analyze → test → build.
