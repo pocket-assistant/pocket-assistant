@@ -31,6 +31,26 @@ class NangoConnection {
   String get integration => providerConfigKey;
 }
 
+/// One entry in Nango's catalog: the provider, not an integration yet.
+class NangoCatalogProvider {
+  const NangoCatalogProvider({
+    required this.key,
+    required this.displayName,
+    required this.authMode,
+    this.categories = const [],
+  });
+
+  final String key;
+  final String displayName;
+  final String authMode;
+  final List<String> categories;
+
+  String get subtitle {
+    if (categories.isEmpty) return authMode.toLowerCase();
+    return categories.take(2).join(' · ');
+  }
+}
+
 /// A short-lived agent session: the MCP URL Pi connects to and the token it uses.
 class NangoAgentSession {
   const NangoAgentSession({
@@ -57,12 +77,32 @@ class NangoConnectSession {
   final DateTime expiresAt;
 }
 
+/// What the app needs from Nango, as an interface so screens can be tested
+/// without a socket.
+abstract interface class NangoApi {
+  Future<void> validateKey();
+  Future<List<NangoConnection>> connections({int limit});
+  Future<List<NangoCatalogProvider>> catalog({String? search, int limit, int page});
+  Future<Set<String>> integrationKeys();
+  Future<void> ensureIntegration(String provider);
+  Future<NangoAgentSession> createAgentSession({
+    Map<String, String> tags,
+    Map<String, Object?>? toolset,
+    List<String>? integrations,
+  });
+  Future<NangoConnectSession> createConnectSession({
+    Map<String, String> tags,
+    List<String>? allowedIntegrations,
+  });
+  void close();
+}
+
 /// Nango's HTTP API, callable from the app so the API key never enters the guest.
 ///
 /// Four calls is the whole of what the Connectors screens need: prove the key, list
 /// what is connected, mint an agent session for Pi, mint a connect session for the
 /// user. Everything else Nango offers is somebody else's problem until it is not.
-class NangoClient {
+class NangoClient implements NangoApi {
   NangoClient({
     required String baseUrl,
     required this.apiKey,
@@ -76,10 +116,12 @@ class NangoClient {
 
   /// Proves the key works. A saved key that does not is the worst state this
   /// screen can be in, so the first save calls this and refuses to store a failure.
+  @override
   Future<void> validateKey() async {
     await _send('GET', '/connections', query: {'limit': '1'});
   }
 
+  @override
   Future<List<NangoConnection>> connections({int limit = 200}) async {
     final body = await _send('GET', '/connections', query: {'limit': '$limit'});
     final raw = body['connections'];
@@ -89,6 +131,7 @@ class NangoClient {
 
   /// One session per connected integration is how the agent ends up calling
   /// `github` rather than `nango`: the scoping happens here.
+  @override
   Future<NangoAgentSession> createAgentSession({
     Map<String, String> tags = const {},
     Map<String, Object?>? toolset,
@@ -119,6 +162,7 @@ class NangoClient {
     );
   }
 
+  @override
   Future<NangoConnectSession> createConnectSession({
     Map<String, String> tags = const {},
     List<String>? allowedIntegrations,
@@ -196,5 +240,58 @@ class NangoClient {
     return trimmed.length > 200 ? trimmed.substring(0, 200) : trimmed;
   }
 
+  @override
+  Future<List<NangoCatalogProvider>> catalog({String? search, int limit = 50, int page = 0}) async {
+    final body = await _send('GET', '/catalog', query: {
+      if (search != null && search.isNotEmpty) 'search': search,
+      'limit': '$limit',
+      'page': '$page',
+    });
+    final raw = body['data'];
+    if (raw is! List) return const [];
+    return raw.whereType<Map<String, Object?>>().map((json) {
+      return NangoCatalogProvider(
+        key: (json['name'] ?? '').toString(),
+        displayName: (json['display_name'] ?? json['name'] ?? '').toString(),
+        authMode: (json['auth_mode'] ?? '').toString(),
+        categories: (json['categories'] is List)
+            ? (json['categories'] as List).map((c) => c.toString()).toList(growable: false)
+            : const [],
+      );
+    }).toList(growable: false);
+  }
+
+  /// Integration keys configured in the environment. Connecting an app needs one to
+  /// exist, so the catalog has to be able to create it on the way in.
+  @override
+  Future<Set<String>> integrationKeys() async {
+    final body = await _send('GET', '/integrations');
+    final raw = body['data'];
+    if (raw is! List) return const {};
+    return raw
+        .whereType<Map<String, Object?>>()
+        .map((json) => (json['unique_key'] ?? '').toString())
+        .where((key) => key.isNotEmpty)
+        .toSet();
+  }
+
+  /// Creates an integration for a provider if the environment does not have one.
+  /// Nango-managed OAuth apps make this one call, which is what lets the catalog
+  /// behave like a store rather than a to-do list for a dashboard.
+  @override
+  Future<void> ensureIntegration(String provider) async {
+    try {
+      await _send('POST', '/integrations', payload: {
+        'unique_key': provider,
+        'provider': provider,
+      });
+    } on NangoException catch (e) {
+      // Already there is not a failure; anything else is.
+      if (e.statusCode == 409) return;
+      if (!(e.statusCode == 400 && e.message.toLowerCase().contains('already'))) rethrow;
+    }
+  }
+
+  @override
   void close() => _http.close(force: true);
 }

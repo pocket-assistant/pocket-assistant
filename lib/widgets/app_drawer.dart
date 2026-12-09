@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../app_version.dart';
+import '../connectors/connector_settings.dart';
+import '../screens/connectors_screen.dart';
 import '../screens/settings_screen.dart';
 import '../settings/app_settings.dart';
 import '../theme/tokens.dart';
@@ -9,9 +11,10 @@ import '../theme/tokens.dart';
 /// The drawer behind the hamburger on every tab. Memory, Skills, Schedules and
 /// Connectors are the agent's surface; Settings and About are the app's.
 class AppDrawer extends StatelessWidget {
-  const AppDrawer({required this.settings, super.key});
+  const AppDrawer({required this.settings, this.connectors, super.key});
 
   final AppSettings settings;
+  final ConnectorSettings? connectors;
 
   @override
   Widget build(BuildContext context) {
@@ -52,7 +55,7 @@ class AppDrawer extends StatelessWidget {
             _Item(
               icon: Icons.power_outlined,
               label: 'Connectors',
-              onTap: () => _soon(context, 'Connectors'),
+              onTap: () => _openConnectors(context),
             ),
             const SizedBox(height: 10),
             const _Section('APP'),
@@ -84,6 +87,16 @@ class AppDrawer extends StatelessWidget {
     final messenger = ScaffoldMessenger.of(context);
     Navigator.of(context).pop();
     messenger.showSnackBar(SnackBar(content: Text('$label is not built yet')));
+  }
+
+  void _openConnectors(BuildContext context) {
+    final navigator = Navigator.of(context);
+    final connectors = this.connectors;
+    navigator.pop();
+    if (connectors == null) return;
+    navigator.push(MaterialPageRoute(
+      builder: (_) => ConnectorsScreen(settings: connectors),
+    ));
   }
 
   void _openSettings(BuildContext context) {

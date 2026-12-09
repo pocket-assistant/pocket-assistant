@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'screens/chat_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/tasks_screen.dart';
+import 'connectors/connector_settings.dart';
 import 'settings/app_settings.dart';
 import 'theme/tokens.dart';
 import 'widgets/app_drawer.dart';
@@ -23,6 +24,7 @@ class PocketAssistantApp extends StatefulWidget {
 
 class _PocketAssistantAppState extends State<PocketAssistantApp> {
   AppSettings? _settings;
+  ConnectorSettings? _connectors;
 
   @override
   void initState() {
@@ -44,13 +46,24 @@ class _PocketAssistantAppState extends State<PocketAssistantApp> {
       // do not persist. Better than a blank screen and a stack trace.
       directory = Directory.systemTemp;
     }
+    final connectors = ConnectorSettings(dataDir: directory);
+    try {
+      await connectors.load();
+    } catch (_) {
+      // Connectors are optional; a store that will not open must not blank the app.
+    }
     final settings = AppSettings(dataDir: directory);
     try {
       await settings.load();
     } catch (_) {
       // A settings store that cannot be read must not blank the app.
     }
-    if (mounted) setState(() => _settings = settings);
+    if (mounted) {
+      setState(() {
+        _settings = settings;
+        _connectors = connectors;
+      });
+    }
   }
 
   @override
@@ -62,16 +75,17 @@ class _PocketAssistantAppState extends State<PocketAssistantApp> {
       debugShowCheckedModeBanner: false,
       home: settings == null
           ? const Scaffold(backgroundColor: Pd.canvas, body: SizedBox.shrink())
-          : Shell(settings: settings),
+          : Shell(settings: settings, connectors: _connectors),
     );
   }
 }
 
 /// Three tabs, one session, one agent-built surface.
 class Shell extends StatefulWidget {
-  const Shell({required this.settings, super.key});
+  const Shell({required this.settings, required this.connectors, super.key});
 
   final AppSettings settings;
+  final ConnectorSettings? connectors;
 
   @override
   State<Shell> createState() => _ShellState();
@@ -83,7 +97,7 @@ class _ShellState extends State<Shell> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      drawer: AppDrawer(settings: widget.settings),
+      drawer: AppDrawer(settings: widget.settings, connectors: widget.connectors),
       body: Column(
         children: [
           Expanded(

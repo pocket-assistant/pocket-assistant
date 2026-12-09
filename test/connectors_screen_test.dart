@@ -1,0 +1,138 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pocketassistant/connectors/connector_settings.dart';
+import 'package:pocketassistant/connectors/nango_client.dart';
+import 'package:pocketassistant/screens/connectors_screen.dart';
+import 'package:pocketassistant/theme/tokens.dart';
+
+/// The one thing the screen needs from Nango, faked: a key that is accepted or
+/// refused, and an empty connection list.
+class _FakeApi implements NangoApi {
+  _FakeApi(this.apiKey);
+
+  final String apiKey;
+
+  @override
+  Future<void> validateKey() async {
+    if (!apiKey.startsWith('good')) throw NangoException(401, 'Invalid API key');
+  }
+
+  @override
+  Future<List<NangoConnection>> connections({int limit = 200}) async => const [];
+
+  @override
+  Future<List<NangoCatalogProvider>> catalog({String? search, int limit = 50, int page = 0}) async => const [];
+
+  @override
+  Future<Set<String>> integrationKeys() async => const {};
+
+  @override
+  Future<void> ensureIntegration(String provider) async {}
+
+  @override
+  Future<NangoAgentSession> createAgentSession({
+    Map<String, String> tags = const {},
+    Map<String, Object?>? toolset,
+    List<String>? integrations,
+  }) async =>
+      throw UnimplementedError();
+
+  @override
+  Future<NangoConnectSession> createConnectSession({
+    Map<String, String> tags = const {},
+    List<String>? allowedIntegrations,
+  }) async =>
+      throw UnimplementedError();
+
+  @override
+  void close() {}
+}
+
+/// pumpAndSettle never returns while an indeterminate spinner is on screen, and
+/// the save button shows one.
+Future<void> settle(WidgetTester tester) async {
+  for (var i = 0; i < 20; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+void main() {
+  late Directory data;
+  late ConnectorSettings permissive;
+  late ConnectorSettings strict;
+
+  // Settings are built and loaded in setUp, outside the fake-async zone a
+  // testWidgets body runs in: awaiting real I/O or a platform channel inside the
+  // body simply never completes, which looks like a hang and is not.
+  setUp(() async {
+    data = await Directory.systemTemp.createTemp('connectors');
+    permissive = ConnectorSettings(dataDir: data, secrets: _MemorySecrets(), clientFactory: (baseUrl, apiKey) => _FakeApi(apiKey));
+    strict = ConnectorSettings(
+        dataDir: Directory('${data.path}/strict'),
+        secrets: _MemorySecrets(),
+        clientFactory: (baseUrl, apiKey) => _FakeApi(apiKey));
+    await permissive.load();
+    await strict.load();
+  });
+  tearDown(() => data.deleteSync(recursive: true));
+
+  Widget screen(ConnectorSettings settings) => MaterialApp(
+        theme: buildTheme(),
+        home: ConnectorsScreen(settings: settings),
+      );
+
+  testWidgets('first run offers a key and hides the Nango URL until asked', (tester) async {
+    await tester.pumpWidget(screen(permissive));
+    await settle(tester);
+
+    expect(find.text('not connected yet'), findsOneWidget);
+    expect(find.text('https://api.nango.dev'), findsNothing);
+    expect(find.text('Save and continue'), findsOneWidget);
+
+    await tester.tap(find.text('Advanced'));
+    await settle(tester);
+    expect(find.text('https://api.nango.dev'), findsWidgets);
+  });
+
+  testWidgets('a rejected key is named, and nothing is stored', (tester) async {
+    await tester.pumpWidget(screen(strict));
+    await settle(tester);
+
+    await tester.enterText(find.byType(TextField).first, 'bad-key');
+    await tester.tap(find.text('Save and continue'));
+    await settle(tester);
+
+    expect(find.textContaining('Nango rejected that key'), findsOneWidget);
+    expect(strict.hasKey, isFalse);
+  });
+
+  testWidgets('an accepted key lands on the empty state with a catalog entry', (tester) async {
+    await tester.pumpWidget(screen(strict));
+    await settle(tester);
+
+    await tester.enterText(find.byType(TextField).first, 'good-key');
+    await tester.tap(find.text('Save and continue'));
+    await settle(tester);
+
+    expect(strict.hasKey, isTrue);
+    expect(find.text('Nothing connected yet'), findsOneWidget);
+    expect(find.text('Catalog'), findsOneWidget);
+  });
+}
+
+/// The Keystore has no plugin under flutter_test, and a first-run flow that cannot
+/// store a key cannot be tested at all without this.
+class _MemorySecrets implements SecretStore {
+  final Map<String, String> _values = {};
+
+  @override
+  Future<String?> read(String key) async => _values[key];
+
+  @override
+  Future<void> write(String key, String value) async => _values[key] = value;
+
+  @override
+  Future<void> delete(String key) async => _values.remove(key);
+}

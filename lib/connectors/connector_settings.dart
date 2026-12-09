@@ -1,0 +1,158 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import 'nango_client.dart';
+
+/// Where the key lives. The app uses the platform Keystore; tests use memory, so
+/// the first-run flow can be exercised without a device.
+abstract interface class SecretStore {
+  Future<String?> read(String key);
+  Future<void> write(String key, String value);
+  Future<void> delete(String key);
+}
+
+class KeystoreSecrets implements SecretStore {
+  KeystoreSecrets([FlutterSecureStorage? storage]) : _storage = storage ?? const FlutterSecureStorage();
+
+  final FlutterSecureStorage _storage;
+
+  @override
+  Future<String?> read(String key) => _storage.read(key: key);
+
+  @override
+  Future<void> write(String key, String value) => _storage.write(key: key, value: value);
+
+  @override
+  Future<void> delete(String key) => _storage.delete(key: key);
+}
+
+/// The Nango credential, held by the app and used only from the app.
+///
+/// The key goes to the Keystore; the file holds the base URL and the last four
+/// characters, which is enough to recognise a key without being able to use it.
+class ConnectorSettings extends ChangeNotifier {
+  ConnectorSettings({
+    required Directory dataDir,
+    SecretStore? secrets,
+    NangoApi Function(String baseUrl, String apiKey)? clientFactory,
+    this.validator,
+  })  : _directory = dataDir,
+        _secrets = secrets ?? KeystoreSecrets(),
+        _clientFactory = clientFactory ?? ((baseUrl, apiKey) => NangoClient(baseUrl: baseUrl, apiKey: apiKey));
+
+  static const defaultBaseUrl = 'https://api.nango.dev';
+  static const _keyName = 'nango.apiKey';
+  static const _fileName = 'connectors.json';
+
+  final Directory _directory;
+  final SecretStore _secrets;
+  final NangoApi Function(String baseUrl, String apiKey) _clientFactory;
+
+  /// Injected by tests so the first-run flow can be exercised without a socket.
+  final Future<void> Function(String baseUrl, String apiKey)? validator;
+
+  String baseUrl = defaultBaseUrl;
+  String? keyLast4;
+  bool hasKey = false;
+
+  File get _file => File('${_directory.path}/$_fileName');
+
+  Future<void> load() async {
+    try {
+      if (_file.existsSync()) {
+        final decoded = jsonDecode(_file.readAsStringSync());
+        if (decoded is Map<String, dynamic>) {
+          baseUrl = (decoded['baseUrl'] as String?) ?? defaultBaseUrl;
+          keyLast4 = decoded['keyLast4'] as String?;
+        }
+      }
+    } on FormatException {
+      // A corrupt settings file is not worth refusing to start over.
+    }
+    try {
+      hasKey = (await _secrets.read(_keyName))?.isNotEmpty ?? false;
+    } catch (_) {
+      hasKey = false;
+    }
+    notifyListeners();
+  }
+
+  Future<String?> readKey() async {
+    try {
+      return await _secrets.read(_keyName);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// A client for the stored credential, or null when there is none.
+  Future<NangoApi?> client() async {
+    final key = await readKey();
+    if (key == null || key.isEmpty) return null;
+    return _clientFactory(baseUrl, key);
+  }
+
+  /// Validates before storing: a saved key that does not work is the worst state
+  /// this screen can be in, and it is indistinguishable from a Nango outage.
+  /// Throws [NangoException] when Nango refuses the key.
+  Future<void> saveKey({required String key, required String url}) async {
+    final trimmedKey = key.trim();
+    final trimmedUrl = url.trim().isEmpty ? defaultBaseUrl : url.trim();
+
+    final validate = validator;
+    if (validate != null) {
+      await validate(trimmedUrl, trimmedKey);
+    } else {
+      final probe = _clientFactory(trimmedUrl, trimmedKey);
+      try {
+        await probe.validateKey();
+      } finally {
+        probe.close();
+      }
+    }
+
+    await _secrets.write(_keyName, trimmedKey);
+    baseUrl = trimmedUrl;
+    keyLast4 = trimmedKey.length <= 4 ? trimmedKey : trimmedKey.substring(trimmedKey.length - 4);
+    hasKey = true;
+    _save();
+    notifyListeners();
+  }
+
+  Future<void> removeKey() async {
+    try {
+      await _secrets.delete(_keyName);
+    } catch (_) {
+      // Removing a key that is already gone is a success.
+    }
+    hasKey = false;
+    keyLast4 = null;
+    _save();
+    notifyListeners();
+  }
+
+  /// Changing the URL without re-entering the key is a normal thing to do when
+  /// moving from cloud to self-hosted; the key is re-validated against it.
+  Future<void> saveUrl(String url) async {
+    final trimmed = url.trim().isEmpty ? defaultBaseUrl : url.trim();
+    final key = await readKey();
+    if (key != null && key.isNotEmpty) {
+      await saveKey(key: key, url: trimmed);
+      return;
+    }
+    baseUrl = trimmed;
+    _save();
+    notifyListeners();
+  }
+
+  void _save() {
+    _directory.createSync(recursive: true);
+    _file.writeAsStringSync(jsonEncode({
+      'baseUrl': baseUrl,
+      if (keyLast4 != null) 'keyLast4': keyLast4,
+    }));
+  }
+}
