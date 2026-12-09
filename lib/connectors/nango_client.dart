@@ -101,8 +101,8 @@ abstract interface class NangoApi {
   Future<List<String>> integrationTools(String integrationKey, {int limit});
   Future<void> ensureIntegration(String provider, {bool nangoManaged});
   Future<NangoAgentSession> createAgentSession({
-    required Map<String, String> tags,
-    String? integration,
+    required String integration,
+    required String connectionId,
     List<String> pinnedTools,
   });
   Future<NangoConnectSession> createConnectSession({
@@ -149,29 +149,25 @@ class NangoClient implements NangoApi {
   /// `github` rather than `nango`: the scoping happens here.
   @override
   Future<NangoAgentSession> createAgentSession({
-    required Map<String, String> tags,
-    String? integration,
+    required String integration,
+    required String connectionId,
     List<String> pinnedTools = const [],
   }) async {
-    if (tags.isEmpty) {
-      // The API answers invalid_type on [tenant, connections, any, 0, tags]: a
-      // tenant selector must name something, and 'this install' is all we have.
-      throw ArgumentError('an agent session needs at least one tenant tag');
-    }
     final body = await _send('POST', '/sessions', payload: {
+      // Pinned by id: tagging was the other route, and a connection that predates
+      // the tag is invisible to a tag selector while looking perfectly healthy.
       'tenant': {
         'connections': {
-          'any': [
-            {'tags': tags},
+          'pinned': [
+            {'integration_id': integration, 'connection_id': connectionId},
           ],
         },
       },
-      if (integration != null) 'toolset': {integration: '*'},
-      if (integration != null && pinnedTools.isNotEmpty)
-        'pinned_tools': {integration: pinnedTools},
+      'toolset': {integration: '*'},
+      if (pinnedTools.isNotEmpty) 'pinned_tools': {integration: pinnedTools},
       // The meta tools are what make a session look like Nango to the model; with
       // every tool pinned we want the integration's own tool names instead.
-      if (integration != null && pinnedTools.isNotEmpty)
+      if (pinnedTools.isNotEmpty)
         'meta_tools': {'nango_tool_search': false, 'nango_execute': false},
     });
     final data = body['data'];

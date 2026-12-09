@@ -98,16 +98,16 @@ void main() {
       },
     };
     final session = await client().createAgentSession(
-      tags: {'device': 'abc'},
       integration: 'github',
+      connectionId: 'gh-1',
       pinnedTools: ['list_issues'],
     );
 
     final sent = jsonDecode(nango.seenBody!) as Map;
     expect((sent['tenant'] as Map)['connections'], isNotNull);
-    final any = ((((sent['tenant'] as Map)['connections'] as Map)['any'] as List).first) as Map;
-    expect(any['tags'], {'device': 'abc'});
-    expect(any.containsKey('end_user_id'), isFalse);
+    final pinned = ((((sent['tenant'] as Map)['connections'] as Map)['pinned'] as List).first) as Map;
+    expect(pinned['integration_id'], 'github');
+    expect(pinned['connection_id'], 'gh-1');
     expect(sent['toolset'], {'github': '*'});
     expect(sent['pinned_tools'], {'github': ['list_issues']});
     expect(session.mcpUrl, 'https://api.nango.dev/session/s1/mcp');
@@ -123,7 +123,7 @@ void main() {
         'expires_at': '2020-01-01T00:00:00Z',
       },
     };
-    final session = await client().createAgentSession(tags: {'device': 'abc'});
+    final session = await client().createAgentSession(integration: 'github', connectionId: 'gh-1');
     expect(session.isExpired, isTrue);
   });
 

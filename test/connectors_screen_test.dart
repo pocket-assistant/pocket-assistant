@@ -43,8 +43,8 @@ class _FakeApi implements NangoApi {
 
   @override
   Future<NangoAgentSession> createAgentSession({
-    required Map<String, String> tags,
-    String? integration,
+    required String integration,
+    required String connectionId,
     List<String> pinnedTools = const [],
   }) async =>
       throw UnimplementedError();

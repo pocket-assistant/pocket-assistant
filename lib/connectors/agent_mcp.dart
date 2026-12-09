@@ -33,40 +33,28 @@ class AgentMcp {
 
     try {
       final connections = await client.connections();
-      final tags = {'device': settings.installId};
-      final integrations = <String>{};
-      for (final connection in connections) {
-        if (connection.integration.isEmpty) continue;
-        integrations.add(connection.integration);
-        // A connection made before we tagged at birth is invisible to the tenant
-        // selector, and the agent's calls fail with 'no connection in this session'
-        // while the tools themselves look fine.
-        if (connection.tags['device'] != settings.installId) {
-          try {
-            await client.tagConnection(
-              connectionId: connection.id,
-              integration: connection.integration,
-              tags: {...connection.tags, ...tags},
-            );
-            debugPrint('agent mcp: tagged ${connection.integration} ${connection.id}');
-          } on NangoException catch (e) {
-            debugPrint('agent mcp: could not tag ${connection.id}: ${e.message}');
-          }
-        }
-      }
-      if (integrations.isEmpty) {
+      if (connections.isEmpty) {
         _deleteConfig();
         return 0;
       }
 
+      // One connection per integration: the session pins it by id, which is the only
+      // selector that cannot be defeated by a missing tag.
+      final byIntegration = <String, NangoConnection>{};
+      for (final connection in connections) {
+        if (connection.integration.isEmpty) continue;
+        byIntegration.putIfAbsent(connection.integration, () => connection);
+      }
       final servers = <String, Object?>{};
-      for (final integration in integrations) {
+      for (final entry in byIntegration.entries) {
+        final integration = entry.key;
+        final connection = entry.value;
         try {
           final tools = await client.integrationTools(integration);
           final pinned = tools.take(maxToolsPerIntegration).toList(growable: false);
           final session = await client.createAgentSession(
-            tags: tags,
             integration: integration,
+            connectionId: connection.id,
             pinnedTools: pinned,
           );
           if (session.mcpUrl.isEmpty || session.sessionToken.isEmpty) continue;
