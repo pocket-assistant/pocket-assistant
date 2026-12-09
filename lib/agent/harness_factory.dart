@@ -1,5 +1,9 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:path_provider/path_provider.dart';
 
+import '../runtime/credential_proxy.dart';
 import '../runtime/proot_runtime.dart';
 import '../runtime/runtime_installer.dart';
 import '../runtime/runtime_layout.dart';
@@ -94,25 +98,70 @@ Future<HarnessChoice> buildHarness(AppSettings settings) async {
     }
 
     final runtime = ProotRuntime(layout);
-    final environment = Map<String, String>.from(runtime.environment);
     final key = await settings.readKey();
-    if (key == null || key.isEmpty) {
-      return const HarnessChoice(MissingKeyHarness(), real: false, reason: missingKeyMessage);
+    final upstream = settings.provider.baseUrl;
+    final envName = _keyEnvironment[settings.providerId];
+
+    // The key stays here, in the app. Pi is pointed at a loopback proxy and given
+    // a placeholder, so the guest never holds a usable credential — PRoot leaves
+    // the guest on the phone's network stack, which makes 127.0.0.1 reachable.
+    CredentialProxy? proxy;
+    final environment = Map<String, String>.from(runtime.environment);
+    if (upstream != null && envName != null && key != null && key.isNotEmpty) {
+      proxy = CredentialProxy(
+        upstreamBaseUrl: Uri.parse(upstream),
+        apiKey: key,
+      );
+      await proxy.start();
+      environment[envName] = proxy.placeholder;
+      _writeModelsJson(layout, settings.providerId, proxy.baseUrl);
     }
-    environment[envName] = key;
+
+    final harness = RpcHarness(
+      executable: layout.proot,
+      arguments: runtime.wrap(['/usr/local/bin/pi', ...buildPiArgs(settings)]),
+      workingDirectory: layout.dataDir.path,
+      environment: environment,
+    );
 
     return HarnessChoice(
-      RpcHarness(
-        executable: layout.proot,
-        arguments: runtime.wrap(['/usr/local/bin/pi', ...buildPiArgs(settings)]),
-        workingDirectory: layout.dataDir.path,
-        environment: environment,
-      ),
+      proxy == null ? harness : _ProxiedHarness(harness, proxy),
       real: true,
-      reason: 'pi · ${settings.providerId} · ${settings.model}',
+      reason: 'pi · \${settings.providerId} · \${settings.model}'
+          '\${proxy == null ? "" : " · key held by the app"}',
     );
   } catch (e) {
-    return HarnessChoice(FakeHarness(), real: false, reason: 'runtime unavailable: $e');
+    return HarnessChoice(FakeHarness(), real: false, reason: 'runtime unavailable: \$e');
+  }
+}
+
+/// Points Pi's provider at the loopback proxy. `baseUrl` is the only field Pi
+/// needs changed; its models and authentication stay as they are.
+void _writeModelsJson(RuntimeLayout layout, String providerId, String baseUrl) {
+  final dir = Directory('\${layout.rootfs}/root/.pi');
+  dir.createSync(recursive: true);
+  final file = File('\${dir.path}/models.json');
+  file.writeAsStringSync(jsonEncode({
+    'providers': {
+      providerId: {'baseUrl': baseUrl},
+    },
+  }));
+}
+
+/// Keeps the proxy alive for exactly as long as the harness that needs it.
+class _ProxiedHarness implements AgentHarness {
+  _ProxiedHarness(this._inner, this._proxy);
+
+  final AgentHarness _inner;
+  final CredentialProxy _proxy;
+
+  @override
+  Stream<AgentEvent> send(String text) => _inner.send(text);
+
+  @override
+  Future<void> dispose() async {
+    await _inner.dispose();
+    await _proxy.stop();
   }
 }
 

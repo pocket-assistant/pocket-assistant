@@ -46,6 +46,37 @@ not allowed to show those.
 - **Drawer** is the user's authority: Memory, Skills, Schedules, Connectors, Settings,
   About. None of it is agent-driven.
 
+## The approval gate (decided, not built)
+
+Every tool call is audited **by an approval agent before it happens**, and that agent
+is chosen by the user. Not a permission dialog: a model that reads the proposed call
+and the context and decides. The gate sits between Pi's `tool_call` and execution,
+which means it lives app-side — the guest proposes, the app decides.
+
+Why app-side matters: the decision has to be makeable when the guest is compromised,
+and it has to be visible in a transcript the guest cannot edit. Until it exists, the
+rootfs is the only boundary and tools run unattended (see the runtime section).
+
+## Credential handling (decided, built)
+
+The provider key stays in the Android Keystore. Pi is given a placeholder and pointed
+at a loopback proxy the app runs; the real `Authorization` header is added as the
+request leaves. PRoot leaves the guest on the phone's network stack, so `127.0.0.1`
+is reachable from inside the rootfs — that is what makes this work without a socket
+bridge.
+
+The open half: the guest still has *general* network access. The proxy protects the
+credential, not the egress. A prompt-injected model can still reach the internet with
+whatever it can read in `/workspace`; the proxy gives us the place to enforce a policy
+(allowlist, DLP, budgets) but no policy is enforced yet.
+
+## Codemode
+
+`codemode.mode` stays `on`: declared tools remain declared and codemode adds the script
+lane beside them. `only` was considered and rejected for now, because it hides tools
+from the model's declaration surface and makes the approval gate's job harder to
+reason about.
+
 ## Not decided
 
 1. **Where approvals appear.** Chat is status-then-answer, so a gate that needs a

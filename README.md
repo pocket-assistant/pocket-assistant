@@ -1,45 +1,105 @@
 # Pocket Assistant
 
-An agent that lives on your phone.
+An agent that lives on your phone. Android today; the iOS project is in-tree but not
+built.
 
-**Status: scaffold.** One screen, one test, no features. Nothing here talks to a model yet.
+Pi, the agent, runs **on the device** inside a PRoot Ubuntu rootfs, reached over Pi's
+RPC mode. No virtual machine, no server, no network round trip to a box you own: the
+phone is the computer.
 
-## Targets
-
-| Platform | Minimum | Tested on |
-|---|---|---|
-| Android | 17 (API 37) | Galaxy S26 Ultra (`SM-S948U`, Android 17) — **the main test device** |
-| iOS | 26 | nothing yet |
-| iPadOS | 26 | nothing yet |
-
-iOS and iPadOS ship as one universal app (`TARGETED_DEVICE_FAMILY = "1,2"`, bundle id
-`app.pocketassistant`). **iOS builds are out of scope for now** — the Xcode project is
-kept in-tree so it does not rot invisibly, and it is excluded from CI until that changes.
-
-## What is in the repository
+## How it fits together
 
 ```
-lib/main.dart              one screen
-test/app_test.dart         one widget test, so CI tests something real
-android/ ios/              platform projects (iOS not built)
-docs/ARCHITECTURE.md       decisions taken and the questions still open
+Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi ──> provider
+      │                                            │
+      │                                            └── /workspace  (host bind mount)
+      └── CredentialProxy 127.0.0.1:port  ── the provider key lives here, not in the guest
 ```
 
-## Requirements
+- **Home** is agent-composed: an A2UI v1.0 surface the agent writes with tool calls.
+- **Chat** is one persistent session: a status line while the agent works, then the
+  final answer. Tool calls never render there.
+- **Tasks** is shared: the agent files work, the user completes it.
+- **Drawer** is the user's authority: Settings, providers, memory, connectors.
 
-- Flutter **3.47.2** (stable; pinned in CI — bump deliberately)
-- Android SDK with platform **37**, plus a JDK for Gradle (17 or newer)
-- Only if you turn iOS on: Xcode 27+, CocoaPods, and a signing team in the Xcode project
+## Repository layout
 
-## Run
+| Path | What it is |
+|---|---|
+| `lib/agent/` | The harness seam (`AgentHarness`), the RPC client, the conversation model, the persisted transcript, the background service bridge |
+| `lib/runtime/` | PRoot runtime: layout and readiness, installer, DNS, argv/env, and the credential proxy |
+| `lib/screens/` | Home, Chat, Tasks, Settings, Providers |
+| `lib/settings/` | Provider selection, the Keystore-held key, the live model catalogue |
+| `android/` | Kotlin: runtime channel, background service, asset plumbing |
+| `tool/` | `fetch_runtime.sh`, `bundle_runtime.sh`, `verify_runtime.sh` |
+| `runtime/` | `pins.json` — the checksums the runtime is assembled from |
+| `docs/` | `ARCHITECTURE.md`: decisions taken and the questions still open |
+
+## Building
+
+Requires Flutter 3.47.2, Android platform 37, and — for a *functional* build — the
+runtime payload, which is gitignored because it is ~150 MB of third-party binaries:
 
 ```sh
-flutter pub get
-flutter run                      # attached device or emulator
-flutter test                     # the widget test
-flutter analyze --fatal-infos    # what CI runs
-flutter build apk --debug
+bash ./tool/fetch_runtime.sh /tmp/rt      # download + verify (python3, patchelf, dpkg-deb/bsdtar)
+bash ./tool/bundle_runtime.sh /tmp/rt     # into jniLibs + assets, and verify the ELF layout
+flutter build apk --release
 ```
+
+Without those two scripts the app still builds and launches: Chat simply says the
+runtime is not installed and uses the fake harness. That is deliberate — a silent
+fake that looks real would be the worst outcome available.
+
+## The runtime rules that are load-bearing
+
+Each of these was a device failure, not a theory:
+
+- **jniLibs for anything executable.** Android only executes from `nativeLibraryDir`,
+  and only for files shipped as `jniLibs/*.so`. `proot` ships as `libproot.so`; so do
+  its loaders. `useLegacyPackaging = true` and `keepDebugSymbols` are what let them
+  extract there at all.
+- **`libtalloc.so` and `libandroid-shmem.so` beside it**, with proot's `DT_NEEDED`
+  retargeted to `libtalloc.so`: the termux build points at a prefix that does not
+  exist in our app. `loader32` is intentionally not shipped — it is 32-bit, and
+  arm64-v8a cannot load it.
+- **`PROOT_LOADER`, `LD_LIBRARY_PATH`, `PROOT_TMP_DIR`, and a guest `PATH`.** Without
+  the PATH the runtime works and every command inside says `not found`.
+- **Absolute symlinks rewritten relative to the rootfs root**, with an escape guard:
+  toybox `tar` rejects any link whose resolved target leaves the destination, and an
+  Ubuntu rootfs is full of them. Resolving against the *host* path silently climbs
+  out of the tree, which is how this shipped once.
+- **`--hard-dereference` when tarring the rootfs**: Android denies `link()` inside
+  app data, so the Ubuntu base image's hard links (perl, gunzip) cannot be created.
+- **Assets must not be re-encoded**: aapt2 decompressed `rootfs.tar.gz` into
+  `rootfs.tar` and dropped the extension. The archive is `rootfs.bin` and
+  `androidResources.noCompress` covers it.
+
+`tool/verify_runtime.sh` checks the shipped jniLibs (NEEDED, AArch64, 16 KB `PT_LOAD`).
+
+## Credentials
+
+The provider key lives in the Android Keystore and never enters the guest. Pi is
+pointed at a loopback proxy (`CredentialProxy`) with a placeholder key; the app adds
+the real `Authorization` header as the request leaves. PRoot leaves the guest on the
+phone's network stack, which is what makes `127.0.0.1` work — and why the guest still
+has general network access, which is the open question in `docs/ARCHITECTURE.md`.
+
+## Tests
+
+```sh
+flutter analyze --fatal-infos   # CI gate; infos are fatal
+flutter test                    # 42 tests, no device or runtime needed
+```
+
+Widget tests inject `settingsOverride` and a harness; nothing in the suite needs a
+phone, and nothing in it pretends to test the device path.
+
+## Status
+
+Working on a physical device (Galaxy S26 Ultra, Android 17): real Pi turns through
+PRoot with the key held by the app, persisted transcript and session, background
+service while a turn is in flight. Not yet: the approval gate, an egress policy for
+the guest, and iOS.
 
 ## License
 
