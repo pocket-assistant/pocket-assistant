@@ -15,12 +15,12 @@ void main() {
     expect(find.text('Chief'), findsOneWidget);
   });
 
-  testWidgets('the agent-built surface renders and the empty state explains it', (tester) async {
+  testWidgets('home no longer shows the placeholder copy', (tester) async {
     await tester.pumpWidget(PocketAssistantApp(settingsOverride: AppSettings(dataDir: Directory.systemTemp)));
     await tester.pumpAndSettle();
 
-    expect(find.text('Good morning, Riley'), findsOneWidget);
-    expect(find.text('Nothing needs you'), findsOneWidget);
+    expect(find.text('Good morning, Riley'), findsNothing);
+    expect(find.text('Nothing needs you'), findsNothing);
   });
 
   testWidgets('switching tabs shows the chat and tasks empty states', (tester) async {

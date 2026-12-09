@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import '../screens/settings_screen.dart';
 import '../settings/app_settings.dart';
-import '../theme/tokens.dart';
 
 /// The hamburger every tab carries in its top-left corner. It opens Settings;
 /// the rest of the drawer's future lives behind the same control.
@@ -32,7 +32,7 @@ class ScreenMenu extends StatelessWidget {
             onPressed: () => Navigator.of(context).push(MaterialPageRoute(
               builder: (_) => SettingsScreen(settings: settings),
             )),
-            icon: const Icon(Icons.menu, color: Pd.ink),
+            icon: SvgPicture.asset('assets/figma/menu.svg', width: 24, height: 24),
           ),
           Expanded(
             child: center == null ? const SizedBox.shrink() : Center(child: center),

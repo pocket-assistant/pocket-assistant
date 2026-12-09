@@ -51,7 +51,7 @@ void main() {
     expect(find.text('Nothing said yet'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField), 'hello');
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byKey(const Key('chat-send')));
     await tester.pump();
 
     expect(find.text('hello'), findsOneWidget);
@@ -67,12 +67,12 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byType(TextField), 'one');
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byKey(const Key('chat-send')));
     await tester.pump();
     expect(find.text('Working…'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField), 'two');
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byKey(const Key('chat-send')));
     await tester.pump();
     expect(find.text('two'), findsOneWidget);
     expect(find.text('two'), findsOneWidget);
@@ -85,7 +85,7 @@ void main() {
     await tester.pumpWidget(chat());
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byKey(const Key('chat-send')));
     await tester.pumpAndSettle();
 
     expect(find.text('Nothing said yet'), findsOneWidget);
@@ -96,7 +96,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byType(TextField), 'hello');
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byKey(const Key('chat-send')));
     await tester.pumpAndSettle();
 
     expect(find.text('Add an API key in Settings'), findsOneWidget);
