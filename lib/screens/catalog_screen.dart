@@ -25,6 +25,10 @@ class _CatalogScreenState extends State<CatalogScreen> {
   String? _error;
   String? _busyKey;
 
+  /// On by default: the point of the catalogue is apps that work without you
+  /// registering an OAuth app somewhere first.
+  bool _onlyReady = true;
+
   @override
   void initState() {
     super.initState();
@@ -56,7 +60,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final client = await widget.settings.client();
     if (client == null) return;
     try {
-      await client.ensureIntegration(provider.key);
+      await client.ensureIntegration(provider.key, nangoManaged: provider.usesNangoManagedApp);
       final session = await client.createConnectSession(
         endUserId: widget.settings.installId,
         allowedIntegrations: [provider.key],
@@ -142,15 +146,48 @@ class _CatalogScreenState extends State<CatalogScreen> {
                   child: Text(_error!, style: const TextStyle(fontSize: 12, height: 1.4, color: Pd.stuckAmber)),
                 ),
               ),
+            if (providers != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '\${providers.where((p) => p.connectsAsIs).length} work without setup',
+                        style: const TextStyle(fontSize: 11, color: Pd.muted),
+                      ),
+                    ),
+                    _Toggle(
+                      label: 'Works out of the box',
+                      value: _onlyReady,
+                      onChanged: (value) => setState(() => _onlyReady = value),
+                    ),
+                  ],
+                ),
+              ),
             Expanded(
               child: providers == null
                   ? const Center(child: CircularProgressIndicator(strokeWidth: 2, color: Pd.accent))
-                  : ListView.separated(
+                  : Builder(builder: (context) {
+                      final visible = _onlyReady
+                          ? providers.where((p) => p.connectsAsIs).toList(growable: false)
+                          : providers;
+                      if (visible.isEmpty) {
+                        return const Padding(
+                          padding: EdgeInsets.all(32),
+                          child: Text(
+                            'Nothing here works without setup. Turn the filter off to see the ones that need an OAuth app.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 12.5, height: 1.45, color: Pd.muted),
+                          ),
+                        );
+                      }
+                      return ListView.separated(
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                      itemCount: providers.length,
+                      itemCount: visible.length,
                       separatorBuilder: (_, _) => const SizedBox(height: 8),
                       itemBuilder: (context, i) {
-                        final provider = providers[i];
+                        final provider = visible[i];
                         return Container(
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                           decoration: BoxDecoration(color: Pd.surface, borderRadius: BorderRadius.circular(14), border: Border.all(color: Pd.hairline)),
@@ -168,7 +205,13 @@ class _CatalogScreenState extends State<CatalogScreen> {
                                   ],
                                 ),
                               ),
-                              _busyKey == provider.key
+                              !provider.connectsAsIs
+                                  ? const Padding(
+                                      padding: EdgeInsets.only(right: 6),
+                                      child: Text('Needs setup',
+                                          style: TextStyle(fontSize: 11, color: Pd.faint)),
+                                    )
+                                  : _busyKey == provider.key
                                   ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Pd.accent))
                                   : TextButton(
                                       onPressed: _busyKey == null ? () => _connect(provider) : null,
@@ -179,8 +222,36 @@ class _CatalogScreenState extends State<CatalogScreen> {
                           ),
                         );
                       },
-                    ),
+                      );
+                    }),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Toggle extends StatelessWidget {
+  const _Toggle({required this.label, required this.value, required this.onChanged});
+
+  final String label;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: () => onChanged(!value),
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        child: Row(
+          children: [
+            Icon(value ? Icons.check_box : Icons.check_box_outline_blank,
+                size: 16, color: value ? Pd.accent : Pd.faint),
+            const SizedBox(width: 6),
+            Text(label, style: const TextStyle(fontSize: 11, color: Pd.muted)),
           ],
         ),
       ),

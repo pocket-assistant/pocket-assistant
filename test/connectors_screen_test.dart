@@ -29,7 +29,7 @@ class _FakeApi implements NangoApi {
   Future<Set<String>> integrationKeys() async => const {};
 
   @override
-  Future<void> ensureIntegration(String provider) async {}
+  Future<void> ensureIntegration(String provider, {bool nangoManaged = false}) async {}
 
   @override
   Future<NangoAgentSession> createAgentSession({

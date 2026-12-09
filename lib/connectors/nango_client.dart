@@ -38,12 +38,24 @@ class NangoCatalogProvider {
     required this.displayName,
     required this.authMode,
     this.categories = const [],
+    this.setupType = 'none',
   });
 
   final String key;
   final String displayName;
   final String authMode;
   final List<String> categories;
+
+  /// Nango's own word for the setup cost: `nango-managed-app` (their OAuth app, no
+  /// client id of yours), `none` (the user authorizes or pastes a token in Connect),
+  /// or `required` (you must register an OAuth app first).
+  final String setupType;
+
+  /// Whether Connect can work without the user configuring anything in Nango.
+  bool get connectsAsIs => setupType != 'required';
+
+  /// Whether Nango's managed OAuth app can create this integration outright.
+  bool get usesNangoManagedApp => setupType == 'nango-managed-app';
 
   String get subtitle {
     if (categories.isEmpty) return authMode.toLowerCase();
@@ -84,7 +96,7 @@ abstract interface class NangoApi {
   Future<List<NangoConnection>> connections({int limit});
   Future<List<NangoCatalogProvider>> catalog({String? search, int limit, int page});
   Future<Set<String>> integrationKeys();
-  Future<void> ensureIntegration(String provider);
+  Future<void> ensureIntegration(String provider, {bool nangoManaged});
   Future<NangoAgentSession> createAgentSession({
     Map<String, String> tags,
     Map<String, Object?>? toolset,
@@ -274,6 +286,7 @@ class NangoClient implements NangoApi {
         categories: (json['categories'] is List)
             ? (json['categories'] as List).map((c) => c.toString()).toList(growable: false)
             : const [],
+        setupType: json['setup'] is Map ? ((json['setup'] as Map)['type'] ?? 'none').toString() : 'none',
       );
     }).toList(growable: false);
   }
@@ -296,11 +309,14 @@ class NangoClient implements NangoApi {
   /// Nango-managed OAuth apps make this one call, which is what lets the catalog
   /// behave like a store rather than a to-do list for a dashboard.
   @override
-  Future<void> ensureIntegration(String provider) async {
+  Future<void> ensureIntegration(String provider, {bool nangoManaged = false}) async {
     try {
       await _send('POST', '/integrations', payload: {
         'unique_key': provider,
         'provider': provider,
+        // Without this Nango creates the integration expecting your own OAuth app,
+        // and the connect flow fails with a missing-client-id error later.
+        if (nangoManaged) 'credentials': {'type': 'NANGO_MANAGED'},
       });
     } on NangoException catch (e) {
       // Already there is not a failure; anything else is.
