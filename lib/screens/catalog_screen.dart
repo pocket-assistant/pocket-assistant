@@ -65,6 +65,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
       });
       return;
     }
+    debugPrint('nango connect: ${provider.key} setup=${provider.setupType} managed=${provider.usesNangoManagedApp}');
     setState(() { _busyKey = provider.key; _error = null; });
     final client = await widget.settings.client();
     if (client == null) return;
@@ -162,7 +163,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                   children: [
                     Expanded(
                       child: Text(
-                        '\${providers.where((p) => p.connectsAsIs).length} work without setup',
+                        '${providers.where((p) => p.connectsAsIs).length} work without setup',
                         style: const TextStyle(fontSize: 11, color: Pd.muted),
                       ),
                     ),

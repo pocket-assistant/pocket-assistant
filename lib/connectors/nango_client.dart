@@ -349,10 +349,23 @@ class NangoClient implements NangoApi {
       final exists = e.statusCode == 409 ||
           (e.statusCode == 400 && e.message.toLowerCase().contains('already'));
       if (!exists) rethrow;
-      // An integration created before the managed app was requested keeps its empty
-      // credentials; patch them so the connect flow can actually work.
-      if (credentials != null) {
+      debugPrint('nango integration exists: $provider managed=$nangoManaged');
+      if (credentials == null) return;
+      // Managed credentials cannot be set on an existing integration, and one made
+      // before we asked for the managed app has empty credentials forever. Delete and
+      // recreate: the integration is a configuration object, not the user's data.
+      try {
         await _send('PATCH', '/integrations/$provider', payload: {'credentials': credentials});
+        debugPrint('nango integration patched: $provider');
+      } on NangoException catch (patchError) {
+        debugPrint('nango patch failed ($patchError), recreating $provider');
+        await _send('DELETE', '/integrations/$provider');
+        await _send('POST', '/integrations', payload: {
+          'unique_key': provider,
+          'provider': provider,
+          'credentials': credentials,
+        });
+        debugPrint('nango integration recreated: $provider');
       }
     }
   }
