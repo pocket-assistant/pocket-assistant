@@ -6,6 +6,26 @@ import 'package:pocketassistant/agent/harness_factory.dart';
 import 'package:pocketassistant/settings/app_settings.dart';
 
 void main() {
+  test('built-in providers get the key; proxied providers get the placeholder', () {
+    expect(
+      providerEnvironment(providerId: 'openai', key: 'sk-real', proxied: false),
+      {'OPENAI_API_KEY': 'sk-real'},
+    );
+    expect(
+      providerEnvironment(
+        providerId: 'opencode-go',
+        key: 'sk-real',
+        proxied: true,
+        placeholder: 'proxy-token',
+      ),
+      {'OPENCODE_API_KEY': 'proxy-token'},
+    );
+    expect(
+      providerEnvironment(providerId: 'custom', key: 'sk-real', proxied: false),
+      isEmpty,
+    );
+  });
+
   test('Pi starts with the built-in tools and codemode enabled', () {
     final settings = AppSettings(dataDir: Directory.systemTemp)
       ..providerId = 'opencode-go'

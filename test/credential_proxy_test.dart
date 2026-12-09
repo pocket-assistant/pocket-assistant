@@ -43,7 +43,7 @@ void main() {
 
     final client = HttpClient();
     final request = await client.postUrl(Uri.parse('${proxy.baseUrl}/chat/completions'));
-    request.headers.set(HttpHeaders.authorizationHeader, 'Bearer proxy-managed');
+    request.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${proxy.placeholder}');
     request.write('{"hello":1}');
     final response = await request.close();
     await response.drain<void>();
@@ -79,11 +79,28 @@ void main() {
 
     final client = HttpClient();
     final request = await client.getUrl(Uri.parse('${proxy.baseUrl}/models'));
+    request.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${proxy.placeholder}');
     final response = await request.close();
     final body = await utf8.decodeStream(response);
 
     expect(response.statusCode, HttpStatus.badGateway);
     expect(body, contains('proxy_error'));
+    client.close(force: true);
+  });
+
+  test('rejects a request without the launch token', () async {
+    final proxy = CredentialProxy(upstreamBaseUrl: upstream.base, apiKey: 'sk-real');
+    await proxy.start();
+    addTearDown(proxy.stop);
+
+    final client = HttpClient();
+    final request = await client.getUrl(Uri.parse('${proxy.baseUrl}/models'));
+    final response = await request.close();
+    final body = await utf8.decodeStream(response);
+
+    expect(response.statusCode, HttpStatus.unauthorized);
+    expect(body, contains('proxy_auth'));
+    expect(upstream.seenAuth, isNull);
     client.close(force: true);
   });
 
@@ -111,6 +128,7 @@ void main() {
 
     final client = HttpClient();
     final request = await client.postUrl(Uri.parse('${proxy.baseUrl}/chat/completions'));
+    request.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${proxy.placeholder}');
     final response = await request.close();
     expect(response.headers.contentType?.mimeType, 'text/event-stream');
 

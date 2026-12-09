@@ -113,10 +113,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (!mounted || resolution != _resolveToken) return;
 
     final connectors = widget.connectors;
-    if (connectors != null) {
-      _mcp = await buildMcp(connectors);
-      await _mcp?.write();
-    }
+    final mcp = connectors == null ? null : await buildMcp(connectors);
+    _mcp = mcp;
     final choice = await buildHarness(widget.settings, connectors: connectors);
     if (!mounted || resolution != _resolveToken) {
       await choice.harness.dispose();
@@ -132,6 +130,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       current.replaceHarness(choice.harness);
       setState(() {});
     }
+    if (mcp != null) unawaited(_refreshMcp(mcp, resolution));
+  }
+
+  /// Nango must never hold up the harness. Write the servers after the chat can
+  /// open, and restart Pi only if it was already running so the next turn sees them.
+  Future<void> _refreshMcp(AgentMcp mcp, int resolution) async {
+    final written = await mcp.write();
+    if (!mounted || written == 0 || resolution != _resolveToken) return;
+    final conversation = _conversation;
+    if (conversation != null && !conversation.busy) await conversation.restart();
   }
 
   void _attach(Conversation conversation) {

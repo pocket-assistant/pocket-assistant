@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -125,6 +126,51 @@ void main() {
     };
     final session = await client().createAgentSession(integration: 'github', connectionId: 'gh-1');
     expect(session.isExpired, isTrue);
+  });
+
+  test('a failed managed patch never deletes the integration', () async {
+    final paths = <String>[];
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      paths.add('${request.method} ${request.uri.path}');
+      await utf8.decodeStream(request);
+      request.response.headers.contentType = ContentType.json;
+      if (request.method == 'POST' && request.uri.path == '/integrations') {
+        request.response.statusCode = 409;
+        request.response.write('{"message":"already exists"}');
+      } else {
+        request.response.statusCode = 400;
+        request.response.write('{"message":"cannot patch"}');
+      }
+      await request.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+
+    final c = NangoClient(baseUrl: 'http://127.0.0.1:${server.port}', apiKey: 'k');
+    addTearDown(c.close);
+
+    await expectLater(
+      c.ensureIntegration('github', nangoManaged: true),
+      throwsA(isA<NangoException>()),
+    );
+    expect(paths.where((path) => path.startsWith('DELETE')), isEmpty);
+  });
+
+  test('a silent Nango times out instead of hanging forever', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((_) {
+      // Accept the request and never answer.
+    });
+    addTearDown(() => server.close(force: true));
+
+    final c = NangoClient(
+      baseUrl: 'http://127.0.0.1:${server.port}',
+      apiKey: 'k',
+      timeout: const Duration(milliseconds: 50),
+    );
+    addTearDown(c.close);
+
+    await expectLater(c.validateKey(), throwsA(isA<TimeoutException>()));
   });
 
   test('a connect session returns the link the user opens', () async {

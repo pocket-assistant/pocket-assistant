@@ -63,6 +63,27 @@ class _FakeApi implements NangoApi {
   void close() {}
 }
 
+/// One GitHub connection whose session expiry can be moved between writes.
+class _ExpiringApi extends _FakeApi {
+  DateTime expiry = DateTime.now().add(const Duration(minutes: 1));
+
+  @override
+  Future<List<NangoConnection>> connections({int limit = 200}) async =>
+      const [NangoConnection(id: 'gh-1', providerConfigKey: 'github')];
+
+  @override
+  Future<NangoAgentSession> createAgentSession({
+    required String integration,
+    required String connectionId,
+    List<String> pinnedTools = const [],
+  }) async => NangoAgentSession(
+        sessionId: 's',
+        sessionToken: 't',
+        mcpUrl: 'u',
+        expiresAt: expiry,
+      );
+}
+
 /// The Keystore has no plugin under flutter_test; the key has to come from somewhere.
 class _MemSecrets implements SecretStore {
   _MemSecrets(this.value);
@@ -115,5 +136,22 @@ void main() {
     await AgentMcp(settings: settings, layout: layout).write();
     final config = jsonDecode(File('${data.path}/rootfs/root/.pi/agent/mcp.json').readAsStringSync()) as Map;
     expect((config['mcpServers'] as Map).keys, hasLength(2));
+  });
+
+  test('a refresh records the new expiry so it does not restart again', () async {
+    final api = _ExpiringApi();
+    final settings = ConnectorSettings(
+      dataDir: data,
+      secrets: _MemSecrets('nango-key'),
+      clientFactory: (baseUrl, apiKey) => api,
+    );
+    await settings.load();
+    final mcp = AgentMcp(settings: settings, layout: layout);
+
+    await mcp.write();
+    api.expiry = DateTime.now().add(const Duration(minutes: 60));
+
+    expect(await mcp.refreshIfNeeded(), isTrue);
+    expect(await mcp.refreshIfNeeded(), isFalse);
   });
 }
