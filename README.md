@@ -97,10 +97,19 @@ phone, and nothing in it pretends to test the device path.
 
 ## Status
 
-Working on a physical device (Galaxy S26 Ultra, Android 17): real Pi turns through
-PRoot with the key held by the app, persisted transcript and session, background
-service while a turn is in flight. Not yet: the approval gate, an egress policy for
-the guest, and iOS.
+Working on a physical device (Galaxy S26 Ultra, Android 17), and these are measured
+rather than believed:
+
+- **A tool call through codemode `only`.** Asked for the kernel version, the model
+  wrote a script that called `tools.bash`, and the answer contained
+  `6.12.69-android16-...` — the phone's own kernel, from inside the rootfs. That one
+  string proves the script lane, the tool bridge, and the guest in a single value.
+- **The provider credential never enters the guest.** The turn above was served
+  through the loopback proxy with a placeholder key in the environment.
+- Persisted transcript and Pi session, and a foreground service while a turn is in
+  flight.
+
+Not yet: the approval gate, an egress policy for the guest, Nango connectors, and iOS.
 
 ## License
 
