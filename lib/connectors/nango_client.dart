@@ -332,9 +332,9 @@ class NangoClient implements NangoApi {
   /// pinned by name, which is why this has to come first.
   @override
   Future<List<String>> integrationTools(String integrationKey, {int limit = 100}) async {
-    final body = await _send('GET', '/integrations/\$integrationKey/functions', query: {
+    final body = await _send('GET', '/integrations/$integrationKey/functions', query: {
       'type': 'tool',
-      'limit': '\$limit',
+      'limit': '$limit',
     });
     final raw = body['data'];
     if (raw is! List) return const [];

@@ -141,11 +141,11 @@ Future<HarnessChoice> buildHarness(AppSettings settings, {ConnectorSettings? con
     return HarnessChoice(
       proxy == null ? harness : _ProxiedHarness(harness, proxy),
       real: true,
-      reason: 'pi · \${settings.providerId} · \${settings.model}'
-          '\${proxy == null ? "" : " · key held by the app"}',
+      reason: 'pi · ${settings.providerId} · ${settings.model}'
+          '${proxy == null ? "" : " · key held by the app"}',
     );
   } catch (e) {
-    return HarnessChoice(FakeHarness(), real: false, reason: 'runtime unavailable: \$e');
+    return HarnessChoice(FakeHarness(), real: false, reason: 'runtime unavailable: $e');
   }
 }
 
