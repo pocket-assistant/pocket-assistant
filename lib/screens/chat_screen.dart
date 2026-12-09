@@ -5,6 +5,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 
 import '../agent/agent_harness.dart';
+import '../agent/chat_store.dart';
 import '../agent/conversation.dart';
 import '../agent/harness_factory.dart';
 import '../settings/app_settings.dart';
@@ -36,6 +37,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final ScrollController _scroll = ScrollController();
   DateTime? _busySince;
   Timer? _ticker;
+  ChatStore? _store;
+  bool _restored = false;
 
   @override
   void initState() {
@@ -125,12 +128,20 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void _attach(Conversation conversation) {
     _conversation = conversation;
     conversation.addListener(_onChanged);
+    if (!_restored) {
+      _restored = true;
+      final store = ChatStore(widget.settings.dataDir);
+      _store = store;
+      conversation.restore(store.load());
+    }
     setState(() {});
   }
 
   void _onChanged() {
     if (!mounted) return;
     setState(() {});
+    final conversation = _conversation;
+    if (conversation != null) _store?.save(conversation.messages);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
         _scroll.animateTo(_scroll.position.maxScrollExtent,
@@ -163,6 +174,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     _ticker?.cancel();
+    final conversation = _conversation;
+    if (conversation != null) _store?.save(conversation.messages);
     widget.settings.removeListener(_onSettingsChanged);
     WidgetsBinding.instance.removeObserver(this);
     _conversation?.removeListener(_onChanged);

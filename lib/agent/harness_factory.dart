@@ -54,7 +54,8 @@ class MissingKeyHarness implements AgentHarness {
 List<String> buildPiArgs(AppSettings settings) {
   final args = <String>[
     '--mode', 'rpc',
-    '--no-session',
+    '--session-dir', '/workspace/.pi/sessions',
+    '--session-id', 'pocket',
     '--tools', 'read,bash,edit,write,grep,find,ls,codemode',
     '--provider', settings.providerId,
   ];

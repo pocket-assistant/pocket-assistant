@@ -67,6 +67,12 @@ class RuntimeLayout {
 
   String get tmpDir => '${dataDir.path}/tmp';
   String get rootfs => '${dataDir.path}/rootfs';
+  /// Persistent agent workspace, outside the disposable rootfs. Bind-mounted
+  /// into the guest at /workspace so updates and runtime reinstalls keep files.
+  String get workspace => '${dataDir.path}/workspace';
+  String get sessions => '$workspace/.pi/sessions';
+  /// The guest mount point the workspace bind covers.
+  String get guestWorkspace => '$rootfs/workspace';
   String get pi => '$rootfs/usr/local/bin/pi';
   String get rootfsShell => '$rootfs/bin/sh';
   String get resolvConf => '$rootfs/etc/resolv.conf';

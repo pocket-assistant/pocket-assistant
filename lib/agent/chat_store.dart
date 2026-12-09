@@ -1,0 +1,50 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'conversation.dart';
+
+/// The visible transcript, stored beside provider.json so an app update or a
+/// process death does not erase what was said. Pi's own session (under the
+/// persistent workspace) carries the model's memory; this is what the screen
+/// paints on launch.
+class ChatStore {
+  ChatStore(this.directory);
+
+  final Directory directory;
+
+  File get _file => File('${directory.path}/chat.json');
+
+  List<ChatMessage> load() {
+    try {
+      if (!_file.existsSync()) return const [];
+      final raw = jsonDecode(_file.readAsStringSync());
+      if (raw is! List) return const [];
+      return raw.whereType<Map>().map((entry) {
+        final role = entry['role'] == 'you' ? Role.you : Role.chief;
+        final text = entry['text'];
+        return ChatMessage(
+          role: role,
+          text: text is String ? text : '',
+        );
+      }).toList();
+    } catch (_) {
+      // A corrupt transcript is not worth refusing to start over.
+      return const [];
+    }
+  }
+
+  void save(List<ChatMessage> messages) {
+    try {
+      directory.createSync(recursive: true);
+      final encoded = jsonEncode([
+        for (final message in messages)
+          {'role': message.role == Role.you ? 'you' : 'chief', 'text': message.text},
+      ]);
+      final temp = File('${_file.path}.tmp');
+      temp.writeAsStringSync(encoded);
+      temp.renameSync(_file.path);
+    } catch (_) {
+      // Losing one save is better than crashing the chat.
+    }
+  }
+}

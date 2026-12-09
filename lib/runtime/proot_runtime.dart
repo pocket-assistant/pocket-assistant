@@ -64,15 +64,24 @@ class ProotRuntime {
     '/proc',
     '-b',
     '/sys',
+    '-b',
+    '${layout.workspace}:/workspace',
     '-w',
-    '/root',
+    '/workspace',
     ...command,
   ];
 
-  /// Pi in RPC mode with no session file: one persistent process, and no
-  /// history on disk that the guest could rewrite.
-  List<String> get piArgs =>
-      wrap(['/usr/local/bin/pi', '--mode', 'rpc', '--no-session']);
+  /// Pi in RPC mode with a fixed session under the persistent workspace, so
+  /// restarting the app resumes the same conversation and context.
+  List<String> get piArgs => wrap([
+    '/usr/local/bin/pi',
+    '--mode',
+    'rpc',
+    '--session-dir',
+    '/workspace/.pi/sessions',
+    '--session-id',
+    'pocket',
+  ]);
 
   Future<Process> startPi() async {
     if (!layout.isReady) {
@@ -82,6 +91,9 @@ class ProotRuntime {
       );
     }
     Directory(layout.tmpDir).createSync(recursive: true);
+    Directory(layout.workspace).createSync(recursive: true);
+    Directory(layout.sessions).createSync(recursive: true);
+    Directory(layout.guestWorkspace).createSync(recursive: true);
     // Last chance to heal DNS: an existing install can predate the write, or
     // the phone may have moved networks since.
     await RuntimeDns(layout, lookup: _channel.dnsServers).ensure();
@@ -111,6 +123,9 @@ class ProotRuntime {
     }
 
     Directory(layout.tmpDir).createSync(recursive: true);
+    Directory(layout.workspace).createSync(recursive: true);
+    Directory(layout.sessions).createSync(recursive: true);
+    Directory(layout.guestWorkspace).createSync(recursive: true);
     try {
       await RuntimeDns(layout, lookup: _channel.dnsServers).ensure();
     } catch (_) {

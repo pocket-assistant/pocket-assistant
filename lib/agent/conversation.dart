@@ -34,6 +34,16 @@ class Conversation extends ChangeNotifier {
   bool get busy => _busy;
   bool get isEmpty => _messages.isEmpty;
 
+  /// Paint a restored transcript before the first turn. Ignored while busy so
+  /// a background restore cannot overwrite a live conversation.
+  void restore(List<ChatMessage> messages) {
+    if (messages.isEmpty || _busy) return;
+    _messages
+      ..clear()
+      ..addAll(messages);
+    notifyListeners();
+  }
+
   /// Swap the harness under a live session. The transcript belongs to the user,
   /// so a Settings change must not throw it away.
   void replaceHarness(AgentHarness harness) {
