@@ -97,6 +97,7 @@ abstract interface class NangoApi {
   Future<List<NangoConnection>> connections({int limit});
   Future<List<NangoCatalogProvider>> catalog({String? search, int limit, int page});
   Future<Set<String>> integrationKeys();
+  Future<void> tagConnection({required String connectionId, required String integration, required Map<String, String> tags});
   Future<List<String>> integrationTools(String integrationKey, {int limit});
   Future<void> ensureIntegration(String provider, {bool nangoManaged});
   Future<NangoAgentSession> createAgentSession({
@@ -342,6 +343,19 @@ class NangoClient implements NangoApi {
         .map((json) => (json['name'] ?? '').toString())
         .where((name) => name.isNotEmpty)
         .toList(growable: false);
+  }
+
+  /// Connections are what a tenant selector matches on, so a connection without the
+  /// right tag is invisible to the agent session even though it exists.
+  @override
+  Future<void> tagConnection({
+    required String connectionId,
+    required String integration,
+    required Map<String, String> tags,
+  }) async {
+    await _send('PATCH', '/connections/\$connectionId', query: {
+      'provider_config_key': integration,
+    }, payload: {'tags': tags});
   }
 
   @override

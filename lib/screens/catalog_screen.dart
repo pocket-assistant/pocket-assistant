@@ -73,6 +73,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
       await client.ensureIntegration(provider.key, nangoManaged: provider.usesNangoManagedApp);
       final session = await client.createConnectSession(
         endUserId: widget.settings.installId,
+        // Tagged at birth with the same selector the agent session uses; without it
+        // the connection exists but no session can reach it.
+        tags: {'device': widget.settings.installId},
         allowedIntegrations: [provider.key],
       );
       final link = session.connectLink;

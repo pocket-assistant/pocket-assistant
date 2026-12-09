@@ -26,6 +26,13 @@ class _FakeApi implements NangoApi {
   Future<List<NangoCatalogProvider>> catalog({String? search, int limit = 50, int page = 0}) async => const [];
 
   @override
+  Future<void> tagConnection({
+    required String connectionId,
+    required String integration,
+    required Map<String, String> tags,
+  }) async {}
+
+  @override
   Future<Set<String>> integrationKeys() async => const {};
 
   @override

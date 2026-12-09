@@ -88,6 +88,33 @@ The cost is that a script can make several calls and only the last one is visibl
 the answer; the per-call records have to come from the bridge, which is where the
 gate will sit anyway.
 
+## Connectors (decided, built, one limit)
+
+Nango holds the authorizations; the app holds the Nango API key and mints one agent
+session per connected integration, with that integration's tools pinned and the
+search/execute meta tools off. The result is written to `~/.pi/agent/mcp.json` as a
+server named after the integration, so the model calls `mcp__github__list_issues`.
+
+Four things learned against the running API, each of which cost a round trip:
+
+- `setup.type` in the catalogue is `nango-managed-app`, `none`, or `required`. Only
+  the first can be created without your own OAuth app, and creating it needs
+  `credentials: {"type":"NANGO_MANAGED"}`, which providers without a managed app
+  reject outright.
+- Connect sessions require `end_user`, even though the schema marks it deprecated.
+- Agent sessions require tenant `tags` and reject `end_user_id` in the same place.
+- MCP servers must be exposed as `codemode`, not `direct`: `codemode.mode: only`
+  hides declared tools, so `direct` made the tools invisible twice over.
+
+**Known limit: the session token expires and Pi reads `mcp.json` once per process.**
+A long-running Chat session will outlive its tokens and the tools go quiet with no UI
+signal. The fixes are to restart the Pi process when a session nears expiry, or to
+re-mint per turn and accept a Pi restart. Neither is built.
+
+Also uncurated: tools are pinned alphabetically up to 25 per integration. That is a
+guess, not a selection.
+
+
 ## Not decided
 
 1. **Where approvals appear.** Chat is status-then-answer, so a gate that needs a

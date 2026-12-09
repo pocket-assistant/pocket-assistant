@@ -109,7 +109,13 @@ rather than believed:
 - Persisted transcript and Pi session, and a foreground service while a turn is in
   flight.
 
-Not yet: the approval gate, an egress policy for the guest, Nango connectors, and iOS.
+- **A connected app reaches the agent under its own name.** Nango holds the
+  authorization, the app mints one agent session per integration with its tools
+  pinned, and writes `~/.pi/agent/mcp.json` inside the guest — so the model reaches for
+  `mcp__github__*`, not a Nango tool. Measured by asking the agent what it can see,
+  after connecting GitHub through the catalogue.
+
+Not yet: the approval gate, an egress policy for the guest, and iOS.
 
 ## License
 

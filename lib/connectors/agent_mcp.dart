@@ -33,9 +33,26 @@ class AgentMcp {
 
     try {
       final connections = await client.connections();
+      final tags = {'device': settings.installId};
       final integrations = <String>{};
       for (final connection in connections) {
-        if (connection.integration.isNotEmpty) integrations.add(connection.integration);
+        if (connection.integration.isEmpty) continue;
+        integrations.add(connection.integration);
+        // A connection made before we tagged at birth is invisible to the tenant
+        // selector, and the agent's calls fail with 'no connection in this session'
+        // while the tools themselves look fine.
+        if (connection.tags['device'] != settings.installId) {
+          try {
+            await client.tagConnection(
+              connectionId: connection.id,
+              integration: connection.integration,
+              tags: {...connection.tags, ...tags},
+            );
+            debugPrint('agent mcp: tagged ${connection.integration} ${connection.id}');
+          } on NangoException catch (e) {
+            debugPrint('agent mcp: could not tag ${connection.id}: ${e.message}');
+          }
+        }
       }
       if (integrations.isEmpty) {
         _deleteConfig();
@@ -48,7 +65,7 @@ class AgentMcp {
           final tools = await client.integrationTools(integration);
           final pinned = tools.take(maxToolsPerIntegration).toList(growable: false);
           final session = await client.createAgentSession(
-            tags: {'device': settings.installId},
+            tags: tags,
             integration: integration,
             pinnedTools: pinned,
           );
