@@ -13,7 +13,6 @@ import '../settings/app_settings.dart';
 import '../theme/tokens.dart';
 import '../widgets/chief_pill.dart';
 import '../widgets/empty_state.dart';
-import 'settings_screen.dart';
 
 /// One persistent session. A status line while the agent works, then the answer.
 /// Tool calls never appear here — that is the design, not an oversight.
@@ -197,7 +196,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         bottom: false,
         child: Column(
           children: [
-            _ChatHeader(settings: widget.settings),
+            _ChatHeader(),
             const Expanded(
               child: SingleChildScrollView(
                 padding: EdgeInsets.fromLTRB(16, 24, 16, 24),
@@ -217,7 +216,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       bottom: false,
       child: Column(
         children: [
-          _ChatHeader(settings: widget.settings),
+          _ChatHeader(),
           Expanded(
             child: messages.isEmpty
                 ? const SingleChildScrollView(
@@ -281,15 +280,7 @@ class _ErrorNote extends StatelessWidget {
 /// Chat's own header: menu at the top left, the portrait centred, and the
 /// name pill overlapping it. Fixed height so the thread always starts at 145.
 class _ChatHeader extends StatelessWidget {
-  const _ChatHeader({required this.settings});
-
-  final AppSettings settings;
-
-  void _openSettings(BuildContext context) {
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => SettingsScreen(settings: settings),
-    ));
-  }
+  const _ChatHeader();
 
   @override
   Widget build(BuildContext context) {
@@ -308,7 +299,7 @@ class _ChatHeader extends StatelessWidget {
               height: 40,
               child: InkWell(
                 borderRadius: BorderRadius.circular(20),
-                onTap: () => _openSettings(context),
+                onTap: () => Scaffold.of(context).openDrawer(),
                 child: Center(
                   child: SvgPicture.asset('assets/figma/menu.svg', width: 24, height: 24),
                 ),
@@ -330,7 +321,7 @@ class _ChatHeader extends StatelessWidget {
               height: 40,
               child: InkWell(
                 borderRadius: BorderRadius.circular(20),
-                onTap: () => _openSettings(context),
+                onTap: () => Scaffold.of(context).openDrawer(),
                 child: Center(
                   child: SvgPicture.asset('assets/figma/menu.svg', width: 24, height: 24),
                 ),

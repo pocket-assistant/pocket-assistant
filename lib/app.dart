@@ -8,6 +8,7 @@ import 'screens/home_screen.dart';
 import 'screens/tasks_screen.dart';
 import 'settings/app_settings.dart';
 import 'theme/tokens.dart';
+import 'widgets/app_drawer.dart';
 import 'widgets/bottom_bar.dart';
 
 class PocketAssistantApp extends StatefulWidget {
@@ -82,6 +83,7 @@ class _ShellState extends State<Shell> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      drawer: AppDrawer(settings: widget.settings),
       body: Column(
         children: [
           Expanded(

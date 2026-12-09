@@ -17,7 +17,7 @@ class HomeScreen extends StatelessWidget {
       bottom: false,
       child: Column(
         children: [
-          ScreenMenu(settings: settings, center: const ChiefPill()),
+          const ScreenMenu(center: ChiefPill()),
           const Expanded(child: SizedBox.shrink()),
         ],
       ),

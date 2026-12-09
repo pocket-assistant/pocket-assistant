@@ -16,7 +16,7 @@ class TasksScreen extends StatelessWidget {
       bottom: false,
       child: Column(
         children: [
-          ScreenMenu(settings: settings),
+          const ScreenMenu(),
           const Expanded(
             child: Padding(
               padding: EdgeInsets.fromLTRB(16, 24, 16, 24),

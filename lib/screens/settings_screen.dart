@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../agent/harness_factory.dart';
+import '../app_version.dart';
 import '../settings/app_settings.dart';
 import '../settings/model_catalog.dart';
 import '../theme/tokens.dart';
@@ -75,7 +76,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const SizedBox(height: 20),
                     const _SectionLabel('About'),
                     _Card(children: [
-                      const _Row(label: 'Version', value: '0.3.0'),
+                      const _Row(label: 'Version', value: appVersion),
                       _Row(
                         label: 'Runtime',
                         value: _runtimeReady == null ? 'checking…' : (_runtimeReady! ? 'installed' : 'not installed'),

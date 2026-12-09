@@ -27,6 +27,21 @@ void main() {
     expect(find.text('Nothing needs you'), findsNothing);
   });
 
+  testWidgets('the hamburger opens the real drawer', (tester) async {
+    await tester.pumpWidget(PocketAssistantApp(settingsOverride: settings()));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Menu'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Memory'), findsOneWidget);
+    expect(find.text('Skills'), findsOneWidget);
+    expect(find.text('Schedules'), findsOneWidget);
+    expect(find.text('Connectors'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('About'), findsOneWidget);
+  });
+
   testWidgets('chat does not overflow when the keyboard opens', (tester) async {
     tester.view.physicalSize = const Size(384, 832);
     tester.view.devicePixelRatio = 1.0;
