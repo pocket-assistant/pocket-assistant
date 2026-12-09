@@ -1,0 +1,141 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pocketassistant/agent/agent_harness.dart';
+import 'package:pocketassistant/agent/rpc_harness.dart';
+
+Future<RpcHarness> fakePi(
+  String body, {
+  Duration turnTimeout = const Duration(seconds: 5),
+}) async {
+  final directory = await Directory.systemTemp.createTemp('rpc_harness_test_');
+  final file = File('${directory.path}/pi.sh');
+  await file.writeAsString('#!/bin/sh\n$body\n');
+  await Process.run('chmod', ['+x', file.path]);
+  final harness = RpcHarness(
+    executable: file.path,
+    arguments: const [],
+    turnTimeout: turnTimeout,
+  );
+  addTearDown(() async {
+    await harness.dispose();
+    await directory.delete(recursive: true);
+  });
+  return harness;
+}
+
+String textOf(List<AgentEvent> events) {
+  var text = '';
+  for (final event in events) {
+    if (event is AgentTextDelta) text = event.text;
+  }
+  return text;
+}
+
+String failureOf(List<AgentEvent> events) =>
+    events.whereType<AgentFailed>().single.message;
+
+void main() {
+  test(
+    'two turns share one stdout and do not repeat the first answer',
+    () async {
+      final harness = await fakePi(r'''
+while IFS= read -r line; do
+  printf '%s\n' '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"hello"}}'
+  printf '%s\n' '{"type":"agent_settled","aborted":false}'
+done
+''');
+
+      final first = await harness.send('one').toList();
+      final second = await harness.send('two').toList();
+
+      expect(textOf(first), 'hello');
+      expect(textOf(second), 'hello');
+      expect(first.whereType<AgentFailed>(), isEmpty);
+      expect(second.whereType<AgentFailed>(), isEmpty);
+    },
+  );
+
+  test('a rejected prompt response fails the turn with its error', () async {
+    final harness = await fakePi(r'''
+read -r line
+printf '%s\n' '{"type":"response","command":"prompt","success":false,"error":"No API key accepted"}'
+''');
+
+    final events = await harness.send('hello').toList();
+
+    expect(failureOf(events), contains('No API key accepted'));
+  });
+
+  test('message_end with an error surfaces errorMessage', () async {
+    final harness = await fakePi(r'''
+read -r line
+printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"invalid api key"}}'
+''');
+
+    final events = await harness.send('hello').toList();
+
+    expect(failureOf(events), contains('invalid api key'));
+  });
+
+  test('agent_settled aborted fails instead of settling', () async {
+    final harness = await fakePi(r'''
+read -r line
+printf '%s\n' '{"type":"agent_settled","aborted":true}'
+''');
+
+    final events = await harness.send('hello').toList();
+
+    expect(failureOf(events), contains('aborted'));
+    expect(events.whereType<AgentSettled>(), isEmpty);
+  });
+
+  test('process exit mid-turn fails with the exit code', () async {
+    final harness = await fakePi(r'''
+read -r line
+printf '%s\n' '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"half"}}'
+exit 7
+''');
+
+    final events = await harness.send('hello').toList();
+
+    expect(textOf(events), 'half');
+    expect(failureOf(events), contains('exited'));
+    expect(failureOf(events), contains('7'));
+  });
+
+  test('a process that died mid-turn is replaced on the next turn', () async {
+    final harness = await fakePi(r'''
+marker="$0.marker"
+read -r line
+if [ ! -f "$marker" ]; then
+  : > "$marker"
+  printf '%s
+' '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"half"}}'
+  exit 7
+fi
+printf '%s
+' '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"whole"}}'
+printf '%s
+' '{"type":"agent_settled","aborted":false}'
+''');
+
+    final first = await harness.send('one').toList();
+    expect(failureOf(first), contains('exited'));
+
+    final second = await harness.send('two').toList();
+    expect(textOf(second), 'whole');
+    expect(second.whereType<AgentFailed>(), isEmpty);
+  });
+
+  test('a turn that never settles times out and resets the process', () async {
+    final harness = await fakePi(r'''
+read -r line
+read -r again
+''', turnTimeout: const Duration(milliseconds: 100));
+
+    final events = await harness.send('hello').toList();
+
+    expect(failureOf(events), contains('did not answer'));
+  });
+}

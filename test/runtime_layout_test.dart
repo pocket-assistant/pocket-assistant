@@ -9,10 +9,14 @@ RuntimeLayout layoutAt(Directory data, {String libs = '/libs'}) =>
 
 void main() {
   test('pins parse and reject a missing checksum', () {
-    final pins = RuntimePins.fromJsonString(File('runtime/pins.json').readAsStringSync());
+    final pins = RuntimePins.fromJsonString(
+      File('runtime/pins.json').readAsStringSync(),
+    );
     expect(pins.piSha256, hasLength(64));
     expect(
-      () => RuntimePins.fromJsonString('{"pi":{"version":"1","url":"u"},"rootfs":{"url":"u","sha256":"x"}}'),
+      () => RuntimePins.fromJsonString(
+        '{"pi":{"version":"1","url":"u"},"rootfs":{"url":"u","sha256":"x"}}',
+      ),
       throwsFormatException,
     );
   });
@@ -27,14 +31,22 @@ void main() {
       expect(l.proot, '/libs/libproot.so');
       expect(l.loader, '/libs/libproot-loader.so');
       expect(l.talloc, '/libs/libtalloc.so');
+      expect(l.shmem, '/libs/libandroid-shmem.so');
       expect(l.rootfs, endsWith('/rootfs'));
       expect(l.pi, endsWith('/rootfs/usr/local/bin/pi'));
     });
 
-    test('nothing installed names all five artefacts', () {
+    test('nothing installed names all six artefacts', () {
       final l = layoutAt(data);
       expect(l.isReady, isFalse);
-      expect(l.missing, ['proot', 'proot loader', 'libtalloc', 'rootfs', 'pi']);
+      expect(l.missing, [
+        'proot',
+        'proot loader',
+        'libtalloc',
+        'libandroid-shmem',
+        'rootfs',
+        'pi',
+      ]);
     });
 
     test('a rootfs and proot are not enough', () {
@@ -45,19 +57,36 @@ void main() {
       File(l.rootfsShell).writeAsStringSync('');
       File(l.pi).parent.createSync(recursive: true);
       File(l.pi).writeAsStringSync('');
-      expect(l.missing, ['proot loader', 'libtalloc']);
+      expect(l.missing, ['proot loader', 'libtalloc', 'libandroid-shmem']);
       expect(l.isReady, isFalse);
     });
   });
 
   group('proot', () {
-    final runtime = ProotRuntime(layoutAt(Directory('/data/app'), libs: '/libs'));
+    final runtime = ProotRuntime(
+      layoutAt(Directory('/data/app'), libs: '/libs'),
+    );
 
     test('argv binds the filesystems and fakes uid 0', () {
       expect(runtime.piArgs.take(11), [
-        '-0', '-r', '/data/app/rootfs', '-b', '/dev', '-b', '/proc', '-b', '/sys', '-w', '/root',
+        '-0',
+        '-r',
+        '/data/app/rootfs',
+        '-b',
+        '/dev',
+        '-b',
+        '/proc',
+        '-b',
+        '/sys',
+        '-w',
+        '/root',
       ]);
-      expect(runtime.piArgs.sublist(11), ['/usr/local/bin/pi', '--mode', 'rpc', '--no-session']);
+      expect(runtime.piArgs.sublist(11), [
+        '/usr/local/bin/pi',
+        '--mode',
+        'rpc',
+        '--no-session',
+      ]);
     });
 
     test('environment points proot at its loader, libs and tmp', () {

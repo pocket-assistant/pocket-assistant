@@ -1,0 +1,44 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pocketassistant/agent/agent_harness.dart';
+import 'package:pocketassistant/agent/harness_factory.dart';
+import 'package:pocketassistant/settings/app_settings.dart';
+
+void main() {
+  test('no stored key returns a harness that fails before Pi starts', () async {
+    final settings = AppSettings(dataDir: Directory.systemTemp)
+      ..providerId = 'opencode-go'
+      ..model = 'some-model'
+      ..hasKey = false;
+
+    final choice = await buildHarness(settings);
+
+    expect(choice.real, isFalse);
+    expect(choice.reason, contains('Add an API key in Settings'));
+    final events = await choice.harness.send('hello').toList();
+    expect(
+      events.whereType<AgentFailed>().single.message,
+      contains('Add an API key in Settings'),
+    );
+  });
+
+  test(
+    'a provider without a key mapping fails rather than starting Pi',
+    () async {
+      final settings = AppSettings(dataDir: Directory.systemTemp)
+        ..providerId = 'custom'
+        ..model = 'some-model'
+        ..hasKey = true;
+
+      final choice = await buildHarness(settings);
+
+      expect(choice.real, isFalse);
+      final events = await choice.harness.send('hello').toList();
+      expect(
+        events.whereType<AgentFailed>().single.message,
+        contains('Add an API key in Settings'),
+      );
+    },
+  );
+}

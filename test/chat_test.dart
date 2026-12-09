@@ -2,20 +2,33 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pocketassistant/agent/agent_harness.dart';
 import 'package:pocketassistant/agent/fake_harness.dart';
 import 'package:pocketassistant/screens/chat_screen.dart';
 import 'package:pocketassistant/settings/app_settings.dart';
 import 'package:pocketassistant/theme/tokens.dart';
 
-Widget chat({Duration chunk = const Duration(milliseconds: 10)}) => MaterialApp(
+Widget chat({Duration chunk = const Duration(milliseconds: 10), AgentHarness? harness}) => MaterialApp(
       theme: buildTheme(),
       home: Scaffold(
         body: ChatScreen(
           settings: AppSettings(dataDir: Directory.systemTemp),
-          harness: FakeHarness(chunkDelay: chunk),
+          harness: harness ?? FakeHarness(chunkDelay: chunk),
         ),
       ),
     );
+
+class _FailingHarness implements AgentHarness {
+  const _FailingHarness();
+
+  @override
+  Stream<AgentEvent> send(String text) async* {
+    yield const AgentFailed('Add an API key in Settings');
+  }
+
+  @override
+  Future<void> dispose() async {}
+}
 
 /// pumpAndSettle returns while timers are still pending, so a turn is advanced
 /// by pumping until the status line leaves — the only signal the UI owns.
@@ -76,5 +89,17 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Nothing said yet'), findsOneWidget);
+  });
+
+  testWidgets('a failed turn shows the harness error, not just no answer', (tester) async {
+    await tester.pumpWidget(chat(harness: const _FailingHarness()));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'hello');
+    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Add an API key in Settings'), findsOneWidget);
+    expect(find.text('No answer came back.'), findsNothing);
   });
 }
