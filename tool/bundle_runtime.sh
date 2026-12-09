@@ -78,11 +78,35 @@ if bad:
 print('symlinks verified inside rootfs')
 PY
 
-# --hard-dereference: the Ubuntu base image contains hard links (perl, gunzip),
-# and Android denies link() inside an app's data directory, which made toybox tar
-# fail on device with "can't link ... Permission denied". Duplicating those few
-# files costs a little size and makes extraction a plain untar.
-( cd "$SRC/rootfs" && tar -czf "$ASSETS/rootfs.bin" --exclude=usr/local/bin/pi --hard-dereference . )
+# Hard links are materialised rather than dereferenced: Android denies link()
+# inside app data, so toybox tar cannot create them on the device, and
+# --hard-dereference is GNU-only (macOS bsdtar rejects the build outright).
+python3 - "$SRC/rootfs" <<'PY'
+import os, shutil, sys
+root = sys.argv[1]
+seen = {}
+copied = 0
+for dirpath, dirnames, filenames in os.walk(root):
+    for name in filenames:
+        path = os.path.join(dirpath, name)
+        try:
+            st = os.lstat(path)
+        except OSError:
+            continue
+        if not os.path.stat.S_ISREG(st.st_mode) or st.st_nlink <= 1:
+            continue
+        key = (st.st_dev, st.st_ino)
+        if key in seen:
+            os.unlink(path)
+            shutil.copyfile(seen[key], path)
+            shutil.copymode(seen[key], path)
+            copied += 1
+        else:
+            seen[key] = path
+print('hard links materialised:', copied)
+PY
+
+( cd "$SRC/rootfs" && tar -czf "$ASSETS/rootfs.bin" --exclude=usr/local/bin/pi . )
 install -m 644 "$SRC/rootfs/usr/local/bin/pi" "$ASSETS/pi"
 
 echo "==> verify"

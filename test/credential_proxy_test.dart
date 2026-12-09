@@ -86,4 +86,39 @@ void main() {
     expect(body, contains('proxy_error'));
     client.close(force: true);
   });
+
+  test('streams an SSE response through without buffering it whole', () async {
+    // Chat completions stream; a proxy that waits for the full body would make
+    // every turn look frozen until the last token.
+    final streaming = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    streaming.listen((request) async {
+      request.response.headers.contentType = ContentType('text', 'event-stream');
+      for (final chunk in ['data: one\n\n', 'data: two\n\n', 'data: [DONE]\n\n']) {
+        request.response.write(chunk);
+        await request.response.flush();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      await request.response.close();
+    });
+    addTearDown(() => streaming.close(force: true));
+
+    final proxy = CredentialProxy(
+      upstreamBaseUrl: Uri.parse('http://127.0.0.1:${streaming.port}/v1'),
+      apiKey: 'k',
+    );
+    await proxy.start();
+    addTearDown(proxy.stop);
+
+    final client = HttpClient();
+    final request = await client.postUrl(Uri.parse('${proxy.baseUrl}/chat/completions'));
+    final response = await request.close();
+    expect(response.headers.contentType?.mimeType, 'text/event-stream');
+
+    final events = <String>[];
+    await for (final line in response.transform(utf8.decoder).transform(const LineSplitter())) {
+      if (line.startsWith('data:')) events.add(line);
+    }
+    expect(events, ['data: one', 'data: two', 'data: [DONE]']);
+    client.close(force: true);
+  });
 }
