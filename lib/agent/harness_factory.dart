@@ -76,12 +76,14 @@ class MissingKeyHarness implements AgentHarness {
 /// Pi's argv for one session. The built-in tools run inside the PRoot rootfs,
 /// and codemode lets the model call them from JavaScript. Pi does not ask before
 /// a tool call, so the rootfs is the boundary.
-List<String> buildPiArgs(AppSettings settings) {
+List<String> buildPiArgs(AppSettings settings, {bool memoryTool = false}) {
   final args = <String>[
     '--mode', 'rpc',
     '--session-dir', '/workspace/.pi/sessions',
     '--session-id', 'pocket',
-    '--tools', 'read,bash,edit,write,grep,find,ls,codemode',
+    // --tools is an allowlist. An extension tool that is not named here is
+    // registered but disabled, so remember only appears when memory is on.
+    '--tools', 'read,bash,edit,write,grep,find,ls,codemode${memoryTool ? ',remember' : ''}',
     '--provider', settings.providerId,
   ];
   if (settings.model.isNotEmpty) args.addAll(['--model', settings.model]);
@@ -161,7 +163,10 @@ Future<HarnessChoice> buildHarness(
 
     final harness = RpcHarness(
       executable: layout.proot,
-      arguments: runtime.wrap(['/usr/local/bin/pi', ...buildPiArgs(settings)]),
+      arguments: runtime.wrap([
+        '/usr/local/bin/pi',
+        ...buildPiArgs(settings, memoryTool: memory?.rememberAcrossChats ?? false),
+      ]),
       workingDirectory: layout.dataDir.path,
       environment: environment,
     );

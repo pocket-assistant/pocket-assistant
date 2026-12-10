@@ -45,6 +45,18 @@ void main() {
     );
   });
 
+  test('remember is only in the allowlist when memory is on', () {
+    final settings = AppSettings(dataDir: Directory.systemTemp)
+      ..providerId = 'opencode-go'
+      ..model = 'deepseek-v4.1-flash';
+
+    final off = buildPiArgs(settings);
+    expect(off[off.indexOf('--tools') + 1].split(','), isNot(contains('remember')));
+
+    final on = buildPiArgs(settings, memoryTool: true);
+    expect(on[on.indexOf('--tools') + 1].split(','), contains('remember'));
+  });
+
   test('no stored key returns a harness that fails before Pi starts', () async {
     final settings = AppSettings(dataDir: Directory.systemTemp)
       ..providerId = 'opencode-go'
