@@ -3,18 +3,30 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 import '../app_version.dart';
 import '../connectors/connector_settings.dart';
+import '../memory/memory_store.dart';
 import '../screens/connectors_screen.dart';
+import '../screens/memory_screen.dart';
 import '../screens/settings_screen.dart';
+import '../screens/skills_screen.dart';
 import '../settings/app_settings.dart';
+import '../skills/skill_store.dart';
 import '../theme/tokens.dart';
 
 /// The drawer behind the hamburger on every tab. Memory, Skills, Schedules and
 /// Connectors are the agent's surface; Settings and About are the app's.
 class AppDrawer extends StatelessWidget {
-  const AppDrawer({required this.settings, this.connectors, super.key});
+  const AppDrawer({
+    required this.settings,
+    this.connectors,
+    this.memory,
+    this.skills,
+    super.key,
+  });
 
   final AppSettings settings;
   final ConnectorSettings? connectors;
+  final MemoryStore? memory;
+  final SkillStore? skills;
 
   @override
   Widget build(BuildContext context) {
@@ -40,12 +52,12 @@ class AppDrawer extends StatelessWidget {
             _Item(
               icon: Icons.bookmarks_outlined,
               label: 'Memory',
-              onTap: () => _soon(context, 'Memory'),
+              onTap: () => _openMemory(context),
             ),
             _Item(
               icon: Icons.auto_awesome_outlined,
               label: 'Skills',
-              onTap: () => _soon(context, 'Skills'),
+              onTap: () => _openSkills(context),
             ),
             _Item(
               icon: Icons.schedule_outlined,
@@ -97,6 +109,22 @@ class AppDrawer extends StatelessWidget {
     navigator.push(MaterialPageRoute(
       builder: (_) => ConnectorsScreen(settings: connectors),
     ));
+  }
+
+  void _openMemory(BuildContext context) {
+    final navigator = Navigator.of(context);
+    final memory = this.memory;
+    navigator.pop();
+    if (memory == null) return;
+    navigator.push(MaterialPageRoute(builder: (_) => MemoryScreen(memory: memory)));
+  }
+
+  void _openSkills(BuildContext context) {
+    final navigator = Navigator.of(context);
+    final skills = this.skills;
+    navigator.pop();
+    if (skills == null) return;
+    navigator.push(MaterialPageRoute(builder: (_) => SkillsScreen(skills: skills)));
   }
 
   void _openSettings(BuildContext context) {
