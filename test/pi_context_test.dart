@@ -1,0 +1,74 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pocketassistant/memory/memory_store.dart';
+import 'package:pocketassistant/runtime/pi_context.dart';
+import 'package:pocketassistant/runtime/runtime_layout.dart';
+import 'package:pocketassistant/skills/skill_store.dart';
+
+void main() {
+  late Directory data;
+  late RuntimeLayout layout;
+
+  setUp(() {
+    data = Directory.systemTemp.createTempSync('pi-context-');
+    Directory('${data.path}/rootfs').createSync(recursive: true);
+    layout = RuntimeLayout(dataDir: data, nativeLibraryDir: '/libs');
+  });
+  tearDown(() => data.deleteSync(recursive: true));
+
+  test('writes memory, enabled skills and the remember extension', () async {
+    final memory = MemoryStore(dataDir: data);
+    await memory.load();
+    memory.add('Lives in Austin, TX', kind: MemoryKind.about);
+    final skills = SkillStore(dataDir: data);
+    await skills.load();
+
+    PiContextWriter(layout).write(memory: memory, skills: skills);
+
+    final agents = File('${data.path}/rootfs/root/.pi/agent/AGENTS.md');
+    expect(agents.existsSync(), isTrue);
+    expect(agents.readAsStringSync(), contains('Lives in Austin, TX'));
+    expect(agents.readAsStringSync(), contains('pocket-assistant-memory'));
+
+    final skillsDir = Directory('${data.path}/rootfs/root/.pi/agent/skills/pocket');
+    expect(File('${skillsDir.path}/morning-brief/SKILL.md').existsSync(), isTrue);
+    expect(File('${skillsDir.path}/expense-report/SKILL.md').existsSync(), isFalse);
+
+    final extension = File('${data.path}/rootfs/root/.pi/agent/extensions/pocket-memory.ts');
+    expect(extension.existsSync(), isTrue);
+    expect(extension.readAsStringSync(), contains('registerTool'));
+  });
+
+  test('memory off removes the generated context and extension, not the skills', () async {
+    final memory = MemoryStore(dataDir: data);
+    await memory.load();
+    memory.add('Lives in Austin, TX');
+    final skills = SkillStore(dataDir: data);
+    await skills.load();
+    final writer = PiContextWriter(layout);
+    writer.write(memory: memory, skills: skills);
+
+    memory.setRememberAcrossChats(false);
+    writer.write(memory: memory, skills: skills);
+
+    expect(File('${data.path}/rootfs/root/.pi/agent/AGENTS.md').existsSync(), isFalse);
+    expect(File('${data.path}/rootfs/root/.pi/agent/extensions/pocket-memory.ts').existsSync(), isFalse);
+    expect(File('${data.path}/rootfs/root/.pi/agent/skills/pocket/morning-brief/SKILL.md').existsSync(), isTrue);
+  });
+
+  test('a user-written AGENTS.md without the marker is left alone', () async {
+    final memory = MemoryStore(dataDir: data);
+    await memory.load();
+    memory.setRememberAcrossChats(false);
+    final skills = SkillStore(dataDir: data);
+    await skills.load();
+    final file = File('${data.path}/rootfs/root/.pi/agent/AGENTS.md');
+    file.parent.createSync(recursive: true);
+    file.writeAsStringSync('my own instructions');
+
+    PiContextWriter(layout).write(memory: memory, skills: skills);
+
+    expect(file.readAsStringSync(), 'my own instructions');
+  });
+}
