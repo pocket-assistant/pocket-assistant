@@ -144,6 +144,26 @@ void main() {
     expect(pages, ['0', '1']);
   });
 
+  test('a connection token is read from credentials', () async {
+    nango.response = {
+      'credentials': {'access_token': 'gh-access-token'},
+    };
+    final token = await client().connectionToken('github', 'gh-1');
+    expect(token, 'gh-access-token');
+    expect(nango.seenPath, '/connections/gh-1');
+    expect(nango.seenQuery['provider_config_key'], 'github');
+  });
+
+  test('a connection without an access token is an error', () async {
+    nango.response = {
+      'credentials': {'api_key': 'not-an-oauth-token'},
+    };
+    await expectLater(
+      client().connectionToken('github', 'gh-1'),
+      throwsA(isA<NangoException>()),
+    );
+  });
+
   test('an agent session scopes the tenant by tag', () async {
     nango.response = {
       'data': {
