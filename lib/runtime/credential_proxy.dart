@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
+
 /// An HTTP proxy on loopback that holds the provider key.
 ///
 /// The guest runs with the phone's network stack (PRoot binds nothing away), so
@@ -27,6 +29,26 @@ class CredentialProxy {
     return base64UrlEncode(bytes);
   }
 
+  static const _connectTimeout = Duration(seconds: 30);
+  static const _headerTimeout = Duration(seconds: 60);
+  static const _retryDelay = Duration(milliseconds: 400);
+  static const _attempts = 2;
+
+  /// Hop-by-hop headers describe the connection, not the request; forwarding
+  /// them lets the guest's transfer encoding leak into the provider request.
+  static const _hopByHop = {
+    'authorization',
+    'host',
+    'content-length',
+    'transfer-encoding',
+    'connection',
+    'keep-alive',
+    'proxy-connection',
+    'te',
+    'trailer',
+    'upgrade',
+  };
+
   /// e.g. https://opencode.ai/inference/go/openai/v1
   final Uri upstreamBaseUrl;
   final String apiKey;
@@ -36,7 +58,6 @@ class CredentialProxy {
   final String placeholder;
 
   HttpServer? _server;
-  final HttpClient _client = HttpClient();
 
   int get port {
     final server = _server;
@@ -44,7 +65,7 @@ class CredentialProxy {
     return server.port;
   }
 
-  /// The base URL Pi should use: ``http://127.0.0.1:<port>/v1``.
+  /// The base URL Pi should use: `http://127.0.0.1:<port>/v1`.
   String get baseUrl => 'http://127.0.0.1:$port/v1';
 
   Future<void> start() async {
@@ -56,7 +77,6 @@ class CredentialProxy {
   Future<void> stop() async {
     await _server?.close(force: true);
     _server = null;
-    _client.close(force: true);
   }
 
   /// Maps an incoming path onto the upstream base. Pi calls
@@ -73,6 +93,8 @@ class CredentialProxy {
   }
 
   Future<void> _handle(HttpRequest request) async {
+    var started = false;
+    HttpClient? client;
     try {
       if (request.headers.value(HttpHeaders.authorizationHeader) != 'Bearer $placeholder') {
         request.response.statusCode = HttpStatus.unauthorized;
@@ -83,45 +105,120 @@ class CredentialProxy {
         await request.response.close();
         return;
       }
+
       final target = targetFor(request.uri.path, request.uri.query);
-      final upstream = await _client.openUrl(request.method, target);
-
-      // Copy everything except the hop-by-hop header this proxy owns.
-      request.headers.forEach((name, values) {
-        final lower = name.toLowerCase();
-        if (lower == 'authorization' || lower == 'host' || lower == 'content-length') return;
-        for (final value in values) {
-          upstream.headers.add(name, value);
-        }
-      });
-      upstream.headers.set(HttpHeaders.authorizationHeader, 'Bearer $apiKey');
-
       final body = await request.fold<List<int>>(<int>[], (all, chunk) => all..addAll(chunk));
-      if (body.isNotEmpty) upstream.add(body);
+      final sent = await _send(request, target, body);
+      client = sent.client;
 
-      final response = await upstream.close();
-      request.response.statusCode = response.statusCode;
-      response.headers.forEach((name, values) {
+      request.response.statusCode = sent.response.statusCode;
+      started = true;
+      sent.response.headers.forEach((name, values) {
         final lower = name.toLowerCase();
-        if (lower == 'transfer-encoding' || lower == 'content-length' || lower == 'connection') return;
+        if (lower == 'transfer-encoding' || lower == 'content-length' || lower == 'connection') {
+          return;
+        }
         for (final value in values) {
           request.response.headers.add(name, value);
         }
       });
-      await request.response.addStream(response);
+      await request.response.addStream(sent.response);
       await request.response.close();
     } catch (e) {
-      // The guest sees a proxy failure, not a provider failure; say which.
-      final message = jsonEncode({
-        'error': {
-          'type': 'proxy_error',
-          'message': e.toString(),
-        },
-      });
-      request.response.statusCode = HttpStatus.badGateway;
-      request.response.headers.contentType = ContentType.json;
-      request.response.write(message);
-      await request.response.close();
+      // A provider connection can fail before the first byte; retry once with a
+      // fresh connection, then say something a person can act on. BoringSSL's
+      // BAD_RECORD_MAC on mobile networks is exactly this case.
+      debugPrint('credential proxy: $e');
+      if (!started) {
+        request.response.statusCode = HttpStatus.badGateway;
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(jsonEncode({
+          'error': {'type': 'proxy_error', 'message': _messageFor(e)},
+        }));
+      }
+      try {
+        await request.response.close();
+      } on Object {
+        // The guest may already be gone; there is nobody left to tell.
+      }
+    } finally {
+      client?.close(force: true);
     }
+  }
+
+  /// A connection per attempt. Keep-alive reuse would make one corrupted TLS
+  /// session poison every later turn; chat requests are infrequent enough that
+  /// a new connection costs nothing noticeable.
+  Future<({HttpClient client, HttpClientResponse response})> _send(
+    HttpRequest request,
+    Uri target,
+    List<int> body,
+  ) async {
+    Object? last;
+    for (var attempt = 0; attempt < _attempts; attempt++) {
+      final client = HttpClient()..connectionTimeout = _connectTimeout;
+      try {
+        final upstream = await client.openUrl(request.method, target).timeout(_connectTimeout);
+        _copyHeaders(request, upstream);
+        upstream.headers.set(HttpHeaders.authorizationHeader, 'Bearer $apiKey');
+        upstream.headers.set(HttpHeaders.connectionHeader, 'close');
+        if (body.isNotEmpty) {
+          upstream.contentLength = body.length;
+          upstream.add(body);
+        }
+
+        final response = await upstream.close().timeout(_headerTimeout);
+        if (attempt < _attempts - 1 && _transientStatus(response.statusCode)) {
+          try {
+            await response.drain<void>();
+          } on Object {
+            // The status is what matters; the body is being thrown away.
+          }
+          client.close(force: true);
+          await Future<void>.delayed(_retryDelay);
+          continue;
+        }
+        return (client: client, response: response);
+      } on Object catch (e) {
+        last = e;
+        client.close(force: true);
+        if (attempt == _attempts - 1 || !_retryable(e)) rethrow;
+        await Future<void>.delayed(_retryDelay);
+      }
+    }
+    throw last!;
+  }
+
+  void _copyHeaders(HttpRequest request, HttpClientRequest upstream) {
+    request.headers.forEach((name, values) {
+      if (_hopByHop.contains(name.toLowerCase())) return;
+      for (final value in values) {
+        upstream.headers.add(name, value);
+      }
+    });
+  }
+
+  static bool _retryable(Object error) =>
+      error is SocketException ||
+      error is HandshakeException ||
+      error is HttpException ||
+      error is TimeoutException;
+
+  static bool _transientStatus(int status) =>
+      status == HttpStatus.badGateway ||
+      status == HttpStatus.serviceUnavailable ||
+      status == HttpStatus.gatewayTimeout;
+
+  static String _messageFor(Object error) {
+    if (error is TimeoutException) {
+      return 'The provider took too long to answer. Try again.';
+    }
+    if (error is HandshakeException) {
+      return 'The secure connection to the provider failed. Check your network and try again.';
+    }
+    if (error is SocketException) {
+      return 'Could not reach the provider. Check your network and try again.';
+    }
+    return 'The provider connection failed. Check your network and try again.';
   }
 }

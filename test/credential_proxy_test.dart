@@ -85,6 +85,7 @@ void main() {
 
     expect(response.statusCode, HttpStatus.badGateway);
     expect(body, contains('proxy_error'));
+    expect(body, contains('Check your network'));
     client.close(force: true);
   });
 
@@ -101,6 +102,49 @@ void main() {
     expect(response.statusCode, HttpStatus.unauthorized);
     expect(body, contains('proxy_auth'));
     expect(upstream.seenAuth, isNull);
+    client.close(force: true);
+  });
+
+  test('retries once when the provider drops the connection', () async {
+    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    var connections = 0;
+    server.listen((socket) {
+      connections++;
+      if (connections == 1) {
+        socket.destroy();
+        return;
+      }
+      var request = '';
+      socket.listen((chunk) {
+        request += utf8.decode(chunk, allowMalformed: true);
+        if (!request.contains('\r\n\r\n')) return;
+        const body = '{"ok":true}';
+        socket.write('HTTP/1.1 200 OK\r\n'
+            'content-type: application/json\r\n'
+            'content-length: ${body.length}\r\n'
+            'connection: close\r\n\r\n'
+            '$body');
+        socket.close();
+      });
+    });
+    addTearDown(server.close);
+
+    final proxy = CredentialProxy(
+      upstreamBaseUrl: Uri.parse('http://127.0.0.1:${server.port}/v1'),
+      apiKey: 'k',
+    );
+    await proxy.start();
+    addTearDown(proxy.stop);
+
+    final client = HttpClient();
+    final request = await client.getUrl(Uri.parse('${proxy.baseUrl}/models'));
+    request.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${proxy.placeholder}');
+    final response = await request.close();
+    final body = await utf8.decodeStream(response);
+
+    expect(response.statusCode, HttpStatus.ok);
+    expect(body, '{"ok":true}');
+    expect(connections, 2);
     client.close(force: true);
   });
 
