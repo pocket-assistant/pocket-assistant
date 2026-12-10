@@ -1,0 +1,47 @@
+name: Attach release assets
+
+# The in-app updater reads exactly these two assets from the latest release:
+#   version.json            the version and checksum
+#   pocket-assistant.apk    the fixed download name
+# Run this after the GitHub release exists. The release workflow cannot build
+# the APK (it needs the 150 MB runtime payload and the signing key), so the
+# signed APK is built by hand and supplied here as a URL.
+on:
+  workflow_dispatch:
+    inputs:
+      apk_url:
+        description: Public URL of the signed release APK
+        required: true
+      tag:
+        description: Existing release tag, for example v0.4.0
+        required: true
+      version_code:
+        description: The APK's Android versionCode
+        required: true
+      version_name:
+        description: The APK's Android versionName
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the signed APK
+        run: curl -fL --retry 3 -o pocket-assistant.apk "${{ inputs.apk_url }}"
+
+      - name: Write version.json from the file itself
+        run: |
+          set -euo pipefail
+          size=$(stat -c %s pocket-assistant.apk)
+          sha=$(sha256sum pocket-assistant.apk | cut -d' ' -f1)
+          printf '{"versionCode":%s,"versionName":"%s","sha256":"%s","size":%s}\n' \
+            '${{ inputs.version_code }}' '${{ inputs.version_name }}' "$sha" "$size" > version.json
+          cat version.json
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ inputs.tag }}" pocket-assistant.apk version.json --clobber -R pocket-assistant/pocket-assistant

@@ -1,0 +1,239 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'release_info.dart';
+import 'update_platform.dart' as platform;
+
+/// Built here, never read from version.json, so the download host is fixed.
+const releaseBaseUrl =
+    'https://github.com/pocket-assistant/pocket-assistant/releases/latest/download';
+const versionManifestUrl = '$releaseBaseUrl/version.json';
+const releaseApkUrl = '$releaseBaseUrl/pocket-assistant.apk';
+
+enum UpdateStage { idle, checking, available, downloading, downloaded, installing }
+
+class Updater extends ChangeNotifier {
+  Updater({
+    Future<int> Function()? installedVersionCode,
+    Future<String> Function({
+      required File file,
+      required String sha256,
+      required int versionCode,
+    })? install,
+    Future<void> Function()? openInstallSettings,
+    Future<Directory> Function()? cacheDirectory,
+    this.versionUrl = versionManifestUrl,
+    this.apkUrl = releaseApkUrl,
+    HttpClient? http,
+  })  : _installedVersionCode = installedVersionCode ?? platform.installedVersionCode,
+        _install = install ?? platform.installApk,
+        _openInstallSettings = openInstallSettings ?? platform.openInstallSettings,
+        _cacheDirectory = cacheDirectory ?? getTemporaryDirectory,
+        _http = http ?? HttpClient();
+
+  final Future<int> Function() _installedVersionCode;
+  final Future<String> Function({
+    required File file,
+    required String sha256,
+    required int versionCode,
+  }) _install;
+  final Future<void> Function() _openInstallSettings;
+  final Future<Directory> Function() _cacheDirectory;
+  final HttpClient _http;
+  final String versionUrl;
+  final String apkUrl;
+
+  static const _timeout = Duration(seconds: 10);
+  static const _idleTimeout = Duration(seconds: 30);
+
+  UpdateStage stage = UpdateStage.idle;
+  ReleaseInfo? release;
+  double progress = 0;
+  String? error;
+
+  File? _file;
+  bool _busy = false;
+  bool _disposed = false;
+
+  /// True when the newest published release is older than or equal to this one,
+  /// or when the check itself failed.
+  Future<bool> check() async {
+    if (_busy || stage == UpdateStage.downloading || stage == UpdateStage.installing) {
+      return false;
+    }
+    final previous = stage;
+    _busy = true;
+    stage = UpdateStage.checking;
+    _emit();
+    try {
+      final installed = await _installedVersionCode();
+      if (installed <= 0) {
+        // No platform (tests, desktop): nothing to compare.
+        stage = UpdateStage.idle;
+        return false;
+      }
+      final request = await _http.getUrl(Uri.parse(versionUrl)).timeout(_timeout);
+      final response = await request.close().timeout(_timeout);
+      if (response.statusCode != HttpStatus.ok) {
+        throw HttpException('HTTP ${response.statusCode}');
+      }
+      final body = await utf8.decodeStream(response).timeout(_timeout);
+      final info = ReleaseInfo.parse(jsonDecode(body));
+      if (info.versionCode == release?.versionCode &&
+          stage == UpdateStage.downloaded) {
+        return true;
+      }
+      if (info.isNewerThan(installed)) {
+        release = info;
+        error = null;
+        stage = UpdateStage.available;
+      } else {
+        release = null;
+        error = null;
+        stage = UpdateStage.idle;
+      }
+      return true;
+    } catch (e) {
+      // Offline is normal at launch. Keep what we already know and stay quiet.
+      debugPrint('update check failed: $e');
+      stage = release == null ? UpdateStage.idle : previous;
+      return false;
+    } finally {
+      _busy = false;
+      _emit();
+    }
+  }
+
+  Future<void> download() async {
+    final info = release;
+    if (info == null || _busy) return;
+    _busy = true;
+    stage = UpdateStage.downloading;
+    progress = 0;
+    error = null;
+    _emit();
+
+    File? target;
+    try {
+      final directory = Directory('${(await _cacheDirectory()).path}/updates');
+      await directory.create(recursive: true);
+      final file = File('${directory.path}/pocket-assistant-${info.versionCode}.apk');
+      target = file;
+      if (await file.exists()) await file.delete();
+
+      final request = await _http.getUrl(Uri.parse(apkUrl)).timeout(_timeout);
+      final response = await request.close().timeout(_timeout);
+      if (response.statusCode != HttpStatus.ok) {
+        throw HttpException('HTTP ${response.statusCode}');
+      }
+      final total = response.contentLength > 0 ? response.contentLength : info.size;
+      var received = 0;
+      final sink = file.openWrite();
+      try {
+        await for (final chunk in response.timeout(_idleTimeout)) {
+          sink.add(chunk);
+          received += chunk.length;
+          final next = total <= 0 ? 0.0 : (received / total).clamp(0.0, 1.0);
+          if (next - progress >= 0.01) {
+            progress = next;
+            _emit();
+          }
+        }
+      } finally {
+        await sink.close();
+      }
+      if (received != info.size) {
+        throw const FormatException('size');
+      }
+
+      final digest = await sha256.bind(file.openRead()).first;
+      if (digest.toString() != info.sha256) {
+        throw const FormatException('checksum');
+      }
+
+      _file = file;
+      progress = 1;
+      stage = UpdateStage.downloaded;
+    } catch (e) {
+      final failed = target;
+      if (failed != null) await _deleteQuietly(failed);
+      _file = null;
+      progress = 0;
+      stage = UpdateStage.available;
+      error = _friendly(e);
+      debugPrint('update download failed: $e');
+    } finally {
+      _busy = false;
+      _emit();
+    }
+  }
+
+  /// Returns "started", "permission" or "failed".
+  Future<String> install() async {
+    final info = release;
+    final file = _file;
+    if (info == null || file == null || _busy) return 'failed';
+    _busy = true;
+    stage = UpdateStage.installing;
+    error = null;
+    _emit();
+    try {
+      final result = await _install(
+        file: file,
+        sha256: info.sha256,
+        versionCode: info.versionCode,
+      );
+      if (result == 'permission') {
+        error = 'Allow installs from Pocket Assistant, then try again.';
+      } else if (result != 'started') {
+        error = 'The installer did not open ($result).';
+      }
+      return result;
+    } catch (e) {
+      error = 'The installer refused the update.';
+      debugPrint('update install failed: $e');
+      return 'failed';
+    } finally {
+      stage = UpdateStage.downloaded;
+      _busy = false;
+      _emit();
+    }
+  }
+
+  Future<void> openInstallSettings() => _openInstallSettings();
+
+  String _friendly(Object error) {
+    final text = error.toString();
+    if (text.contains('checksum')) {
+      return 'The download did not match the release checksum.';
+    }
+    if (text.contains('size')) return 'The download was incomplete.';
+    if (error is TimeoutException) return 'The update server took too long.';
+    if (error is HttpException) return 'The update server returned an error.';
+    return 'The update download failed.';
+  }
+
+  Future<void> _deleteQuietly(File file) async {
+    try {
+      await file.delete();
+    } on FileSystemException {
+      return;
+    }
+  }
+
+  void _emit() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _http.close(force: true);
+    super.dispose();
+  }
+}
