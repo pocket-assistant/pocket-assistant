@@ -9,8 +9,10 @@ import 'screens/tasks_screen.dart';
 import 'connectors/connector_settings.dart';
 import 'settings/app_settings.dart';
 import 'theme/tokens.dart';
+import 'update/updater.dart';
 import 'widgets/app_drawer.dart';
 import 'widgets/bottom_bar.dart';
+import 'widgets/update_banner.dart';
 
 class PocketAssistantApp extends StatefulWidget {
   const PocketAssistantApp({this.settingsOverride, super.key});
@@ -22,9 +24,11 @@ class PocketAssistantApp extends StatefulWidget {
   State<PocketAssistantApp> createState() => _PocketAssistantAppState();
 }
 
-class _PocketAssistantAppState extends State<PocketAssistantApp> {
+class _PocketAssistantAppState extends State<PocketAssistantApp>
+    with WidgetsBindingObserver {
   AppSettings? _settings;
   ConnectorSettings? _connectors;
+  Updater? _updater;
 
   @override
   void initState() {
@@ -34,7 +38,25 @@ class _PocketAssistantAppState extends State<PocketAssistantApp> {
       _settings = override;
     } else {
       _load();
+      // A check per launch and per resume is cheap; the download is not started
+      // until the user taps Update.
+      _updater = Updater()..check();
+      WidgetsBinding.instance.addObserver(this);
     }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _updater?.check();
+  }
+
+  @override
+  void dispose() {
+    if (_updater != null) {
+      WidgetsBinding.instance.removeObserver(this);
+      _updater!.dispose();
+    }
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -69,7 +91,7 @@ class _PocketAssistantAppState extends State<PocketAssistantApp> {
   @override
   Widget build(BuildContext context) {
     final settings = _settings;
-    return MaterialApp(
+    final app = MaterialApp(
       title: 'Pocket Assistant',
       theme: buildTheme(),
       debugShowCheckedModeBanner: false,
@@ -77,6 +99,8 @@ class _PocketAssistantAppState extends State<PocketAssistantApp> {
           ? const Scaffold(backgroundColor: Pd.canvas, body: SizedBox.shrink())
           : Shell(settings: settings, connectors: _connectors),
     );
+    final updater = _updater;
+    return updater == null ? app : UpdateScope(updater: updater, child: app);
   }
 }
 
@@ -110,6 +134,7 @@ class _ShellState extends State<Shell> {
               ],
             ),
           ),
+          const UpdateBanner(),
           BottomBar(index: _index, onChanged: (i) => setState(() => _index = i)),
         ],
       ),

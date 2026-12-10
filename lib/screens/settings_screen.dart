@@ -5,6 +5,8 @@ import '../app_version.dart';
 import '../settings/app_settings.dart';
 import '../settings/model_catalog.dart';
 import '../theme/tokens.dart';
+import '../update/updater.dart';
+import '../widgets/update_banner.dart';
 import 'providers_screen.dart';
 
 /// App chrome, not agent-driven. The Provider section lives here because it is
@@ -35,6 +37,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final settings = widget.settings;
+    final updater = UpdateScope.maybeOf(context);
     return Scaffold(
       backgroundColor: Pd.canvas,
       body: SafeArea(
@@ -78,6 +81,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     _Card(children: [
                       const _Row(label: 'Version', value: appVersion),
                       _Row(
+                        label: 'Updates',
+                        value: _updateLabel(updater),
+                        accent: updater?.release != null,
+                        onTap: updater == null ? null : () => _checkUpdates(context, updater),
+                      ),
+                      _Row(
                         label: 'Runtime',
                         value: _runtimeReady == null ? 'checking…' : (_runtimeReady! ? 'installed' : 'not installed'),
                         onTap: () => _installRuntime(context),
@@ -88,6 +97,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  String _updateLabel(Updater? updater) {
+    if (updater == null) return 'automatic';
+    final release = updater.release;
+    return switch (updater.stage) {
+      UpdateStage.checking => 'checking…',
+      UpdateStage.downloading => 'downloading ${(updater.progress * 100).round()}%',
+      UpdateStage.downloaded =>
+        release == null ? 'automatic' : '${release.versionName} ready',
+      UpdateStage.available =>
+        release == null ? 'automatic' : '${release.versionName} available',
+      UpdateStage.installing => 'opening installer…',
+      UpdateStage.idle =>
+        release == null ? 'automatic' : '${release.versionName} available',
+    };
+  }
+
+  Future<void> _checkUpdates(BuildContext context, Updater updater) async {
+    if (updater.stage == UpdateStage.downloading ||
+        updater.stage == UpdateStage.installing) {
+      return;
+    }
+    final reachable = await updater.check();
+    if (!context.mounted) return;
+    final release = updater.release;
+    if (release != null) {
+      await startUpdate(context, updater);
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          reachable ? 'Pocket Assistant is up to date.' : 'Could not reach GitHub.',
         ),
       ),
     );

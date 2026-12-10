@@ -1,7 +1,7 @@
 name: pocketassistant
 description: "Pocket Assistant"
 publish_to: 'none'
-version: 0.3.3+17
+version: 0.4.0+18
 
 environment:
   sdk: ^3.13.2
@@ -9,6 +9,7 @@ environment:
 dependencies:
   a2ui_core: ^0.10.0
   a2ui_flutter: ^0.6.0
+  crypto: ^3.0.8
   flutter:
     sdk: flutter
   flutter_secure_storage: ^11.2.0
