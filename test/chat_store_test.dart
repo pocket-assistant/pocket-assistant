@@ -22,6 +22,20 @@ void main() {
     directory.deleteSync(recursive: true);
   });
 
+  test('a very long transcript keeps only the newest messages', () {
+    final directory = Directory.systemTemp.createTempSync('pocket-store-');
+    ChatStore(directory).save([
+      for (var i = 0; i < ChatStore.maxMessages + 30; i++)
+        ChatMessage(role: Role.you, text: 'm$i'),
+    ]);
+
+    final loaded = ChatStore(directory).load();
+    expect(loaded, hasLength(ChatStore.maxMessages));
+    expect(loaded.first.text, 'm30');
+    expect(loaded.last.text, 'm${ChatStore.maxMessages + 29}');
+    directory.deleteSync(recursive: true);
+  });
+
   test('a missing or corrupt file loads as an empty transcript', () {
     final directory = Directory.systemTemp.createTempSync('pocket-store-');
     expect(ChatStore(directory).load(), isEmpty);

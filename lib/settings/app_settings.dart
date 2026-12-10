@@ -14,7 +14,6 @@ class ProviderOption {
     this.models = const [],
     this.baseUrl,
     this.note,
-    this.custom = false,
   });
 
   final String id;
@@ -28,7 +27,6 @@ class ProviderOption {
   /// `\$baseUrl/models` rather than assumed.
   final String? baseUrl;
   final String? note;
-  final bool custom;
 
   bool get canFetchModels => baseUrl != null;
 }
@@ -51,12 +49,6 @@ const providerCatalog = <ProviderOption>[
   ProviderOption(id: 'google', label: 'Google', models: ['gemini-3-pro']),
   ProviderOption(id: 'openrouter', label: 'OpenRouter', models: ['openrouter/auto']),
   ProviderOption(id: 'radius', label: 'Radius', models: ['radius/auto'], note: 'Pi\'s own gateway'),
-  ProviderOption(
-    id: 'custom',
-    label: 'Compatible endpoint',
-    note: 'Any OpenAI- or Anthropic-compatible base URL',
-    custom: true,
-  ),
 ];
 
 /// The chosen provider, the fetched model list, and the key — which never appears
@@ -110,6 +102,13 @@ class AppSettings extends ChangeNotifier {
       }
     } on FormatException {
       // A corrupt settings file is not worth failing startup over.
+    }
+    // A provider that no longer exists (the removed custom option) would show the
+    // default's label while still failing its key lookup; reset it instead.
+    if (!providerCatalog.any((p) => p.id == providerId)) {
+      providerId = providerCatalog.first.id;
+      model = '';
+      baseUrl = null;
     }
     // A model we did not fetch is a guess, and a guessed id fails at the first
     // request. If this provider can fetch, an empty cache means no model yet.

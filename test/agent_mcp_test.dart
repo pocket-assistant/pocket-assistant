@@ -30,7 +30,6 @@ class _FakeApi implements NangoApi {
     List<String> pinnedTools = const [],
   }) async =>
       NangoAgentSession(
-        sessionId: 's-$integration',
         sessionToken: 'tok-$integration',
         mcpUrl: 'https://api.nango.dev/session/$integration/mcp',
         expiresAt: DateTime.now().add(const Duration(minutes: 10)),
@@ -40,16 +39,6 @@ class _FakeApi implements NangoApi {
   Future<List<NangoCatalogProvider>> catalog({String? search, int limit = 50, int page = 0}) async => const [];
 
   @override
-  Future<void> tagConnection({
-    required String connectionId,
-    required String integration,
-    required Map<String, String> tags,
-  }) async {}
-
-  @override
-  Future<Set<String>> integrationKeys() async => {'github', 'slack'};
-
-  @override
   Future<void> ensureIntegration(String provider, {bool nangoManaged = false}) async {}
 
   @override
@@ -57,7 +46,7 @@ class _FakeApi implements NangoApi {
     required String endUserId,
     Map<String, String> tags = const {},
     List<String>? allowedIntegrations,
-  }) async => NangoConnectSession(token: 't', expiresAt: DateTime.now());
+  }) async => NangoConnectSession(expiresAt: DateTime.now());
 
   @override
   void close() {}
@@ -77,7 +66,6 @@ class _ExpiringApi extends _FakeApi {
     required String connectionId,
     List<String> pinnedTools = const [],
   }) async => NangoAgentSession(
-        sessionId: 's',
         sessionToken: 't',
         mcpUrl: 'u',
         expiresAt: expiry,
@@ -116,16 +104,16 @@ void main() {
     await settings.load();
 
     final written = await AgentMcp(settings: settings, layout: layout).write();
-    expect(written, 2);
+    expect(written, 3);
 
     final config = jsonDecode(File('${data.path}/rootfs/root/.pi/agent/mcp.json').readAsStringSync()) as Map;
     final servers = config['mcpServers'] as Map;
-    expect(servers.keys, containsAll(['github', 'slack']));
+    expect(servers.keys, containsAll(['github', 'github-2', 'slack']));
     expect((servers['github'] as Map)['url'], contains('github'));
     expect(((servers['github'] as Map)['headers'] as Map)['Authorization'], 'Bearer tok-github');
   });
 
-  test('two connections to one integration make one server, not two', () async {
+  test('two connections to one integration make two servers', () async {
     final settings = ConnectorSettings(
       dataDir: data,
       secrets: _MemSecrets('nango-key'),
@@ -135,7 +123,9 @@ void main() {
 
     await AgentMcp(settings: settings, layout: layout).write();
     final config = jsonDecode(File('${data.path}/rootfs/root/.pi/agent/mcp.json').readAsStringSync()) as Map;
-    expect((config['mcpServers'] as Map).keys, hasLength(2));
+    final servers = config['mcpServers'] as Map;
+    expect(servers.keys, hasLength(3));
+    expect(servers.keys, contains('github-2'));
   });
 
   test('a refresh records the new expiry so it does not restart again', () async {

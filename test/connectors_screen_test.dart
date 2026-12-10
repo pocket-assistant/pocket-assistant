@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pocketassistant/connectors/connector_settings.dart';
 import 'package:pocketassistant/connectors/nango_client.dart';
+import 'package:pocketassistant/screens/catalog_screen.dart';
 import 'package:pocketassistant/screens/connectors_screen.dart';
 import 'package:pocketassistant/theme/tokens.dart';
 
@@ -26,14 +27,43 @@ class _FakeApi implements NangoApi {
   Future<List<NangoCatalogProvider>> catalog({String? search, int limit = 50, int page = 0}) async => const [];
 
   @override
-  Future<void> tagConnection({
-    required String connectionId,
-    required String integration,
-    required Map<String, String> tags,
-  }) async {}
+  Future<List<String>> integrationTools(String integrationKey, {int limit = 100}) async => const [];
 
   @override
-  Future<Set<String>> integrationKeys() async => const {};
+  Future<void> ensureIntegration(String provider, {bool nangoManaged = false}) async {}
+
+  @override
+  Future<NangoAgentSession> createAgentSession({
+    required String integration,
+    required String connectionId,
+    List<String> pinnedTools = const [],
+  }) async =>
+      throw UnimplementedError();
+
+  @override
+  Future<NangoConnectSession> createConnectSession({
+    required String endUserId,
+    Map<String, String> tags = const {},
+    List<String>? allowedIntegrations,
+  }) async =>
+      throw UnimplementedError();
+
+  @override
+  void close() {}
+}
+
+/// A Nango that validates a key but cannot reach a socket when listing.
+class _SocketApi implements NangoApi {
+  @override
+  Future<void> validateKey() async {}
+
+  @override
+  Future<List<NangoConnection>> connections({int limit = 200}) async =>
+      throw const SocketException('offline');
+
+  @override
+  Future<List<NangoCatalogProvider>> catalog({String? search, int limit = 50, int page = 0}) async =>
+      throw const SocketException('offline');
 
   @override
   Future<List<String>> integrationTools(String integrationKey, {int limit = 100}) async => const [];
@@ -73,6 +103,7 @@ void main() {
   late Directory data;
   late ConnectorSettings permissive;
   late ConnectorSettings strict;
+  late ConnectorSettings offline;
 
   // Settings are built and loaded in setUp, outside the fake-async zone a
   // testWidgets body runs in: awaiting real I/O or a platform channel inside the
@@ -84,8 +115,14 @@ void main() {
         dataDir: Directory('${data.path}/strict'),
         secrets: _MemorySecrets(),
         clientFactory: (baseUrl, apiKey) => _FakeApi(apiKey));
+    offline = ConnectorSettings(
+        dataDir: Directory('${data.path}/offline'),
+        secrets: _MemorySecrets(),
+        clientFactory: (baseUrl, apiKey) => _SocketApi());
     await permissive.load();
     await strict.load();
+    await offline.load();
+    await offline.saveKey(key: 'good-key', url: 'https://nango.example.com');
   });
   tearDown(() => data.deleteSync(recursive: true));
 
@@ -117,6 +154,23 @@ void main() {
 
     expect(find.textContaining('Nango rejected that key'), findsOneWidget);
     expect(strict.hasKey, isFalse);
+  });
+
+  testWidgets('a socket failure shows an error instead of an endless spinner', (tester) async {
+    await tester.pumpWidget(screen(offline));
+    await settle(tester);
+
+    expect(find.textContaining('Could not reach Nango'), findsOneWidget);
+  });
+
+  testWidgets('the catalog explains a socket failure too', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(),
+      home: CatalogScreen(settings: offline),
+    ));
+    await settle(tester);
+
+    expect(find.textContaining('Could not reach Nango'), findsOneWidget);
   });
 
   testWidgets('an accepted key lands on the empty state with a catalog entry', (tester) async {
