@@ -16,7 +16,7 @@ class RpcHarness implements AgentHarness {
     required this.arguments,
     this.workingDirectory,
     this.environment,
-    this.turnTimeout = const Duration(minutes: 2),
+    this.turnTimeout = const Duration(minutes: 15),
   });
 
   /// Usually the proot binary; it launches Pi inside the Alpine rootfs.
@@ -203,6 +203,9 @@ class RpcHarness implements AgentHarness {
     _pending.clear();
     process.stderr.transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
       _pending.add(line);
+      // Only the tail is ever shown with an error; a long session must not keep
+      // every warning it ever printed.
+      if (_pending.length > 50) _pending.removeAt(0);
       // Pi writes diagnostics to stderr and protocol records to stdout; without this
       // an MCP server that fails to connect is invisible on the device.
       debugPrint('pi: $line');

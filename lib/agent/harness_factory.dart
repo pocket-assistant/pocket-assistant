@@ -90,7 +90,7 @@ List<String> buildPiArgs(AppSettings settings) {
 /// If the runtime is installed and a model is chosen, this speaks to a real Pi
 /// inside the rootfs. Otherwise it says exactly why not — a silent fallback to a
 /// fake that looks real is the worst outcome available here.
-Future<HarnessChoice> buildHarness(AppSettings settings, {ConnectorSettings? connectors}) async {
+Future<HarnessChoice> buildHarness(AppSettings settings) async {
   // Credentials come before the runtime: launching Pi without a key only turns
   // a Settings omission into a process that fails later, less clearly.
   final envName = _keyEnvironment[settings.providerId];
@@ -102,6 +102,7 @@ Future<HarnessChoice> buildHarness(AppSettings settings, {ConnectorSettings? con
     return HarnessChoice(FakeHarness(), real: false, reason: 'no model chosen yet');
   }
 
+  CredentialProxy? proxy;
   try {
     final directory = await getApplicationSupportDirectory();
     final nativeLibs = await const RuntimeChannel().nativeLibraryDir();
@@ -129,7 +130,6 @@ Future<HarnessChoice> buildHarness(AppSettings settings, {ConnectorSettings? con
     config.ensureCodemodeOnly();
 
 
-    CredentialProxy? proxy;
     final environment = Map<String, String>.from(runtime.environment);
     if (upstream != null && envName != null && key != null && key.isNotEmpty) {
       proxy = CredentialProxy(
@@ -162,6 +162,9 @@ Future<HarnessChoice> buildHarness(AppSettings settings, {ConnectorSettings? con
           '${proxy == null ? "" : " · key held by the app"}',
     );
   } catch (e) {
+    // A failure after start() would otherwise leave the key-serving endpoint
+    // running until the app dies.
+    await proxy?.stop();
     return HarnessChoice(FakeHarness(), real: false, reason: 'runtime unavailable: $e');
   }
 }

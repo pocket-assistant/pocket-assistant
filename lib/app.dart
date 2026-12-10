@@ -29,6 +29,7 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
   AppSettings? _settings;
   ConnectorSettings? _connectors;
   Updater? _updater;
+  String? _storageError;
 
   @override
   void initState() {
@@ -63,10 +64,15 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
     Directory directory;
     try {
       directory = await getApplicationSupportDirectory();
-    } catch (_) {
-      // Tests, and any host without the plugin: settings still work, they just
-      // do not persist. Better than a blank screen and a stack trace.
-      directory = Directory.systemTemp;
+    } catch (e) {
+      // Falling back to systemTemp looks healthy but silently loses every setting
+      // and the transcript on the next launch. Say so instead.
+      debugPrint('storage unavailable: $e');
+      if (mounted) {
+        setState(() => _storageError =
+            'Pocket Assistant cannot open its storage, so settings and chat cannot be saved.');
+      }
+      return;
     }
     final connectors = ConnectorSettings(dataDir: directory);
     try {
@@ -95,12 +101,55 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
       title: 'Pocket Assistant',
       theme: buildTheme(),
       debugShowCheckedModeBanner: false,
-      home: settings == null
-          ? const Scaffold(backgroundColor: Pd.canvas, body: SizedBox.shrink())
-          : Shell(settings: settings, connectors: _connectors),
+      home: _storageError != null
+          ? _StorageError(message: _storageError!, onRetry: _load)
+          : settings == null
+              ? const Scaffold(backgroundColor: Pd.canvas, body: SizedBox.shrink())
+              : Shell(settings: settings, connectors: _connectors),
     );
     final updater = _updater;
     return updater == null ? app : UpdateScope(updater: updater, child: app);
+  }
+}
+
+/// Shown when the app support directory cannot be opened. Retrying is cheaper
+/// than pretending to work and losing the data later.
+class _StorageError extends StatelessWidget {
+  const _StorageError({required this.message, required this.onRetry});
+
+  final String message;
+  final Future<void> Function() onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Pd.canvas,
+      body: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.sd_card_alert_outlined, size: 32, color: Pd.stuckAmber),
+                const SizedBox(height: 14),
+                Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 13, height: 1.45, color: Pd.ink),
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: Pd.accent),
+                  onPressed: onRetry,
+                  child: const Text('Retry'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

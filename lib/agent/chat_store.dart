@@ -14,6 +14,10 @@ class ChatStore {
 
   File get _file => File('${directory.path}/chat.json');
 
+  /// The transcript is display only (Pi's own session carries the model's
+  /// memory), so the oldest lines can be dropped once it grows this long.
+  static const maxMessages = 500;
+
   List<ChatMessage> load() {
     try {
       if (!_file.existsSync()) return const [];
@@ -36,8 +40,11 @@ class ChatStore {
   void save(List<ChatMessage> messages) {
     try {
       directory.createSync(recursive: true);
+      final kept = messages.length > maxMessages
+          ? messages.sublist(messages.length - maxMessages)
+          : messages;
       final encoded = jsonEncode([
-        for (final message in messages)
+        for (final message in kept)
           {'role': message.role == Role.you ? 'you' : 'chief', 'text': message.text},
       ]);
       final temp = File('${_file.path}.tmp');
