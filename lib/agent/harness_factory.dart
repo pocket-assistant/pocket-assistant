@@ -4,6 +4,8 @@ import 'package:path_provider/path_provider.dart';
 import '../memory/memory_store.dart';
 import '../runtime/credential_proxy.dart';
 import '../connectors/agent_mcp.dart';
+import '../connectors/github_access.dart';
+import '../connectors/github_proxy.dart';
 import '../runtime/pi_config.dart';
 import '../runtime/pi_context.dart';
 import '../skills/skill_store.dart';
@@ -100,6 +102,7 @@ Future<HarnessChoice> buildHarness(
   AppSettings settings, {
   MemoryStore? memory,
   SkillStore? skills,
+  ConnectorSettings? connectors,
 }) async {
   // Credentials come before the runtime: launching Pi without a key only turns
   // a Settings omission into a process that fails later, less clearly.
@@ -128,6 +131,16 @@ Future<HarnessChoice> buildHarness(
 
     if (memory != null && skills != null) {
       PiContextWriter(layout).write(memory: memory, skills: skills);
+    }
+
+    // The git/gh proxy must be listening before Pi starts: the generated
+    // .gitconfig and GH_HOST point at its ports.
+    GitHubProxy? git;
+    if (connectors != null && connectors.gitAccess && GitHubAccess.installed(layout)) {
+      git = await GitHubProxy.forConnectors(connectors, layout);
+      if (git == null) GitHubProxy.clear(layout);
+    } else {
+      GitHubProxy.clear(layout);
     }
 
     final runtime = ProotRuntime(layout);
@@ -161,6 +174,7 @@ Future<HarnessChoice> buildHarness(
         placeholder: proxy?.placeholder ?? '',
       ));
     }
+    if (git != null) environment.addAll(git.environment);
 
     final harness = RpcHarness(
       executable: layout.proot,
@@ -172,17 +186,42 @@ Future<HarnessChoice> buildHarness(
       environment: environment,
     );
 
+    AgentHarness managed = harness;
+    if (proxy != null) managed = _ProxiedHarness(managed, proxy);
+    if (git != null) managed = _GitHubHarness(managed, git);
+
     return HarnessChoice(
-      proxy == null ? harness : _ProxiedHarness(harness, proxy),
+      managed,
       real: true,
       reason: 'pi · ${settings.providerId} · ${settings.model}'
-          '${proxy == null ? "" : " · key held by the app"}',
+          '${proxy == null ? "" : " · key held by the app"}'
+          '${git == null ? "" : " · git via app proxy"}',
     );
   } catch (e) {
     // A failure after start() would otherwise leave the key-serving endpoint
     // running until the app dies.
     await proxy?.stop();
     return HarnessChoice(FakeHarness(), real: false, reason: 'runtime unavailable: $e');
+  }
+}
+
+/// Keeps the git/gh proxy alive for exactly as long as the harness that needs it.
+class _GitHubHarness implements AgentHarness {
+  _GitHubHarness(this._inner, this._proxy);
+
+  final AgentHarness _inner;
+  final GitHubProxy _proxy;
+
+  @override
+  Stream<AgentEvent> send(String text) => _inner.send(text);
+
+  @override
+  Future<void> restart() => _inner.restart();
+
+  @override
+  Future<void> dispose() async {
+    await _inner.dispose();
+    await _proxy.stop();
   }
 }
 
@@ -211,6 +250,13 @@ Future<void> installRuntimeIfNeeded(void Function(String) onProgress) async {
   final nativeLibs = await const RuntimeChannel().nativeLibraryDir();
   final layout = RuntimeLayout(dataDir: directory, nativeLibraryDir: nativeLibs);
   await RuntimeInstaller(layout: layout, onProgress: onProgress).install();
+}
+
+/// The layout the screens need when they act outside a harness build.
+Future<RuntimeLayout> currentRuntimeLayout() async {
+  final directory = await getApplicationSupportDirectory();
+  final nativeLibs = await const RuntimeChannel().nativeLibraryDir();
+  return RuntimeLayout(dataDir: directory, nativeLibraryDir: nativeLibs);
 }
 
 Future<bool> runtimeInstalled() async {

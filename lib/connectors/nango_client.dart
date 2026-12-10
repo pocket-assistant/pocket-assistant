@@ -92,6 +92,7 @@ abstract interface class NangoApi {
   Future<List<NangoConnection>> connections({int limit});
   Future<List<NangoCatalogProvider>> catalog({String? search, int limit, int page});
   Future<List<String>> integrationTools(String integrationKey, {int limit});
+  Future<String> connectionToken(String integration, String connectionId, {bool forceRefresh});
   Future<void> ensureIntegration(String provider, {bool nangoManaged});
   Future<NangoAgentSession> createAgentSession({
     required String integration,
@@ -338,6 +339,26 @@ class NangoClient implements NangoApi {
         setupType: _setupTypeOf(json),
       );
     }).toList(growable: false);
+  }
+
+  /// The authorized access token for a connection. Kept in the app: the git and
+  /// gh proxy injects it upstream, so the guest never receives it.
+  @override
+  Future<String> connectionToken(
+    String integration,
+    String connectionId, {
+    bool forceRefresh = false,
+  }) async {
+    final body = await _send('GET', '/connections/${Uri.encodeComponent(connectionId)}', query: {
+      'provider_config_key': integration,
+      if (forceRefresh) 'force_refresh': 'true',
+    });
+    final credentials = body['credentials'];
+    final token = credentials is Map ? credentials['access_token'] : null;
+    if (token is! String || token.isEmpty) {
+      throw NangoException(200, 'connection $connectionId has no access token');
+    }
+    return token;
   }
 
   /// The tools an integration exposes. A session lists none of them unless they

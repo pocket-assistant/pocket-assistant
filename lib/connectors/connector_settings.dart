@@ -59,6 +59,10 @@ class ConnectorSettings extends ChangeNotifier {
   String? keyLast4;
   bool hasKey = false;
 
+  /// Opt-in: let the agent use git and gh. The GitHub token still stays in the
+  /// app; the proxy only gives the guest a per-launch token.
+  bool gitAccess = false;
+
   /// A stable id for this install. Nango needs an end user on every connection,
   /// and 'this phone' is the only identity the app honestly has today.
   String installId = '';
@@ -73,6 +77,7 @@ class ConnectorSettings extends ChangeNotifier {
           baseUrl = (decoded['baseUrl'] as String?) ?? defaultBaseUrl;
           keyLast4 = decoded['keyLast4'] as String?;
           installId = (decoded['installId'] as String?) ?? '';
+          gitAccess = decoded['gitAccess'] == true;
         }
       }
     } on FormatException {
@@ -151,6 +156,13 @@ class ConnectorSettings extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setGitAccess(bool enabled) {
+    if (gitAccess == enabled) return;
+    gitAccess = enabled;
+    _save();
+    notifyListeners();
+  }
+
   Future<void> removeKey() async {
     try {
       await _secrets.delete(_keyName);
@@ -189,6 +201,7 @@ class ConnectorSettings extends ChangeNotifier {
     _file.writeAsStringSync(jsonEncode({
       'baseUrl': baseUrl,
       'installId': installId,
+      'gitAccess': gitAccess,
       if (keyLast4 != null) 'keyLast4': keyLast4,
     }));
   }
