@@ -54,6 +54,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   DateTime? _busySince;
   Timer? _ticker;
   ChatStore? _store;
+  Future<void>? _mcpRefresh;
   bool _restored = false;
 
   @override
@@ -147,11 +148,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       current.replaceHarness(choice.harness);
       setState(() {});
     }
-    if (mcp != null) unawaited(_refreshMcp(mcp, resolution));
+    _mcpRefresh = mcp == null ? null : _refreshMcp(mcp, resolution);
+    if (_mcpRefresh != null) unawaited(_mcpRefresh!);
   }
 
-  /// Nango must never hold up the harness. Write the servers after the chat can
-  /// open, and restart Pi only if it was already running so the next turn sees them.
+  /// Nango must never hold up opening Chat. The write still finishes before the
+  /// next turn starts Pi: a process that starts first reads mcp.json once and
+  /// runs the whole turn without the connector tools.
   Future<void> _refreshMcp(AgentMcp mcp, int resolution) async {
     final written = await mcp.write();
     if (!mounted || written == 0 || resolution != _resolveToken) return;
@@ -209,13 +212,19 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     unawaited(BackgroundWork.start());
     unawaited(requestNotificationPermission());
 
-    // MCP sessions are short-lived and Pi reads them once per process, so a long
-    // conversation would otherwise lose its tools silently.
-    final mcp = _mcp;
-    if (mcp != null && await mcp.refreshIfNeeded()) {
-      await conversation.restart();
-    }
     try {
+      // The harness may have restarted for memory or skills; let the MCP write
+      // that went with it finish before Pi starts and reads mcp.json.
+      final refresh = _mcpRefresh;
+      if (refresh != null) await refresh;
+      if (!mounted) return;
+
+      // MCP sessions are short-lived and Pi reads them once per process, so a long
+      // conversation would otherwise lose its tools silently.
+      final mcp = _mcp;
+      if (mcp != null && await mcp.refreshIfNeeded()) {
+        await conversation.restart();
+      }
       final turn = conversation.send(text);
       // The user's line is in the transcript now; keep it even if the process dies.
       _store?.save(conversation.messages);
