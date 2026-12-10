@@ -112,7 +112,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final ready = await runtimeInstalled();
     final settings = widget.settings;
     return '${settings.providerId}|${settings.model}|${settings.hasKey}|$ready'
-        '|${widget.memory?.revision ?? 0}|${widget.skills?.revision ?? 0}';
+        '|${widget.memory?.revision ?? 0}|${widget.skills?.revision ?? 0}'
+        '|${widget.connectors?.gitAccess ?? false}';
   }
 
   Future<void> _start({int? token, String? signature}) async {
@@ -133,6 +134,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       widget.settings,
       memory: widget.memory,
       skills: widget.skills,
+      connectors: widget.connectors,
     );
     if (!mounted || resolution != _resolveToken) {
       await choice.harness.dispose();

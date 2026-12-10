@@ -42,6 +42,21 @@ void main() {
     expect(settings.hasKey, isFalse);
   });
 
+  test('the git/gh opt-in survives a reload', () async {
+    final settings = ConnectorSettings(
+      dataDir: data,
+      secrets: _MemorySecrets(),
+      validator: (url, key) async {},
+    );
+    await settings.load();
+    expect(settings.gitAccess, isFalse);
+    settings.setGitAccess(true);
+
+    final reloaded = ConnectorSettings(dataDir: data, secrets: _MemorySecrets());
+    await reloaded.load();
+    expect(reloaded.gitAccess, isTrue);
+  });
+
   test('accepts https and loopback http, and rejects credentials in the URL', () async {
     final calls = <String>[];
     final settings = ConnectorSettings(

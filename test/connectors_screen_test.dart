@@ -27,6 +27,10 @@ class _FakeApi implements NangoApi {
   Future<List<NangoCatalogProvider>> catalog({String? search, int limit = 50, int page = 0}) async => const [];
 
   @override
+  Future<String> connectionToken(String integration, String connectionId, {bool forceRefresh = false}) async =>
+      'token';
+
+  @override
   Future<List<String>> integrationTools(String integrationKey, {int limit = 100}) async => const [];
 
   @override
@@ -64,6 +68,10 @@ class _SocketApi implements NangoApi {
   @override
   Future<List<NangoCatalogProvider>> catalog({String? search, int limit = 50, int page = 0}) async =>
       throw const SocketException('offline');
+
+  @override
+  Future<String> connectionToken(String integration, String connectionId, {bool forceRefresh = false}) async =>
+      'token';
 
   @override
   Future<List<String>> integrationTools(String integrationKey, {int limit = 100}) async => const [];

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../agent/harness_factory.dart';
 import '../connectors/connector_settings.dart';
+import '../connectors/github_access.dart';
 import '../connectors/nango_client.dart';
 import '../theme/tokens.dart';
 import 'catalog_screen.dart';
@@ -213,10 +215,81 @@ class _ConnectorsScreenState extends State<ConnectorsScreen> {
           _ConnectorRow(connection: connection),
           const SizedBox(height: 8),
         ],
-        const SizedBox(height: 12),
+        if (list.any((connection) => connection.integration == 'github')) ...[
+          const SizedBox(height: 18),
+          _SectionLabel('AGENT ACCESS'),
+          const SizedBox(height: 8),
+          _GitAccessRow(enabled: widget.settings.gitAccess, onChanged: _toggleGitAccess),
+          const SizedBox(height: 6),
+          const Text(
+            'The agent can clone and push to every repository this GitHub account can reach. It never sees the token; git and gh use a local proxy.',
+            style: TextStyle(fontSize: 11, height: 1.45, color: Pd.muted),
+          ),
+        ],
+        const SizedBox(height: 20),
         _CatalogRow(onTap: () => _catalog(context)),
       ],
     );
+  }
+
+  Future<void> _toggleGitAccess(bool value) async {
+    if (!value) {
+      widget.settings.setGitAccess(false);
+      setState(() {});
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: Pd.surface,
+        title: const Text('Let the agent use git?', style: TextStyle(fontSize: 16)),
+        content: const Text(
+          'The agent can clone and push to every repository this GitHub account can reach. The token stays in the app; git and gh go through a local proxy.',
+          style: TextStyle(fontSize: 12.5, height: 1.45, color: Pd.muted),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Enable', style: TextStyle(color: Pd.accentInk)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final messenger = ScaffoldMessenger.of(context);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const AlertDialog(
+        backgroundColor: Pd.surface,
+        content: Row(
+          children: [
+            SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+            SizedBox(width: 14),
+            Text('Installing git and gh…', style: TextStyle(fontSize: 13)),
+          ],
+        ),
+      ),
+    );
+
+    try {
+      await GitHubAccess.verifyToken(widget.settings);
+      final layout = await currentRuntimeLayout();
+      await GitHubAccess.install(layout);
+      widget.settings.setGitAccess(true);
+      navigator.pop();
+      if (mounted) setState(() {});
+      messenger.showSnackBar(
+        const SnackBar(content: Text('git and gh are ready. The next turn uses them.')),
+      );
+    } catch (e) {
+      navigator.pop();
+      messenger.showSnackBar(SnackBar(content: Text('Could not enable git: $e')));
+    }
   }
 
   Future<void> _catalog(BuildContext context) async {
@@ -417,6 +490,50 @@ class _CatalogRow extends StatelessWidget {
             Icon(Icons.chevron_right, size: 18, color: Pd.faint),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _GitAccessRow extends StatelessWidget {
+  const _GitAccessRow({required this.enabled, required this.onChanged});
+
+  final bool enabled;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+      decoration: BoxDecoration(
+        color: Pd.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Pd.hairline),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.terminal, size: 20, color: Pd.accentInk),
+          const SizedBox(width: 12),
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Git & gh access', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
+                SizedBox(height: 2),
+                Text('clone and push through the app', style: TextStyle(fontSize: 11, color: Pd.muted)),
+              ],
+            ),
+          ),
+          Switch(
+            value: enabled,
+            onChanged: onChanged,
+            thumbColor: const WidgetStatePropertyAll(Colors.white),
+            trackColor: WidgetStateProperty.resolveWith(
+              (states) => states.contains(WidgetState.selected) ? Pd.accent : Pd.sand,
+            ),
+            trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+          ),
+        ],
       ),
     );
   }

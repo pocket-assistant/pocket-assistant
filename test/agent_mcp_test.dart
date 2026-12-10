@@ -24,6 +24,10 @@ class _FakeApi implements NangoApi {
       integrationKey == 'github' ? ['list_issues', 'create_issue', 'list_prs'] : ['send_message'];
 
   @override
+  Future<String> connectionToken(String integration, String connectionId, {bool forceRefresh = false}) async =>
+      'token-$connectionId';
+
+  @override
   Future<NangoAgentSession> createAgentSession({
     required String integration,
     required String connectionId,
