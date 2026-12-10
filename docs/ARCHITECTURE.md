@@ -115,6 +115,27 @@ Also uncurated: tools are pinned alphabetically up to 25 per integration. That i
 guess, not a selection.
 
 
+## Memory and skills (built)
+
+Memory is app-owned: a JSON store in app support, rendered into
+`~/.pi/agent/AGENTS.md` at every harness build. The agent writes through one
+small Pi extension, `pocket-memory.ts`, which appends a line to
+`/workspace/.pocket/memory-inbox.jsonl`; Chat drains that inbox at turn
+boundaries, validates it, and stamps source and date. The guest can edit the
+generated file mid-session, but the app overwrites it on the next build, so the
+canonical list never lives in the rootfs.
+
+Skills are native Pi skills: one directory with `SKILL.md` per enabled skill
+under `~/.pi/agent/skills/pocket/`. The app bundles a small catalogue, stores
+custom skills in app support, and copies only the enabled set into the guest.
+Pi advertises name and description and loads the body on demand; the app does no
+routing.
+
+Both are read by Pi once per process. `ChatScreen` includes the two store
+revisions in its harness signature, so a change restarts Pi before the next turn.
+The injected memory is capped at 80 facts or 4,000 characters; the UI can hold
+more.
+
 ## Not decided
 
 1. **Where approvals appear.** Chat is status-then-answer, so a gate that needs a

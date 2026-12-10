@@ -1,9 +1,12 @@
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../memory/memory_store.dart';
 import '../runtime/credential_proxy.dart';
 import '../connectors/agent_mcp.dart';
 import '../runtime/pi_config.dart';
+import '../runtime/pi_context.dart';
+import '../skills/skill_store.dart';
 import '../runtime/proot_runtime.dart';
 import '../runtime/runtime_installer.dart';
 import '../runtime/runtime_layout.dart';
@@ -90,7 +93,11 @@ List<String> buildPiArgs(AppSettings settings) {
 /// If the runtime is installed and a model is chosen, this speaks to a real Pi
 /// inside the rootfs. Otherwise it says exactly why not — a silent fallback to a
 /// fake that looks real is the worst outcome available here.
-Future<HarnessChoice> buildHarness(AppSettings settings) async {
+Future<HarnessChoice> buildHarness(
+  AppSettings settings, {
+  MemoryStore? memory,
+  SkillStore? skills,
+}) async {
   // Credentials come before the runtime: launching Pi without a key only turns
   // a Settings omission into a process that fails later, less clearly.
   final envName = _keyEnvironment[settings.providerId];
@@ -114,6 +121,10 @@ Future<HarnessChoice> buildHarness(AppSettings settings) async {
         real: false,
         reason: 'runtime not installed — Settings › About › Runtime',
       );
+    }
+
+    if (memory != null && skills != null) {
+      PiContextWriter(layout).write(memory: memory, skills: skills);
     }
 
     final runtime = ProotRuntime(layout);

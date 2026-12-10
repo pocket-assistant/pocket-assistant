@@ -3,11 +3,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'memory/memory_store.dart';
 import 'screens/chat_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/tasks_screen.dart';
 import 'connectors/connector_settings.dart';
 import 'settings/app_settings.dart';
+import 'skills/skill_store.dart';
 import 'theme/tokens.dart';
 import 'update/updater.dart';
 import 'widgets/app_drawer.dart';
@@ -28,6 +30,8 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
     with WidgetsBindingObserver {
   AppSettings? _settings;
   ConnectorSettings? _connectors;
+  MemoryStore? _memory;
+  SkillStore? _skills;
   Updater? _updater;
   String? _storageError;
 
@@ -86,10 +90,16 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
     } catch (_) {
       // A settings store that cannot be read must not blank the app.
     }
+    final memory = MemoryStore(dataDir: directory);
+    await memory.load();
+    final skills = SkillStore(dataDir: directory);
+    await skills.load();
     if (mounted) {
       setState(() {
         _settings = settings;
         _connectors = connectors;
+        _memory = memory;
+        _skills = skills;
       });
     }
   }
@@ -105,7 +115,12 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
           ? _StorageError(message: _storageError!, onRetry: _load)
           : settings == null
               ? const Scaffold(backgroundColor: Pd.canvas, body: SizedBox.shrink())
-              : Shell(settings: settings, connectors: _connectors),
+              : Shell(
+                  settings: settings,
+                  connectors: _connectors,
+                  memory: _memory,
+                  skills: _skills,
+                ),
     );
     final updater = _updater;
     return updater == null ? app : UpdateScope(updater: updater, child: app);
@@ -155,10 +170,18 @@ class _StorageError extends StatelessWidget {
 
 /// Three tabs, one session, one agent-built surface.
 class Shell extends StatefulWidget {
-  const Shell({required this.settings, required this.connectors, super.key});
+  const Shell({
+    required this.settings,
+    required this.connectors,
+    this.memory,
+    this.skills,
+    super.key,
+  });
 
   final AppSettings settings;
   final ConnectorSettings? connectors;
+  final MemoryStore? memory;
+  final SkillStore? skills;
 
   @override
   State<Shell> createState() => _ShellState();
@@ -170,7 +193,12 @@ class _ShellState extends State<Shell> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      drawer: AppDrawer(settings: widget.settings, connectors: widget.connectors),
+      drawer: AppDrawer(
+        settings: widget.settings,
+        connectors: widget.connectors,
+        memory: widget.memory,
+        skills: widget.skills,
+      ),
       body: Column(
         children: [
           Expanded(
@@ -178,7 +206,12 @@ class _ShellState extends State<Shell> {
               index: _index,
               children: [
                 HomeScreen(settings: widget.settings),
-                ChatScreen(settings: widget.settings, connectors: widget.connectors),
+                ChatScreen(
+                  settings: widget.settings,
+                  connectors: widget.connectors,
+                  memory: widget.memory,
+                  skills: widget.skills,
+                ),
                 TasksScreen(settings: widget.settings),
               ],
             ),
