@@ -31,6 +31,19 @@ void main() {
       expect(ranked, ['actions_list_artifacts', 'issues_list', 'repos_get']);
     });
 
+    test('whole words decide the score, not accidental substrings', () {
+      final ranked = rankTools([
+        'reset_database',
+        'settings_update',
+        'list_issues',
+        'thread_list',
+      ]);
+
+      expect(ranked.last, 'reset_database');
+      expect(ranked.first, 'list_issues');
+      expect(ranked.indexOf('thread_list'), lessThan(ranked.indexOf('settings_update')));
+    });
+
     test('the cap is respected and order is stable for equal scores', () {
       final many = List.generate(40, (i) => 'list_thing_$i');
       final ranked = rankTools(many, limit: 25);

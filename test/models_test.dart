@@ -21,6 +21,23 @@ void main() {
     });
   });
 
+  test('a saved provider that no longer exists falls back to the default', () async {
+    final dir = Directory.systemTemp.createTempSync('settings-migrate-');
+    File('${dir.path}/provider.json').writeAsStringSync(jsonEncode({
+      'providerId': 'custom',
+      'model': 'some-model',
+      'baseUrl': 'https://example.com/v1',
+    }));
+
+    final settings = AppSettings(dataDir: dir);
+    await settings.load();
+
+    expect(settings.providerId, 'opencode-go');
+    expect(settings.model, isEmpty);
+    expect(settings.baseUrl, isNull);
+    dir.deleteSync(recursive: true);
+  });
+
   group('model parsing', () {
     test('keeps every entry the endpoint returns', () {
       final raw = jsonDecode(

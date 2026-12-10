@@ -138,4 +138,33 @@ read -r again
 
     expect(failureOf(events), contains('did not answer'));
   });
+
+  test('the default turn timeout leaves room for real tool work', () async {
+    final harness = RpcHarness(executable: 'pi', arguments: const []);
+    expect(harness.turnTimeout, const Duration(minutes: 15));
+    await harness.dispose();
+  });
+
+  test('stderr diagnostics keep only the last fifty lines', () async {
+    final harness = await fakePi(r'''
+while IFS= read -r line; do
+  i=0
+  while [ $i -lt 60 ]; do
+    echo "warning $i" >&2
+    i=$((i+1))
+  done
+  printf '%s
+' '{"type":"agent_settled","aborted":false}'
+done
+''');
+
+    final events = await harness.send('hello').toList();
+    for (var i = 0; i < 30 && harness.diagnostics.length < 50; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+
+    expect(events.whereType<AgentFailed>(), isEmpty);
+    expect(harness.diagnostics, hasLength(50));
+    expect(harness.diagnostics.last, 'warning 59');
+  });
 }

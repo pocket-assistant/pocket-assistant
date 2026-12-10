@@ -76,8 +76,9 @@ void main() {
   test('connections parse into integrations, not raw ids', () async {
     nango.response = {
       'connections': [
-        {'id': 3516992, 'connection_id': 'gh-1', 'provider_config_key': 'github', 'created': '2026-12-01T10:00:00Z', 'tags': {'device': 'abc'}},
-        {'id': 'sl-1', 'provider_config_key': 'slack'},
+        {'id': 3516992, 'connection_id': 'gh-1', 'provider_config_key': 'github', 'tags': {'device': 'abc'}},
+        {'id': 'sl-1', 'connection_id': 'sl-1', 'provider_config_key': 'slack'},
+        {'id': 'broken', 'provider_config_key': 'github'},
       ],
     };
     final list = await client().connections();
@@ -86,7 +87,61 @@ void main() {
     // the internal row id must not be mistaken for the connection id
     expect(list.first.id, 'gh-1');
     expect(list.first.tags['device'], 'abc');
-    expect(list.last.createdAt, isNull);
+  });
+
+  test('connections are paged until a short page, without duplicates', () async {
+    final pages = <String>[];
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      final page = request.uri.queryParameters['page'] ?? '0';
+      pages.add(page);
+      final connections = page == '0'
+          ? [
+              {'connection_id': 'a', 'provider_config_key': 'github'},
+              {'connection_id': 'b', 'provider_config_key': 'github'},
+            ]
+          : [
+              {'connection_id': 'c', 'provider_config_key': 'slack'},
+            ];
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(jsonEncode({'connections': connections}));
+      await request.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+
+    final c = NangoClient(baseUrl: 'http://127.0.0.1:${server.port}', apiKey: 'k');
+    addTearDown(c.close);
+
+    final list = await c.connections(limit: 2);
+    expect(list.map((connection) => connection.id), ['a', 'b', 'c']);
+    expect(pages, ['0', '1']);
+  });
+
+  test('integration tools are paged too', () async {
+    final pages = <String>[];
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      final page = request.uri.queryParameters['page'] ?? '0';
+      pages.add(page);
+      final tools = page == '0'
+          ? [
+              {'name': 'list_issues'},
+              {'name': 'get_issue'},
+            ]
+          : [
+              {'name': 'create_issue'},
+            ];
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(jsonEncode({'data': tools}));
+      await request.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+
+    final c = NangoClient(baseUrl: 'http://127.0.0.1:${server.port}', apiKey: 'k');
+    addTearDown(c.close);
+
+    expect(await c.integrationTools('github', limit: 2), ['list_issues', 'get_issue', 'create_issue']);
+    expect(pages, ['0', '1']);
   });
 
   test('an agent session scopes the tenant by tag', () async {
