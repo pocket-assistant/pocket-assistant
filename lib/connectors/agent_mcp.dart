@@ -51,18 +51,21 @@ class AgentMcp {
         return 0;
       }
 
-      // One connection per integration: the session pins it by id, which is the only
-      // selector that cannot be defeated by a missing tag.
-      final byIntegration = <String, NangoConnection>{};
-      for (final connection in connections) {
-        if (connection.integration.isEmpty) continue;
-        byIntegration.putIfAbsent(connection.integration, () => connection);
-      }
+      // One server per connection: work and personal GitHub are two different
+      // authorizations, and keeping only the first silently loses the second.
+      // Sorting by id keeps the names stable from one write to the next.
+      final selected = [
+        for (final connection in connections)
+          if (connection.integration.isNotEmpty) connection,
+      ]..sort((a, b) => a.id.compareTo(b.id));
       final servers = <String, Object?>{};
       DateTime? soonest;
-      for (final entry in byIntegration.entries) {
-        final integration = entry.key;
-        final connection = entry.value;
+      final seen = <String, int>{};
+      for (final connection in selected) {
+        final integration = connection.integration;
+        final index = (seen[integration] ?? 0) + 1;
+        seen[integration] = index;
+        final name = index == 1 ? integration : '$integration-$index';
         try {
           final tools = await client.integrationTools(integration);
           final pinned = rankTools(tools, limit: maxToolsPerIntegration);
@@ -74,7 +77,7 @@ class AgentMcp {
           if (session.mcpUrl.isEmpty || session.sessionToken.isEmpty) continue;
           final expiry = session.expiresAt;
           if (soonest == null || expiry.isBefore(soonest)) soonest = expiry;
-          servers[integration] = {
+          servers[name] = {
             'url': session.mcpUrl,
             // The session token is short-lived and scoped to this integration; it is
             // written literally because the file already lives inside the guest.
@@ -84,12 +87,12 @@ class AgentMcp {
             // the tools through searchTools/describeTool inside a script. 'direct' would
             // declare them, which mode=only then hides — invisible either way.
             'exposure': 'codemode',
-            'description': '$integration: ${pinned.length} tools via Nango',
+            'description': '$name: ${pinned.length} tools via Nango',
           };
-          debugPrint('agent mcp: $integration -> ${pinned.length} tools');
+          debugPrint('agent mcp: $name -> ${pinned.length} tools');
         } on NangoException catch (e) {
           // One integration failing must not take the others with it.
-          debugPrint('agent mcp: $integration failed: ${e.message}');
+          debugPrint('agent mcp: $name failed: ${e.message}');
         }
       }
 
@@ -126,13 +129,24 @@ class AgentMcp {
 List<String> rankTools(List<String> tools, {int limit = 25}) {
   const read = ['list', 'get', 'search', 'find', 'fetch', 'read', 'show', 'describe'];
   const write = ['create', 'update', 'add', 'comment', 'post', 'send', 'write', 'set', 'edit'];
-  const destructive = ['delete', 'remove', 'destroy', 'archive', 'transfer', 'rename', 'purge', 'revoke'];
+  const destructive = [
+    'delete', 'remove', 'destroy', 'archive', 'transfer', 'rename', 'purge', 'revoke', 'reset',
+  ];
+
+  /// Whole words only: reset_database is destructive because of reset, not a
+  /// write because it happens to contain set.
+  Set<String> words(String name) => name
+      .replaceAllMapped(RegExp(r'([a-z0-9])([A-Z])'), (m) => '${m[1]}_${m[2]}')
+      .toLowerCase()
+      .split(RegExp(r'[^a-z0-9]+'))
+      .where((word) => word.isNotEmpty)
+      .toSet();
 
   int score(String name) {
-    final lower = name.toLowerCase();
-    if (destructive.any(lower.contains)) return -10;
-    if (read.any(lower.contains)) return 10;
-    if (write.any(lower.contains)) return 5;
+    final parts = words(name);
+    if (parts.any(destructive.contains)) return -10;
+    if (parts.any(read.contains)) return 10;
+    if (parts.any(write.contains)) return 5;
     return 0;
   }
 

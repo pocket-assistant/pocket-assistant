@@ -19,13 +19,11 @@ class NangoConnection {
   const NangoConnection({
     required this.id,
     required this.providerConfigKey,
-    this.createdAt,
     this.tags = const {},
   });
 
   final String id;
   final String providerConfigKey;
-  final DateTime? createdAt;
   final Map<String, String> tags;
 
   /// What the Connectors screen shows: the integration, not the raw id.
@@ -67,13 +65,11 @@ class NangoCatalogProvider {
 /// A short-lived agent session: the MCP URL Pi connects to and the token it uses.
 class NangoAgentSession {
   const NangoAgentSession({
-    required this.sessionId,
     required this.sessionToken,
     required this.mcpUrl,
     required this.expiresAt,
   });
 
-  final String sessionId;
   final String sessionToken;
   final String mcpUrl;
   final DateTime expiresAt;
@@ -83,9 +79,8 @@ class NangoAgentSession {
 
 /// A hosted connect session: the link a user opens to authorize an integration.
 class NangoConnectSession {
-  const NangoConnectSession({required this.token, this.connectLink, required this.expiresAt});
+  const NangoConnectSession({this.connectLink, required this.expiresAt});
 
-  final String token;
   final String? connectLink;
   final DateTime expiresAt;
 }
@@ -96,8 +91,6 @@ abstract interface class NangoApi {
   Future<void> validateKey();
   Future<List<NangoConnection>> connections({int limit});
   Future<List<NangoCatalogProvider>> catalog({String? search, int limit, int page});
-  Future<Set<String>> integrationKeys();
-  Future<void> tagConnection({required String connectionId, required String integration, required Map<String, String> tags});
   Future<List<String>> integrationTools(String integrationKey, {int limit});
   Future<void> ensureIntegration(String provider, {bool nangoManaged});
   Future<NangoAgentSession> createAgentSession({
@@ -134,6 +127,9 @@ class NangoClient implements NangoApi {
   final Duration timeout;
   final HttpClient _http;
 
+  /// Nango pages are small; this only stops a server that ignores `page`.
+  static const _maxPages = 100;
+
   /// Proves the key works. A saved key that does not is the worst state this
   /// screen can be in, so the first save calls this and refuses to store a failure.
   @override
@@ -143,10 +139,29 @@ class NangoClient implements NangoApi {
 
   @override
   Future<List<NangoConnection>> connections({int limit = 200}) async {
-    final body = await _send('GET', '/connections', query: {'limit': '$limit'});
-    final raw = body['connections'];
-    if (raw is! List) return const [];
-    return raw.whereType<Map<String, Object?>>().map(_connection).toList(growable: false);
+    if (limit <= 0) return const [];
+    final byId = <String, NangoConnection>{};
+    for (var page = 0; page < _maxPages; page++) {
+      final body = await _send('GET', '/connections', query: {
+        'limit': '$limit',
+        'page': '$page',
+      });
+      final raw = body['connections'];
+      if (raw is! List) break;
+      var added = 0;
+      for (final json in raw.whereType<Map<String, Object?>>()) {
+        final connection = _connection(json);
+        // A row without connection_id cannot be pinned; showing it would create a
+        // connection that looks healthy and fails at the agent session.
+        if (connection.id.isEmpty || byId.containsKey(connection.id)) continue;
+        byId[connection.id] = connection;
+        added++;
+      }
+      // A short page, or a page that added nothing, means the end. The second
+      // condition also stops a server that ignores page.
+      if (raw.length < limit || added == 0) break;
+    }
+    return byId.values.toList(growable: false);
   }
 
   /// One session per connected integration is how the agent ends up calling
@@ -179,7 +194,6 @@ class NangoClient implements NangoApi {
       throw NangoException(200, 'session response had no data');
     }
     return NangoAgentSession(
-      sessionId: (data['session_id'] ?? '').toString(),
       sessionToken: (data['session_token'] ?? '').toString(),
       mcpUrl: (data['mcp_url'] ?? '').toString(),
       expiresAt: DateTime.tryParse((data['expires_at'] ?? '').toString()) ??
@@ -205,7 +219,6 @@ class NangoClient implements NangoApi {
       throw NangoException(200, 'connect session response had no data');
     }
     return NangoConnectSession(
-      token: (data['token'] ?? '').toString(),
       connectLink: data['connect_link']?.toString(),
       expiresAt: DateTime.tryParse((data['expires_at'] ?? '').toString()) ??
           DateTime.now().add(const Duration(minutes: 10)),
@@ -235,9 +248,8 @@ class NangoClient implements NangoApi {
     return NangoConnection(
       // connection_id is the id the API uses; 'id' is Nango's internal row number,
       // and patching with it answers 'Failed to find connection'.
-      id: (json['connection_id'] ?? json['id'] ?? '').toString(),
+      id: (json['connection_id'] ?? '').toString(),
       providerConfigKey: (json['provider_config_key'] ?? json['provider'] ?? '').toString(),
-      createdAt: DateTime.tryParse((json['created'] ?? json['created_at'] ?? '').toString()),
       tags: tags is Map
           ? {for (final entry in tags.entries) entry.key.toString(): entry.value.toString()}
           : const {},
@@ -328,48 +340,28 @@ class NangoClient implements NangoApi {
     }).toList(growable: false);
   }
 
-  /// Integration keys configured in the environment. Connecting an app needs one to
-  /// exist, so the catalog has to be able to create it on the way in.
-  /// The tools an integration exposes. A session lists none of them unless they are
-  /// pinned by name, which is why this has to come first.
+  /// The tools an integration exposes. A session lists none of them unless they
+  /// are pinned by name, which is why this has to come first.
   @override
   Future<List<String>> integrationTools(String integrationKey, {int limit = 100}) async {
-    final body = await _send('GET', '/integrations/$integrationKey/functions', query: {
-      'type': 'tool',
-      'limit': '$limit',
-    });
-    final raw = body['data'];
-    if (raw is! List) return const [];
-    return raw
-        .whereType<Map<String, Object?>>()
-        .map((json) => (json['name'] ?? '').toString())
-        .where((name) => name.isNotEmpty)
-        .toList(growable: false);
-  }
-
-  /// Connections are what a tenant selector matches on, so a connection without the
-  /// right tag is invisible to the agent session even though it exists.
-  @override
-  Future<void> tagConnection({
-    required String connectionId,
-    required String integration,
-    required Map<String, String> tags,
-  }) async {
-    await _send('PATCH', '/connections/\$connectionId', query: {
-      'provider_config_key': integration,
-    }, payload: {'tags': tags});
-  }
-
-  @override
-  Future<Set<String>> integrationKeys() async {
-    final body = await _send('GET', '/integrations');
-    final raw = body['data'];
-    if (raw is! List) return const {};
-    return raw
-        .whereType<Map<String, Object?>>()
-        .map((json) => (json['unique_key'] ?? '').toString())
-        .where((key) => key.isNotEmpty)
-        .toSet();
+    if (limit <= 0) return const [];
+    final names = <String>{};
+    for (var page = 0; page < _maxPages; page++) {
+      final body = await _send('GET', '/integrations/$integrationKey/functions', query: {
+        'type': 'tool',
+        'limit': '$limit',
+        'page': '$page',
+      });
+      final raw = body['data'];
+      if (raw is! List) break;
+      var added = 0;
+      for (final json in raw.whereType<Map<String, Object?>>()) {
+        final name = (json['name'] ?? '').toString();
+        if (name.isNotEmpty && names.add(name)) added++;
+      }
+      if (raw.length < limit || added == 0) break;
+    }
+    return names.toList(growable: false);
   }
 
   /// Creates an integration for a provider if the environment does not have one.

@@ -9,6 +9,7 @@ import '../agent/background.dart';
 import '../agent/chat_store.dart';
 import '../agent/conversation.dart';
 import '../agent/harness_factory.dart';
+import '../agent/notifications.dart';
 import '../connectors/agent_mcp.dart';
 import '../connectors/connector_settings.dart';
 import '../settings/app_settings.dart';
@@ -115,7 +116,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final connectors = widget.connectors;
     final mcp = connectors == null ? null : await buildMcp(connectors);
     _mcp = mcp;
-    final choice = await buildHarness(widget.settings, connectors: connectors);
+    final choice = await buildHarness(widget.settings);
     if (!mounted || resolution != _resolveToken) {
       await choice.harness.dispose();
       return;
@@ -157,8 +158,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void _onChanged() {
     if (!mounted) return;
     setState(() {});
-    final conversation = _conversation;
-    if (conversation != null) _store?.save(conversation.messages);
+    // Saving here would rewrite the whole transcript for every streamed token.
+    // _send saves once when the turn starts and once when it settles.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
         _scroll.animateTo(_scroll.position.maxScrollExtent,
@@ -180,6 +181,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     });
     setState(() {});
     unawaited(BackgroundWork.start());
+    unawaited(requestNotificationPermission());
 
     // MCP sessions are short-lived and Pi reads them once per process, so a long
     // conversation would otherwise lose its tools silently.
@@ -188,11 +190,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       await conversation.restart();
     }
     try {
-      await conversation.send(text);
+      final turn = conversation.send(text);
+      // The user's line is in the transcript now; keep it even if the process dies.
+      _store?.save(conversation.messages);
+      await turn;
     } finally {
       unawaited(BackgroundWork.stop());
       _ticker?.cancel();
       _ticker = null;
+      _store?.save(conversation.messages);
       if (mounted) setState(() => _busySince = null);
     }
   }

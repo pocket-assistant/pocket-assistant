@@ -76,7 +76,6 @@ class RuntimeLayout {
   String get pi => '$rootfs/usr/local/bin/pi';
   String get rootfsShell => '$rootfs/bin/sh';
   String get resolvConf => '$rootfs/etc/resolv.conf';
-  String get stamp => '${dataDir.path}/runtime.version';
 
   bool get hasProot => File(proot).existsSync();
   bool get hasLoader => File(loader).existsSync();

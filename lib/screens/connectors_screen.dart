@@ -45,12 +45,18 @@ class _ConnectorsScreenState extends State<ConnectorsScreen> {
   Future<void> _loadConnections() async {
     setState(() { _listError = null; });
     final client = await widget.settings.client();
-    if (client == null) return;
+    if (client == null) {
+      if (mounted) setState(() => _listError = 'Add a Nango key first.');
+      return;
+    }
     try {
       final list = await client.connections();
       if (mounted) setState(() => _connections = list);
     } on NangoException catch (e) {
       if (mounted) setState(() => _listError = e.message);
+    } catch (e) {
+      // Offline must not look like loading forever.
+      if (mounted) setState(() => _listError = 'Could not reach Nango: $e');
     } finally {
       client.close();
     }

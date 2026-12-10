@@ -24,6 +24,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
   List<NangoCatalogProvider>? _providers;
   String? _error;
   String? _busyKey;
+  int _page = 0;
+  bool _hasMore = false;
+  bool _loadingMore = false;
 
   /// On by default: the point of the catalogue is apps that work without you
   /// registering an OAuth app somewhere first.
@@ -43,15 +46,53 @@ class _CatalogScreenState extends State<CatalogScreen> {
 
   Future<void> _load() async {
     final client = await widget.settings.client();
-    if (client == null) return;
+    if (client == null) {
+      if (mounted) setState(() => _error = 'Add a Nango key first.');
+      return;
+    }
     setState(() { _error = null; });
     try {
       final providers = await client.catalog(search: _search.text.trim(), limit: 60);
-      if (mounted) setState(() => _providers = providers);
+      if (mounted) {
+        setState(() {
+          _providers = providers;
+          _page = 0;
+          _hasMore = providers.length == 60;
+        });
+      }
     } on NangoException catch (e) {
       if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      // A socket failure is not a NangoException; without this the screen keeps
+      // spinning with no explanation.
+      if (mounted) setState(() => _error = 'Could not reach Nango: $e');
     } finally {
       client.close();
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (_loadingMore) return;
+    final client = await widget.settings.client();
+    if (client == null) return;
+    setState(() => _loadingMore = true);
+    try {
+      final next = _page + 1;
+      final providers = await client.catalog(search: _search.text.trim(), limit: 60, page: next);
+      if (mounted) {
+        setState(() {
+          _providers = [...?_providers, ...providers];
+          _page = next;
+          _hasMore = providers.length == 60;
+        });
+      }
+    } on NangoException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Could not reach Nango: $e');
+    } finally {
+      client.close();
+      if (mounted) setState(() => _loadingMore = false);
     }
   }
 
@@ -66,9 +107,12 @@ class _CatalogScreenState extends State<CatalogScreen> {
       return;
     }
     debugPrint('nango connect: ${provider.key} setup=${provider.setupType} managed=${provider.usesNangoManagedApp}');
-    setState(() { _busyKey = provider.key; _error = null; });
     final client = await widget.settings.client();
-    if (client == null) return;
+    if (client == null) {
+      setState(() => _error = 'Add a Nango key first.');
+      return;
+    }
+    setState(() { _busyKey = provider.key; _error = null; });
     try {
       await client.ensureIntegration(provider.key, nangoManaged: provider.usesNangoManagedApp);
       final session = await client.createConnectSession(
@@ -197,9 +241,27 @@ class _CatalogScreenState extends State<CatalogScreen> {
                       }
                       return ListView.separated(
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                      itemCount: visible.length,
+                      itemCount: visible.length + (_hasMore ? 1 : 0),
                       separatorBuilder: (_, _) => const SizedBox(height: 8),
                       itemBuilder: (context, i) {
+                        if (i == visible.length) {
+                          return Center(
+                            child: _loadingMore
+                                ? const Padding(
+                                    padding: EdgeInsets.all(12),
+                                    child: SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(strokeWidth: 2, color: Pd.accent),
+                                    ),
+                                  )
+                                : TextButton(
+                                    onPressed: _loadMore,
+                                    child: const Text('Load more',
+                                        style: TextStyle(fontSize: 12, color: Pd.accentInk)),
+                                  ),
+                          );
+                        }
                         final provider = visible[i];
                         return Container(
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
