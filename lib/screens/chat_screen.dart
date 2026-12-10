@@ -12,7 +12,9 @@ import '../agent/harness_factory.dart';
 import '../agent/notifications.dart';
 import '../connectors/agent_mcp.dart';
 import '../connectors/connector_settings.dart';
+import '../memory/memory_store.dart';
 import '../settings/app_settings.dart';
+import '../skills/skill_store.dart';
 import '../theme/tokens.dart';
 import '../widgets/chief_pill.dart';
 import '../widgets/empty_state.dart';
@@ -20,10 +22,19 @@ import '../widgets/empty_state.dart';
 /// One persistent session. A status line while the agent works, then the answer.
 /// Tool calls never appear here — that is the design, not an oversight.
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({required this.settings, this.connectors, this.harness, super.key});
+  const ChatScreen({
+    required this.settings,
+    this.connectors,
+    this.harness,
+    this.memory,
+    this.skills,
+    super.key,
+  });
 
   final AppSettings settings;
   final ConnectorSettings? connectors;
+  final MemoryStore? memory;
+  final SkillStore? skills;
 
   /// Injected by tests; the app uses the fake harness until the runtime ships.
   final AgentHarness? harness;
@@ -99,7 +110,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<String> _harnessSignature() async {
     final ready = await runtimeInstalled();
     final settings = widget.settings;
-    return '${settings.providerId}|${settings.model}|${settings.hasKey}|$ready';
+    return '${settings.providerId}|${settings.model}|${settings.hasKey}|$ready'
+        '|${widget.memory?.revision ?? 0}|${widget.skills?.revision ?? 0}';
   }
 
   Future<void> _start({int? token, String? signature}) async {
@@ -116,7 +128,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final connectors = widget.connectors;
     final mcp = connectors == null ? null : await buildMcp(connectors);
     _mcp = mcp;
-    final choice = await buildHarness(widget.settings);
+    final choice = await buildHarness(
+      widget.settings,
+      memory: widget.memory,
+      skills: widget.skills,
+    );
     if (!mounted || resolution != _resolveToken) {
       await choice.harness.dispose();
       return;
@@ -169,6 +185,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _send() async {
+    // Facts the agent remembered last turn are in the inbox; the next process
+    // must read the regenerated AGENTS.md. _resolveIfChanged restarts only when
+    // a store revision actually moved.
+    final memory = widget.memory;
+    if (memory != null) {
+      await memory.drainInbox();
+      if (!mounted) return;
+    }
+    await _resolveIfChanged();
+    if (!mounted) return;
     final conversation = _conversation;
     if (conversation == null) return;
     final text = _input.text;
@@ -199,6 +225,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _ticker?.cancel();
       _ticker = null;
       _store?.save(conversation.messages);
+      // Make a fact the agent just remembered visible in the Memory screen now;
+      // the next turn restarts Pi so it is in the regenerated AGENTS.md.
+      if (memory != null) unawaited(memory.drainInbox());
       if (mounted) setState(() => _busySince = null);
     }
   }
