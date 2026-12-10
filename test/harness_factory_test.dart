@@ -54,7 +54,7 @@ void main() {
     expect(off[off.indexOf('--tools') + 1].split(','), isNot(contains('remember')));
 
     final on = buildPiArgs(settings, memoryTool: true);
-    expect(on[on.indexOf('--tools') + 1].split(','), contains('remember'));
+    expect(on[on.indexOf('--tools') + 1].split(','), containsAll(['remember', 'recall']));
   });
 
   test('no stored key returns a harness that fails before Pi starts', () async {

@@ -83,7 +83,8 @@ List<String> buildPiArgs(AppSettings settings, {bool memoryTool = false}) {
     '--session-id', 'pocket',
     // --tools is an allowlist. An extension tool that is not named here is
     // registered but disabled, so remember only appears when memory is on.
-    '--tools', 'read,bash,edit,write,grep,find,ls,codemode${memoryTool ? ',remember' : ''}',
+    '--tools',
+    'read,bash,edit,write,grep,find,ls,codemode${memoryTool ? ',remember,recall' : ''}',
     '--provider', settings.providerId,
   ];
   if (settings.model.isNotEmpty) args.addAll(['--model', settings.model]);

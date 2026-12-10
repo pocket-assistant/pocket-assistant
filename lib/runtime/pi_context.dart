@@ -74,10 +74,19 @@ class PiContextWriter {
 const memoryExtensionSource = r'''
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 
 const dir = "/workspace/.pocket";
 const inbox = dir + "/memory-inbox.jsonl";
+const memoryFile = "/root/.pi/agent/AGENTS.md";
+
+function read(path: string): string {
+  try {
+    return existsSync(path) ? readFileSync(path, "utf8") : "";
+  } catch {
+    return "";
+  }
+}
 
 export default function (pi: ExtensionAPI) {
   pi.registerTool({
@@ -107,6 +116,43 @@ export default function (pi: ExtensionAPI) {
       );
       return {
         content: [{ type: "text", text: "Remembered: " + params.text }],
+        details: {}
+      };
+    }
+  });
+
+  pi.registerTool({
+    name: "recall",
+    label: "Recall",
+    description:
+      "Read the facts you have remembered about the user, including facts saved earlier in this conversation.",
+    promptGuidelines: [
+      "Use recall when the user asks what you remember or when an earlier fact would change the answer."
+    ],
+    parameters: Type.Object({}),
+    async execute() {
+      const parts: string[] = [];
+      const injected = read(memoryFile);
+      if (injected) parts.push(injected);
+      const pending = read(inbox);
+      if (pending) {
+        for (const line of pending.split("\n")) {
+          if (!line.trim()) continue;
+          try {
+            const entry = JSON.parse(line);
+            if (entry && typeof entry.text === "string") parts.push("- " + entry.text);
+          } catch {
+            // A malformed line costs one fact, not the whole recall.
+          }
+        }
+      }
+      return {
+        content: [
+          {
+            type: "text",
+            text: parts.join("\n").trim() || "No memories yet."
+          }
+        ],
         details: {}
       };
     }
