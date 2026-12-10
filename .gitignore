@@ -24,6 +24,7 @@ migrate_working_dir/
 #.vscode/
 
 # Flutter/Dart/Pub related
+android/.kotlin/
 **/doc/api/
 **/ios/Flutter/.last_build_id
 .dart_tool/
@@ -49,6 +50,9 @@ app.*.map.json
 out/
 android/app/src/main/jniLibs/
 android/app/src/main/assets/runtime/
+
+# Files produced by tool/release_assets.sh
+/dist/
 
 # Release signing material
 android/key.properties
