@@ -27,6 +27,29 @@ class CalendarEvent {
     if (allDay) return 'all day';
     return '${formatClock(start)}–${formatClock(end)}';
   }
+
+  /// CalendarContract already gives epoch millis; prefer them. Parsing the
+  /// debug ISO string as UTC and formatting its hour is what made times wrong.
+  static CalendarEvent? fromMap(Map entry) {
+    final startMs = entry['startMs'];
+    final endMs = entry['endMs'];
+    final start = startMs is num
+        ? DateTime.fromMillisecondsSinceEpoch(startMs.toInt())
+        : DateTime.tryParse((entry['start'] ?? '').toString())?.toLocal();
+    if (start == null) return null;
+    final end = endMs is num
+        ? DateTime.fromMillisecondsSinceEpoch(endMs.toInt())
+        : DateTime.tryParse((entry['end'] ?? '').toString())?.toLocal() ?? start;
+    final title = (entry['title'] ?? '').toString().trim();
+    return CalendarEvent(
+      id: (entry['id'] ?? '').toString(),
+      title: title.isEmpty ? 'Busy' : title,
+      start: start,
+      end: end,
+      location: (entry['location'] ?? '').toString().trim(),
+      allDay: entry['allDay'] == true,
+    );
+  }
 }
 
 class CalendarDay {
@@ -68,19 +91,8 @@ class CalendarAccess {
       final list = raw['events'];
       if (list is List) {
         for (final entry in list.whereType<Map>()) {
-          final start = DateTime.tryParse((entry['start'] ?? '').toString());
-          final end = DateTime.tryParse((entry['end'] ?? '').toString());
-          if (start == null) continue;
-          events.add(CalendarEvent(
-            id: (entry['id'] ?? '').toString(),
-            title: (entry['title'] ?? '').toString().trim().isEmpty
-                ? 'Busy'
-                : (entry['title'] ?? '').toString().trim(),
-            start: start,
-            end: end ?? start,
-            location: (entry['location'] ?? '').toString().trim(),
-            allDay: entry['allDay'] == true,
-          ));
+          final event = CalendarEvent.fromMap(entry);
+          if (event != null) events.add(event);
         }
       }
       return CalendarDay(granted: granted, events: events);
@@ -100,6 +112,7 @@ class WeatherSnapshot {
     required this.low,
     required this.rainChance,
     required this.code,
+    this.unit = 'C',
   });
 
   final String city;
@@ -108,15 +121,16 @@ class WeatherSnapshot {
   final double low;
   final int rainChance;
   final int code;
+  final String unit;
 
   String get summary => weatherSummary(code);
 
   String get line =>
-      '${temperature.round()}°C, $summary · high ${high.round()}° · rain $rainChance%';
+      '${temperature.round()}°$unit, $summary · high ${high.round()}° · rain $rainChance%';
 }
 
 class WeatherClient {
-  Future<WeatherSnapshot?> fetch(String city) async {
+  Future<WeatherSnapshot?> fetch(String city, {bool fahrenheit = false}) async {
     final name = city.trim();
     if (name.isEmpty) return null;
     final place = await _get(Uri.https(
@@ -131,7 +145,13 @@ class WeatherClient {
     final latitude = (first['latitude'] as num?)?.toDouble();
     final longitude = (first['longitude'] as num?)?.toDouble();
     if (latitude == null || longitude == null) return null;
-    final label = (first['name'] as String?)?.trim();
+    final placeName = (first['name'] as String?)?.trim();
+    final region = (first['admin1'] as String?)?.trim();
+    final country = (first['country_code'] as String?)?.trim().toUpperCase();
+    final label = [placeName, region, country]
+        .where((part) => part != null && part.isNotEmpty)
+        .cast<String>()
+        .join(', ');
     final forecast = await _get(Uri.https(
       'api.open-meteo.com',
       '/v1/forecast',
@@ -142,6 +162,7 @@ class WeatherClient {
         'daily': 'temperature_2m_max,temperature_2m_min,precipitation_probability_max',
         'timezone': 'auto',
         'forecast_days': '1',
+        if (fahrenheit) 'temperature_unit': 'fahrenheit',
       },
     ));
     if (forecast == null) return null;
@@ -157,12 +178,13 @@ class WeatherClient {
       return null;
     }
     return WeatherSnapshot(
-      city: (label == null || label.isEmpty) ? name : label,
+      city: label.isEmpty ? name : label,
       temperature: temperature,
       high: high,
       low: low,
       rainChance: rain?.round() ?? 0,
       code: code,
+      unit: fahrenheit ? 'F' : 'C',
     );
   }
 
@@ -223,6 +245,8 @@ class DayContext {
   /// AGENTS.md already carries it, and this is the day, not the person.
   Map<String, Object?> toJson() => {
         'now': now.toIso8601String(),
+        'nowLabel': '${formatDayLong(now)}, ${formatClock(now)}',
+        'utcOffsetMinutes': now.timeZoneOffset.inMinutes,
         'daypart': daypart,
         'calendar': {
           'granted': calendarGranted,
@@ -233,6 +257,7 @@ class DayContext {
                 'title': event.title,
                 'start': event.start.toIso8601String(),
                 'end': event.end.toIso8601String(),
+                'timeLabel': event.timeLabel,
                 'location': event.location,
                 'allDay': event.allDay,
               },
@@ -246,6 +271,7 @@ class DayContext {
                 'high': weather!.high,
                 'low': weather!.low,
                 'rainChance': weather!.rainChance,
+                'unit': weather!.unit,
                 'summary': weather!.summary,
               },
       };
@@ -270,6 +296,7 @@ Future<void> writeDayContext(DayContext context, {required Directory dataDir}) a
 Future<void> writeDaySnapshot({
   required Directory dataDir,
   required String city,
+  bool fahrenheit = false,
   DateTime? now,
 }) async {
   final at = now ?? DateTime.now();
@@ -279,7 +306,7 @@ Future<void> writeDaySnapshot({
   WeatherSnapshot? weather;
   if (city.trim().isNotEmpty) {
     weather = await WeatherClient()
-        .fetch(city)
+        .fetch(city, fahrenheit: fahrenheit)
         .timeout(const Duration(seconds: 3), onTimeout: () => null);
   }
   await writeDayContext(

@@ -48,6 +48,7 @@ class ProactiveController extends ChangeNotifier {
   WeatherSnapshot? _weather;
   DateTime? _weatherAt;
   String _weatherCity = '';
+  bool _weatherFahrenheit = false;
 
   bool get running => _running;
   String? get status => _status;
@@ -137,14 +138,17 @@ class ProactiveController extends ChangeNotifier {
     if (_weather != null &&
         at != null &&
         _weatherCity == city &&
+        _weatherFahrenheit == store.fahrenheit &&
         DateTime.now().difference(at) < const Duration(minutes: 30)) {
       return _weather;
     }
-    final snapshot = await _weatherClient.fetch(city);
+    final snapshot =
+        await _weatherClient.fetch(city, fahrenheit: store.fahrenheit);
     if (snapshot != null) {
       _weather = snapshot;
       _weatherAt = DateTime.now();
       _weatherCity = city;
+      _weatherFahrenheit = store.fahrenheit;
     }
     return snapshot;
   }

@@ -85,6 +85,8 @@ class MainActivity : FlutterActivity() {
                         mapOf(
                             "id" to id.toString(),
                             "title" to (cursor.getString(1) ?: ""),
+                            "startMs" to cursor.getLong(2),
+                            "endMs" to cursor.getLong(3),
                             "start" to Instant.ofEpochMilli(cursor.getLong(2)).toString(),
                             "end" to Instant.ofEpochMilli(cursor.getLong(3)).toString(),
                             "location" to (cursor.getString(4) ?: ""),

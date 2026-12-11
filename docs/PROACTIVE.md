@@ -169,6 +169,11 @@ before a Chat turn. The `pocket-day.ts` extension exposes `read_day`, so asking
 board was built from. The guest never gets the permission or the key; it reads
 the app's snapshot.
 
+Calendar times are epoch millis converted to the device's local zone, and the
+snapshot carries a `timeLabel` so the agent does not convert them again. Weather
+uses the unit chosen in Proactivity; the default follows the device locale
+(US → °F, elsewhere → °C), and the resolved place includes region and country.
+
 Still missing:
 
 - **Local tasks.** The Tasks screen is still a placeholder, so due/overdue is not

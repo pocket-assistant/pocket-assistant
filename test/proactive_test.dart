@@ -70,6 +70,43 @@ void main() {
     expect(prompt, contains('NOTHING'));
   });
 
+  test('calendar parsing prefers epoch millis and keeps local time', () {
+    final event = CalendarEvent.fromMap({
+      'id': '1',
+      'title': 'Dana sync',
+      'startMs': 0,
+      'endMs': 3600000,
+      'start': '2000-01-01T00:00:00Z',
+      'end': '2000-01-01T01:00:00Z',
+    });
+
+    expect(event, isNotNull);
+    expect(event!.start, DateTime.fromMillisecondsSinceEpoch(0));
+    expect(event.start.isUtc, isFalse);
+    expect(event.title, 'Dana sync');
+  });
+
+  test('fahrenheit is persisted and labelled', () async {
+    final store = ProactiveStore(dataDir: data, fahrenheit: false);
+    await store.load();
+    await store.setFahrenheit(true);
+
+    final reloaded = ProactiveStore(dataDir: data, fahrenheit: false);
+    await reloaded.load();
+    expect(reloaded.fahrenheit, isTrue);
+
+    const weather = WeatherSnapshot(
+      city: 'Austin',
+      temperature: 68,
+      high: 75,
+      low: 60,
+      rainChance: 10,
+      code: 0,
+      unit: 'F',
+    );
+    expect(weather.line, contains('68°F'));
+  });
+
   test('the day snapshot has the calendar and weather the guest reads', () async {
     await writeDayContext(
       DayContext(
@@ -100,6 +137,8 @@ void main() {
     expect(raw, contains('Austin'));
     expect(raw, contains('"calendar"'));
     expect(raw, contains('"granted":true'));
+    expect(raw, contains('"timeLabel"'));
+    expect(raw, contains('"unit":"C"'));
   });
 
   test('weather codes become words, not numbers', () {

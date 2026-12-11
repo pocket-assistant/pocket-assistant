@@ -35,7 +35,19 @@ extension ProactiveLevelLabel on ProactiveLevel {
 /// signals are the difference between a useful board and the same question
 /// every time the app opens.
 class ProactiveStore extends ChangeNotifier {
-  ProactiveStore({required Directory dataDir}) : _directory = dataDir;
+  ProactiveStore({required Directory dataDir, bool? fahrenheit})
+      : _directory = dataDir,
+        fahrenheit = fahrenheit ?? _localeUsesFahrenheit();
+
+  /// US locales expect °F; everyone else starts in °C. The Proactivity screen
+  /// makes it an explicit choice after that.
+  static bool _localeUsesFahrenheit() {
+    try {
+      return Platform.localeName.toLowerCase().contains('_us');
+    } catch (_) {
+      return false;
+    }
+  }
 
   static const _fileName = 'proactive.json';
   static const _maxSeen = 60;
@@ -45,6 +57,7 @@ class ProactiveStore extends ChangeNotifier {
   bool enabled = true;
   ProactiveLevel level = ProactiveLevel.normal;
   String city = '';
+  bool fahrenheit;
   DateTime? lastRunAt;
   String? lastOutcome;
   int _runsToday = 0;
@@ -68,6 +81,9 @@ class ProactiveStore extends ChangeNotifier {
             orElse: () => ProactiveLevel.normal,
           );
           city = (decoded['city'] as String?)?.trim() ?? '';
+          if (decoded['fahrenheit'] is bool) {
+            fahrenheit = decoded['fahrenheit'] as bool;
+          }
           lastRunAt = DateTime.tryParse((decoded['lastRunAt'] ?? '').toString());
           lastOutcome = decoded['lastOutcome'] as String?;
           _runsToday = (decoded['runs'] as num?)?.toInt() ?? 0;
@@ -147,6 +163,12 @@ class ProactiveStore extends ChangeNotifier {
     await _save();
   }
 
+  Future<void> setFahrenheit(bool value) async {
+    fahrenheit = value;
+    notifyListeners();
+    await _save();
+  }
+
   Future<void> clearHistory() async {
     _seen.clear();
     _runsToday = 0;
@@ -175,6 +197,7 @@ class ProactiveStore extends ChangeNotifier {
         'enabled': enabled,
         'level': level.name,
         'city': city,
+        'fahrenheit': fahrenheit,
         if (lastRunAt != null) 'lastRunAt': lastRunAt!.toIso8601String(),
         if (lastOutcome != null) 'lastOutcome': lastOutcome,
         'runs': _runsToday,

@@ -137,6 +137,25 @@ class _ProactiveScreenState extends State<ProactiveScreen> with WidgetsBindingOb
                                 'A city name is enough. No location permission is used.',
                                 style: TextStyle(fontSize: 11, color: Pd.faint),
                               ),
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  const Text('Units',
+                                      style: TextStyle(fontSize: 12, color: Pd.muted)),
+                                  const Spacer(),
+                                  ChoiceChip(
+                                    label: const Text('°C'),
+                                    selected: !store.fahrenheit,
+                                    onSelected: (_) => store.setFahrenheit(false),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  ChoiceChip(
+                                    label: const Text('°F'),
+                                    selected: store.fahrenheit,
+                                    onSelected: (_) => store.setFahrenheit(true),
+                                  ),
+                                ],
+                              ),
                             ],
                           ),
                         ),

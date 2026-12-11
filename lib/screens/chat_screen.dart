@@ -224,6 +224,7 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       await writeDaySnapshot(
         dataDir: widget.settings.dataDir,
         city: dayStore.city,
+        fahrenheit: dayStore.fahrenheit,
       );
       if (!mounted) return;
     }
