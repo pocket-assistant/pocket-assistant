@@ -37,6 +37,46 @@ class PiConfig {
     settingsFile.writeAsStringSync(const JsonEncoder.withIndent('  ').convert(existing));
   }
 
+  /// The raw models file before a short-lived harness rewrites the route.
+  String? modelsSource() {
+    try {
+      return modelsFile.existsSync() ? modelsFile.readAsStringSync() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The base URL currently written for one provider, if any.
+  String? providerBaseUrl(String providerId) {
+    final providers = _read(modelsFile)['providers'];
+    if (providers is! Map) return null;
+    final entry = providers[providerId];
+    if (entry is! Map) return null;
+    final base = entry['baseUrl'];
+    return base is String ? base : null;
+  }
+
+  void restoreModelsSource(String? source) {
+    try {
+      if (source == null) {
+        if (modelsFile.existsSync()) modelsFile.deleteSync();
+      } else {
+        modelsFile.writeAsStringSync(source);
+      }
+    } catch (_) {
+      // A failed restore leaves the next launch to write a fresh route.
+    }
+  }
+
+  /// Restores only if no newer harness has claimed the provider in the
+  /// meantime. A proactive run must not overwrite Chat's route after Chat has
+  /// rebuilt.
+  bool restoreModelsIfProvider(String providerId, String expected, String? source) {
+    if (providerBaseUrl(providerId) != expected) return false;
+    restoreModelsSource(source);
+    return true;
+  }
+
   /// Points one provider at a base URL (the loopback credential proxy).
   void routeProviderTo(String providerId, String baseUrl) {
     _agentDir.createSync(recursive: true);

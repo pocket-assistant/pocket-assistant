@@ -45,4 +45,25 @@ void main() {
     final written = jsonDecode(config.settingsFile.readAsStringSync()) as Map;
     expect((written['codemode'] as Map)['mode'], 'only');
   });
+
+  test('a short-lived harness restores the route it replaced, unless Chat rebuilt', () {
+    config.routeProviderTo('opencode-go', 'http://127.0.0.1:1/v1');
+    final previous = config.modelsSource();
+
+    config.routeProviderTo('opencode-go', 'http://127.0.0.1:2/v1');
+
+    // A newer harness already claimed the provider: leave it alone.
+    expect(
+      config.restoreModelsIfProvider('opencode-go', 'http://127.0.0.1:1/v1', previous),
+      isFalse,
+    );
+    expect(config.providerBaseUrl('opencode-go'), 'http://127.0.0.1:2/v1');
+
+    // The route still belongs to the short-lived harness: put Chat's back.
+    expect(
+      config.restoreModelsIfProvider('opencode-go', 'http://127.0.0.1:2/v1', previous),
+      isTrue,
+    );
+    expect(config.providerBaseUrl('opencode-go'), 'http://127.0.0.1:1/v1');
+  });
 }

@@ -22,7 +22,7 @@ Elsewhere: install Flutter 3.47.2 stable and SDK platform 37. The SDK package is
 ## Commands
 - `flutter pub get`
 - `flutter analyze --fatal-infos` — CI gate; infos are fatal.
-- `flutter test` — 126 tests; no device or runtime needed.
+- `flutter test` — 127 tests; no device or runtime needed.
 - Single file: `flutter test test/rpc_harness_test.dart`
 - Single test: `flutter test --plain-name "two consecutive turns"`
 - `flutter build apk --debug`
@@ -53,6 +53,7 @@ Do not remove these, they were each a device failure:
 - `lib/settings/app_settings.dart`: provider/model/key. The key lives only in `flutter_secure_storage`; `provider.json` stores no secret. OpenCode Go models are fetched live from `baseUrl`; built-in providers use hardcoded model IDs.
 - `lib/a2ui/`: `pocket_catalog.dart` is the only Home catalog (semantic components mapped to `Pd`); `home_controller.dart` reads `workspace/.pocket/home.json`, bounds it and pins the surface/catalog ids; `surface_host.dart` applies the envelopes. `render_home` is in Pi's tool allowlist always, and `PiContextWriter` writes the `pocket-home.ts` extension on every build.
 - `lib/proactive/`: `ProactiveStore` (cap, quiet hours, cooldown, seen signals), `day_context.dart` (device calendar, Open-Meteo weather, prompt, `workspace/.pocket/day.json` snapshot), `proactive_runner.dart` (separate `pocket-proactive` Pi session), `proactive_controller.dart` (signals, run, Home reload). Chat writes the same snapshot before a turn, and the `pocket-day.ts` extension exposes `read_day` so Chat can answer from it. Foreground only: launch, resume, 15-minute tick. Read-only.
+- The proactive run starts its own credential proxy and rewrites Pi's global provider route. `buildHarness(restoreProviderConfig: true)` restores Chat's `models.json` route when that proxy stops, but only if Chat has not rebuilt and claimed it; without this, Chat's next request hits `ECONNREFUSED` on the dead port.
 - Screens: Home is the agent-composed A2UI surface with the Pocket catalog; Chat is one session with a status line and a final answer, no tool cards; Tasks; Proactivity; Settings/Providers. `ScreenMenu` is the shared top bar, and Chat adds the Chief identity in its centre. Home actions route through `Shell._onHomeAction` into `ChatScreenState.ask`; `dismiss_home` clears and snoozes.
 
 ## Tests

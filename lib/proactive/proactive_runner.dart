@@ -29,6 +29,7 @@ class ProactiveRunner {
         memory: memory,
         skills: skills,
         sessionId: 'pocket-proactive',
+        restoreProviderConfig: true,
       );
     } catch (_) {
       return 'failed';

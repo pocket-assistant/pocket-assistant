@@ -108,6 +108,7 @@ Future<HarnessChoice> buildHarness(
   SkillStore? skills,
   ConnectorSettings? connectors,
   String sessionId = 'pocket',
+  bool restoreProviderConfig = false,
 }) async {
   // Credentials come before the runtime: launching Pi without a key only turns
   // a Settings omission into a process that fails later, less clearly.
@@ -162,6 +163,8 @@ Future<HarnessChoice> buildHarness(
 
 
     final environment = Map<String, String>.from(runtime.environment);
+    final previousModels = config.modelsSource();
+    var routed = false;
     if (upstream != null && envName != null && key != null && key.isNotEmpty) {
       proxy = CredentialProxy(
         upstreamBaseUrl: Uri.parse(upstream),
@@ -169,6 +172,7 @@ Future<HarnessChoice> buildHarness(
       );
       await proxy.start();
       config.routeProviderTo(settings.providerId, proxy.baseUrl);
+      routed = true;
     }
     if (key != null) {
       environment.addAll(providerEnvironment(
@@ -195,7 +199,20 @@ Future<HarnessChoice> buildHarness(
     );
 
     AgentHarness managed = harness;
-    if (proxy != null) managed = _ProxiedHarness(managed, proxy);
+    void Function()? restoreProvider;
+    final startedProxy = proxy;
+    if (routed && restoreProviderConfig && startedProxy != null) {
+      // A proactive harness is short-lived. Put Chat's route back when it ends,
+      // unless Chat has already rebuilt and claimed the provider itself.
+      restoreProvider = () => config.restoreModelsIfProvider(
+            settings.providerId,
+            startedProxy.baseUrl,
+            previousModels,
+          );
+    }
+    if (proxy != null) {
+      managed = _ProxiedHarness(managed, proxy, onDispose: restoreProvider);
+    }
     if (git != null) managed = _GitHubHarness(managed, git);
 
     return HarnessChoice(
@@ -235,10 +252,11 @@ class _GitHubHarness implements AgentHarness {
 
 /// Keeps the proxy alive for exactly as long as the harness that needs it.
 class _ProxiedHarness implements AgentHarness {
-  _ProxiedHarness(this._inner, this._proxy);
+  _ProxiedHarness(this._inner, this._proxy, {this.onDispose});
 
   final AgentHarness _inner;
   final CredentialProxy _proxy;
+  final void Function()? onDispose;
 
   @override
   Stream<AgentEvent> send(String text) => _inner.send(text);
@@ -250,6 +268,7 @@ class _ProxiedHarness implements AgentHarness {
   Future<void> dispose() async {
     await _inner.dispose();
     await _proxy.stop();
+    onDispose?.call();
   }
 }
 
