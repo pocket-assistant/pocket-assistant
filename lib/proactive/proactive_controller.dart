@@ -129,6 +129,12 @@ class ProactiveController extends ChangeNotifier {
       final key = 'event:${event.id}';
       if (!store.hasSeen(key)) return key;
     }
+    // A board left alone all afternoon goes stale. Refresh it at most every
+    // two hours; the daily cap and cooldown still decide whether it may run.
+    final last = store.lastRunAt;
+    if (last == null || now.difference(last) >= const Duration(hours: 2)) {
+      return 'stale:${now.year}-${now.month}-${now.day}-${now.hour ~/ 2}';
+    }
     return null;
   }
 

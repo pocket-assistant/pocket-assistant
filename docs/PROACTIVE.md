@@ -100,6 +100,7 @@ need no GitHub token.
 - **Signal rules** (shipped, cheap and app-side):
   - morning window (05:00–11:00) and no morning run today;
   - a calendar event starts within 2 hours and its id has not been shown;
+  - a board older than two hours, so a quiet day still gets refreshed;
   - a manual "Run now" from the Proactivity screen.
   Rules are rate-limited by the policy and de-duplicated by a stable signal id.
 - **ProactiveRunner**: one time-boxed agent turn.

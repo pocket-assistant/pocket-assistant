@@ -67,8 +67,11 @@ snoozes the proactive loop without waking the model.
 every harness build. It registers `render_home`, normalizes the surface and
 catalog ids, rejects a board over 200 KB, and writes `home.json` atomically
 enough for this use. The `render_home` tool is in Pi's `--tools` allowlist
-always; the `home-layout` bundled skill carries the component table, the rules
-and a complete example. The skill is enabled by default.
+always. `home-layout` carries the component table and examples; `home-design`
+carries the hierarchy, spacing, card, color and density rules; `home-question`
+carries the one-question contract. All three are **system skills**: always
+written to the guest, never switchable in the Skills screen. The design contract
+is not a preference.
 
 The proactive loop uses the same tool. It runs in a separate Pi session
 (`pocket-proactive`) and writes the same file; Home reloads when the run

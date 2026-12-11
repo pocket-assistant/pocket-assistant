@@ -10,6 +10,7 @@ class SkillRow extends StatelessWidget {
     required this.skill,
     required this.enabled,
     required this.onChanged,
+    this.locked = false,
     this.onTap,
     super.key,
   });
@@ -17,6 +18,9 @@ class SkillRow extends StatelessWidget {
   final Skill skill;
   final bool enabled;
   final ValueChanged<bool> onChanged;
+
+  /// Built-in skills are part of the design contract, not a preference.
+  final bool locked;
   final VoidCallback? onTap;
 
   @override
@@ -53,15 +57,21 @@ class SkillRow extends StatelessWidget {
                 ],
               ),
             ),
-            Switch(
-              value: enabled,
-              onChanged: onChanged,
-              thumbColor: const WidgetStatePropertyAll(Colors.white),
-              trackColor: WidgetStateProperty.resolveWith(
-                (states) => states.contains(WidgetState.selected) ? Pd.accent : Pd.sand,
+            if (locked)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 12),
+                child: Icon(Icons.lock_outline, size: 16, color: Pd.faint),
+              )
+            else
+              Switch(
+                value: enabled,
+                onChanged: onChanged,
+                thumbColor: const WidgetStatePropertyAll(Colors.white),
+                trackColor: WidgetStateProperty.resolveWith(
+                  (states) => states.contains(WidgetState.selected) ? Pd.accent : Pd.sand,
+                ),
+                trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
               ),
-              trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
-            ),
           ],
         ),
       ),

@@ -19,8 +19,15 @@ class SkillsScreen extends StatelessWidget {
         child: AnimatedBuilder(
           animation: skills,
           builder: (context, _) {
-            final on = [for (final skill in skills.catalog) if (skills.isEnabled(skill.id)) skill];
-            final off = [for (final skill in skills.catalog) if (!skills.isEnabled(skill.id)) skill];
+            final builtIn = [for (final skill in skills.catalog) if (skill.system) skill];
+            final on = [
+              for (final skill in skills.catalog)
+                if (!skill.system && skills.isEnabled(skill.id)) skill,
+            ];
+            final off = [
+              for (final skill in skills.catalog)
+                if (!skill.system && !skills.isEnabled(skill.id)) skill,
+            ];
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -35,6 +42,11 @@ class SkillsScreen extends StatelessWidget {
                         style: TextStyle(fontSize: 12.5, height: 1.45, color: Pd.muted),
                       ),
                       const SizedBox(height: 18),
+                      if (builtIn.isNotEmpty) ...[
+                        _Section('BUILT IN · ${builtIn.length}'),
+                        _SkillCard(skills: skills, rows: builtIn, onTap: _edit),
+                        const SizedBox(height: 18),
+                      ],
                       if (on.isNotEmpty) ...[
                         _Section('ON · ${on.length}'),
                         _SkillCard(skills: skills, rows: on, onTap: _edit),
@@ -140,6 +152,7 @@ class _SkillCard extends StatelessWidget {
             SkillRow(
               skill: rows[i],
               enabled: skills.isEnabled(rows[i].id),
+              locked: rows[i].system,
               onChanged: (value) => skills.setEnabled(rows[i].id, value),
               onTap: rows[i].bundled ? null : () => onTap(context, rows[i]),
             ),
@@ -244,6 +257,7 @@ class BrowseSkillsScreen extends StatelessWidget {
                             SkillRow(
                               skill: skills.catalog[i],
                               enabled: skills.isEnabled(skills.catalog[i].id),
+                              locked: skills.catalog[i].system,
                               onChanged: (value) => skills.setEnabled(skills.catalog[i].id, value),
                             ),
                           ],

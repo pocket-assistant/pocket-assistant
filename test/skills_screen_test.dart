@@ -20,10 +20,15 @@ void main() {
   Widget screen() => MaterialApp(theme: buildTheme(), home: SkillsScreen(skills: skills));
 
   testWidgets('shows the on and off sections and toggles a skill', (tester) async {
+    tester.view.physicalSize = const Size(420, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
     await tester.pumpWidget(screen());
     await tester.pumpAndSettle();
 
-    expect(find.text('ON · 4'), findsOneWidget);
+    expect(find.text('BUILT IN · 3'), findsOneWidget);
+    expect(find.text('ON · 3'), findsOneWidget);
     expect(find.text('OFF · 5'), findsOneWidget);
     expect(find.text('Morning brief'), findsOneWidget);
     expect(find.text('Expense report'), findsOneWidget);
@@ -31,7 +36,8 @@ void main() {
     await tester.tap(find.byType(Switch).first);
     await tester.pumpAndSettle();
     expect(skills.isEnabled('morning-brief'), isFalse);
-    expect(find.text('ON · 3'), findsOneWidget);
+    expect(find.text('ON · 2'), findsOneWidget);
+    expect(find.text('OFF · 6'), findsOneWidget);
   });
 
   testWidgets('creates a custom skill from the plus button', (tester) async {

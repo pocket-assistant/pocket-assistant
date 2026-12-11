@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../a2ui/home_controller.dart';
 import '../a2ui/surface_host.dart';
+import '../proactive/proactive_controller.dart';
 import '../theme/tokens.dart';
 import '../widgets/chief_pill.dart';
 import '../widgets/menu_button.dart';
@@ -10,9 +11,10 @@ import '../widgets/menu_button.dart';
 /// Home is the agent's board. The app supplies the frame, the catalog and the
 /// action bridge; every card on it was composed by Chief.
 class HomeScreen extends StatelessWidget {
-  const HomeScreen({this.home, this.onAction, this.onAsk, super.key});
+  const HomeScreen({this.home, this.proactive, this.onAction, this.onAsk, super.key});
 
   final HomeController? home;
+  final ProactiveController? proactive;
   final void Function(A2uiRendererAction action)? onAction;
   final VoidCallback? onAsk;
 
@@ -28,8 +30,13 @@ class HomeScreen extends StatelessWidget {
             child: controller == null
                 ? _EmptyHome(onAsk: onAsk)
                 : ListenableBuilder(
-                    listenable: controller,
-                    builder: (context, _) => _Body(controller: controller, onAction: onAction, onAsk: onAsk),
+                    listenable: Listenable.merge([controller, ?proactive]),
+                    builder: (context, _) => _Body(
+                      controller: controller,
+                      busy: proactive?.running ?? false,
+                      onAction: onAction,
+                      onAsk: onAsk,
+                    ),
                   ),
           ),
         ],
@@ -39,16 +46,17 @@ class HomeScreen extends StatelessWidget {
 }
 
 class _Body extends StatelessWidget {
-  const _Body({required this.controller, this.onAction, this.onAsk});
+  const _Body({required this.controller, this.busy = false, this.onAction, this.onAsk});
 
   final HomeController controller;
+  final bool busy;
   final void Function(A2uiRendererAction action)? onAction;
   final VoidCallback? onAsk;
 
   @override
   Widget build(BuildContext context) {
     if (controller.messages.isEmpty) {
-      return _EmptyHome(onAsk: onAsk, error: controller.error);
+      return _EmptyHome(onAsk: onAsk, error: controller.error, busy: busy);
     }
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
@@ -65,10 +73,11 @@ class _Body extends StatelessWidget {
 }
 
 class _EmptyHome extends StatelessWidget {
-  const _EmptyHome({this.onAsk, this.error});
+  const _EmptyHome({this.onAsk, this.error, this.busy = false});
 
   final VoidCallback? onAsk;
   final String? error;
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
@@ -94,7 +103,11 @@ class _EmptyHome extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  error == null ? 'NOTHING NEEDS YOU YET' : 'HOME IS UNAVAILABLE',
+                  busy
+                      ? 'CHIEF IS COMPOSING YOUR DAY'
+                      : error == null
+                          ? 'NOTHING NEEDS YOU YET'
+                          : 'HOME IS UNAVAILABLE',
                   style: const TextStyle(
                     fontSize: 9.5,
                     letterSpacing: .9,
@@ -104,21 +117,32 @@ class _EmptyHome extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  error ?? 'Chief will build this page when something is worth your attention.',
+                  busy
+                      ? 'Reading the calendar, weather and what it remembers.'
+                      : error ?? 'Chief will build this page when something is worth your attention.',
                   style: const TextStyle(fontSize: 13.5, height: 1.4, color: Pd.ink),
                 ),
-                const SizedBox(height: 14),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: FilledButton(
-                    onPressed: onAsk,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: Pd.accent,
-                      foregroundColor: Colors.white,
-                    ),
-                    child: const Text('Ask Chief'),
+                if (busy) ...[
+                  const SizedBox(height: 14),
+                  const LinearProgressIndicator(
+                    minHeight: 2,
+                    backgroundColor: Pd.sand,
+                    color: Pd.accent,
                   ),
-                ),
+                ] else ...[
+                  const SizedBox(height: 14),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: FilledButton(
+                      onPressed: onAsk,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Pd.accent,
+                        foregroundColor: Colors.white,
+                      ),
+                      child: const Text('Ask Chief'),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

@@ -12,6 +12,7 @@ class Skill {
     this.icon = 'bolt',
     this.bundled = false,
     this.defaultEnabled = false,
+    this.system = false,
   });
 
   final String id;
@@ -21,6 +22,10 @@ class Skill {
   final String icon;
   final bool bundled;
   final bool defaultEnabled;
+
+  /// Always written to the guest and never switchable: the design contract for
+  /// Home is not a preference.
+  final bool system;
 
   /// The Agent Skills format Pi reads. The body is only loaded when the task
   /// matches the description, so the description has to say when to use it.
@@ -70,6 +75,7 @@ Keep it under 120 words. Do not list things that are already done. If a source i
     icon: 'home',
     bundled: true,
     defaultEnabled: true,
+    system: true,
     body: '''
 # Home layout
 
@@ -153,6 +159,125 @@ person, price or forecast.
   ]}}
 ]
 ```
+''',
+  ),
+  Skill(
+    id: 'home-design',
+    name: 'Home design',
+    description: 'The visual rules for a Home board: hierarchy, spacing, cards, color, density and empty days. Always loaded when composing Home.',
+    icon: 'spark',
+    bundled: true,
+    defaultEnabled: true,
+    system: true,
+    body: '''
+# Home design
+
+Home is a quiet page, not a dashboard. One idea should read at a glance.
+
+## Hierarchy
+
+- The date is a caption. Never make it the title.
+- One primary subject per card. Do not put two unrelated ideas in one card.
+- `display` is for a single number, usually the temperature.
+- `title` is the question or the one headline. At most one title per card.
+- `heading` is a card's subject. `body` is detail. `label` is a small uppercase
+  kicker. `caption` is metadata.
+- Do not use two title-size lines in the same card; the eye has nowhere to land.
+
+## Spacing and shape
+
+- Root Column gap is 16. Inside cards use 12. Use 8 only between a label and its
+  value.
+- Card padding is 16; the catalog owns it. Never add a second card inside a card.
+- Cards are full width. A Row of Cards reads as a dashboard, not a page.
+- Dividers only separate rows inside a card, never decorate the page.
+- Align text left. Center only the temperature or a single icon.
+- Two cards plus the question is a full Home. Three is the maximum.
+
+## Color and emphasis
+
+- `sand` is for weather or one highlight. Everything else is `surface`. Do not
+  alternate tones for rhythm.
+- Accent orange belongs to one primary action per card, not to headings or body.
+- A Pill is status (rain, now, needs you). One per card at most.
+- Ink for content. Muted for supporting detail. Faint for the quietest metadata.
+- The page should still read in grayscale; color is an accent, not the structure.
+
+## Weather card
+
+- A caption for the place, a display number with the degree, one line of
+  conditions, and a short high/low or rain chance.
+- Put the rain or clear state in a Pill, not in another sentence.
+- No hourly strip, no five-day forecast, no radar description on Home.
+
+## Agenda card
+
+- One row per item: a fixed-width local time, the title, then the place if it
+  helps. The action is obvious; do not add a button per row.
+- Show the next one or two items. An all-day item is one short line.
+- Mention a gap only if it changes a decision. A 10-minute gap is not a card.
+
+## Empty days
+
+- Do not fill space. One quiet card or no board is correct.
+- If there is nothing to say, say nothing. A manufactured card is worse than a
+  blank page.
+
+## Copy
+
+- Keep a card under about 40 words. Prefer nouns and times to adjectives.
+- Use the read_day snapshot for every time, name and place. Never invent one.
+- Write like a person: "Dana moved the review to 2." not "Calendar event updated".
+''',
+  ),
+  Skill(
+    id: 'home-question',
+    name: 'Home questions',
+    description: 'How to write the one question card on Home: when to ask, the title, choices and actions. Always loaded when composing Home.',
+    icon: 'spark',
+    bundled: true,
+    defaultEnabled: true,
+    system: true,
+    body: '''
+# Home questions
+
+A Home question earns a tap. If there is no real choice, do not ask.
+
+## When to ask
+
+Ask only when the day contains a genuine tension: an overlap, a deadline, a
+tight gap, weather that changes a plan, or a task that is due. If the answer is
+obvious, do the read-only thing or say it in one line instead.
+
+Never ask "How can I help?" or any open-ended question. Never ask a question
+you cannot ground in the read_day snapshot.
+
+## The card
+
+- `label`: "Chief is asking".
+- `title`: the decision, in one sentence. Put the trade-off in the title, not in
+  the choices.
+- Two or three `Choice` rows. Titles start with the action: "Move it to 10:30",
+  "Keep 9:30", "Skip the run".
+- Subtitles carry the consequence: who is free, when it ends, what it costs.
+- One primary `Button` for the recommended action. One borderless "Not now".
+- Every action is `{"event":{"name":"choose","context":{"prompt":"..."}}}`.
+  The prompt is the exact message Chat should receive, in the user's voice.
+- The dismiss action is `{"event":{"name":"dismiss_home"}}`.
+
+## Examples
+
+Good: "The 9:30 with Dana overlaps the school run. Move it to 10:30, keep it and
+skip the run, or ask Dana for another time?"
+
+Bad: "How can I help with your day?"
+
+Good: "Rain starts at 3. Move the walk to 1, or take the car?"
+
+Bad: "What would you like to do today?"
+
+One question card per board. If the user dismisses it, do not ask the same
+question again.
 ''',
   ),
   Skill(
@@ -289,12 +414,19 @@ class SkillStore extends ChangeNotifier {
   int revision = 0;
 
   List<Skill> get catalog => [..._bundled, ..._custom];
-  List<Skill> get enabledSkills =>
-      [for (final skill in catalog) if (_enabled.contains(skill.id)) skill];
+  List<Skill> get enabledSkills => [
+        for (final skill in catalog)
+          if (skill.system || _enabled.contains(skill.id)) skill,
+      ];
 
   File get _file => File('${_directory.path}/$_fileName');
 
-  bool isEnabled(String id) => _enabled.contains(id);
+  bool isEnabled(String id) {
+    for (final skill in catalog) {
+      if (skill.id == id) return skill.system || _enabled.contains(id);
+    }
+    return false;
+  }
 
   Future<void> load() async {
     try {
@@ -327,7 +459,14 @@ class SkillStore extends ChangeNotifier {
   }
 
   void setEnabled(String id, bool value) {
-    if (!catalog.any((skill) => skill.id == id)) return;
+    Skill? skill;
+    for (final candidate in catalog) {
+      if (candidate.id == id) {
+        skill = candidate;
+        break;
+      }
+    }
+    if (skill == null || skill.system) return;
     if (value) {
       _enabled.add(id);
     } else {

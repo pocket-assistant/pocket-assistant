@@ -22,6 +22,8 @@ void main() {
       'flight-finder',
       'code-review',
       'home-layout',
+      'home-design',
+      'home-question',
     ]));
     expect(store.isEnabled('expense-report'), isFalse);
   });
@@ -38,7 +40,23 @@ void main() {
     expect(reloaded.isEnabled('morning-brief'), isFalse);
   });
 
-  test('an older skills file gets home-layout once, then respects the toggle', () async {
+  test('built-in design skills are always on and cannot be switched off', () async {
+    final store = SkillStore(dataDir: data);
+    await store.load();
+
+    expect(store.isEnabled('home-layout'), isTrue);
+    expect(store.isEnabled('home-design'), isTrue);
+    expect(store.isEnabled('home-question'), isTrue);
+
+    store.setEnabled('home-design', false);
+    expect(store.isEnabled('home-design'), isTrue);
+
+    final reloaded = SkillStore(dataDir: data);
+    await reloaded.load();
+    expect(reloaded.isEnabled('home-design'), isTrue);
+  });
+
+  test('an older skills file still gets the built-in design skills', () async {
     File('${data.path}/skills.json').writeAsStringSync(jsonEncode({
       'enabled': ['morning-brief'],
       'custom': [],
@@ -47,11 +65,7 @@ void main() {
     final store = SkillStore(dataDir: data);
     await store.load();
     expect(store.isEnabled('home-layout'), isTrue);
-
-    store.setEnabled('home-layout', false);
-    final reloaded = SkillStore(dataDir: data);
-    await reloaded.load();
-    expect(reloaded.isEnabled('home-layout'), isFalse);
+    expect(store.isEnabled('home-design'), isTrue);
   });
 
   test('a custom skill becomes enabled and writes valid frontmatter', () async {

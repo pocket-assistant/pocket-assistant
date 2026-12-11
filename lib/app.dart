@@ -16,9 +16,11 @@ import 'connectors/github_access.dart';
 import 'settings/app_settings.dart';
 import 'skills/skill_store.dart';
 import 'theme/tokens.dart';
+import 'update/release_notes.dart';
 import 'update/updater.dart';
 import 'widgets/app_drawer.dart';
 import 'widgets/bottom_bar.dart';
+import 'widgets/changelog_dialog.dart';
 import 'widgets/update_banner.dart';
 
 class PocketAssistantApp extends StatefulWidget {
@@ -39,6 +41,7 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
   SkillStore? _skills;
   Updater? _updater;
   String? _storageError;
+  final _navigatorKey = GlobalKey<NavigatorState>();
 
   @override
   void initState() {
@@ -110,6 +113,23 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
       // background is what makes the switch instant later.
       unawaited(GitHubAccess.warm(connectors));
     }
+    unawaited(_showChangelog(directory));
+  }
+
+  /// One GitHub release body per installed version, shown after the shell is
+  /// laid out so it cannot delay startup.
+  Future<void> _showChangelog(Directory directory) async {
+    final notes = await ReleaseNotesStore(dataDir: directory).takeUnseen();
+    if (notes == null || !mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final context = _navigatorKey.currentContext;
+      if (context == null) return;
+      unawaited(showDialog<void>(
+        context: context,
+        builder: (_) => ChangelogDialog(notes: notes),
+      ));
+    });
   }
 
   @override
@@ -117,6 +137,7 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
     final settings = _settings;
     final app = MaterialApp(
       title: 'Pocket Assistant',
+      navigatorKey: _navigatorKey,
       theme: buildTheme(),
       debugShowCheckedModeBanner: false,
       home: _storageError != null
@@ -280,7 +301,12 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             child: IndexedStack(
               index: _index,
               children: [
-                HomeScreen(home: _home, onAction: _onHomeAction, onAsk: _openChat),
+                HomeScreen(
+                  home: _home,
+                  proactive: _proactive,
+                  onAction: _onHomeAction,
+                  onAsk: _openChat,
+                ),
                 ChatScreen(
                   key: _chatKey,
                   settings: widget.settings,
@@ -294,7 +320,14 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             ),
           ),
           const UpdateBanner(),
-          BottomBar(index: _index, onChanged: (i) => setState(() => _index = i)),
+          BottomBar(
+            index: _index,
+            onChanged: (i) {
+              setState(() => _index = i);
+              // The agent may have written a new board while Chat was open.
+              if (i == 0) unawaited(_home.load());
+            },
+          ),
         ],
       ),
     );
