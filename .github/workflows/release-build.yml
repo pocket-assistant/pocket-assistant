@@ -82,8 +82,8 @@ jobs:
       - name: Verify signature
         run: |
           set -euo pipefail
-          $ANDROID_HOME/build-tools/37.0.0/apksigner verify --print-certs \
-            build/app/outputs/flutter-apk/app-release.apk | \
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | \
             grep -q '96f38faa81f8d7f9e08f5a9df8e002e8c3e8929436a06e4c4545b98d16fc9be3'
 
       - name: Upload to the release
