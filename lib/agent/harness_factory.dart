@@ -8,6 +8,7 @@ import '../connectors/github_access.dart';
 import '../connectors/github_proxy.dart';
 import '../runtime/pi_config.dart';
 import '../runtime/pi_context.dart';
+import '../runtime/provider_proxy.dart';
 import '../skills/skill_store.dart';
 import '../runtime/proot_runtime.dart';
 import '../runtime/runtime_installer.dart';
@@ -108,7 +109,6 @@ Future<HarnessChoice> buildHarness(
   SkillStore? skills,
   ConnectorSettings? connectors,
   String sessionId = 'pocket',
-  bool restoreProviderConfig = false,
 }) async {
   // Credentials come before the runtime: launching Pi without a key only turns
   // a Settings omission into a process that fails later, less clearly.
@@ -163,16 +163,15 @@ Future<HarnessChoice> buildHarness(
 
 
     final environment = Map<String, String>.from(runtime.environment);
-    final previousModels = config.modelsSource();
-    var routed = false;
     if (upstream != null && envName != null && key != null && key.isNotEmpty) {
-      proxy = CredentialProxy(
-        upstreamBaseUrl: Uri.parse(upstream),
-        apiKey: key,
+      // One proxy for Chat and the proactive run. A second one would rewrite
+      // the global models.json route and leave the first harness on a dead port.
+      proxy = await ProviderProxy.acquire(
+        providerId: settings.providerId,
+        upstream: Uri.parse(upstream),
+        key: key,
+        config: config,
       );
-      await proxy.start();
-      config.routeProviderTo(settings.providerId, proxy.baseUrl);
-      routed = true;
     }
     if (key != null) {
       environment.addAll(providerEnvironment(
@@ -199,20 +198,6 @@ Future<HarnessChoice> buildHarness(
     );
 
     AgentHarness managed = harness;
-    void Function()? restoreProvider;
-    final startedProxy = proxy;
-    if (routed && restoreProviderConfig && startedProxy != null) {
-      // A proactive harness is short-lived. Put Chat's route back when it ends,
-      // unless Chat has already rebuilt and claimed the provider itself.
-      restoreProvider = () => config.restoreModelsIfProvider(
-            settings.providerId,
-            startedProxy.baseUrl,
-            previousModels,
-          );
-    }
-    if (proxy != null) {
-      managed = _ProxiedHarness(managed, proxy, onDispose: restoreProvider);
-    }
     if (git != null) managed = _GitHubHarness(managed, git);
 
     return HarnessChoice(
@@ -223,9 +208,7 @@ Future<HarnessChoice> buildHarness(
           '${git == null ? "" : " · git via app proxy"}',
     );
   } catch (e) {
-    // A failure after start() would otherwise leave the key-serving endpoint
-    // running until the app dies.
-    await proxy?.stop();
+    // The shared proxy belongs to the app, not this harness; leave it alive.
     return HarnessChoice(FakeHarness(), real: false, reason: 'runtime unavailable: $e');
   }
 }
@@ -247,28 +230,6 @@ class _GitHubHarness implements AgentHarness {
   Future<void> dispose() async {
     await _inner.dispose();
     await _proxy.stop();
-  }
-}
-
-/// Keeps the proxy alive for exactly as long as the harness that needs it.
-class _ProxiedHarness implements AgentHarness {
-  _ProxiedHarness(this._inner, this._proxy, {this.onDispose});
-
-  final AgentHarness _inner;
-  final CredentialProxy _proxy;
-  final void Function()? onDispose;
-
-  @override
-  Stream<AgentEvent> send(String text) => _inner.send(text);
-
-  @override
-  Future<void> restart() => _inner.restart();
-
-  @override
-  Future<void> dispose() async {
-    await _inner.dispose();
-    await _proxy.stop();
-    onDispose?.call();
   }
 }
 
