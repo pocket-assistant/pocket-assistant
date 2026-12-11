@@ -223,7 +223,7 @@ retried without clearing app data. It writes DNS, copies Pi, and smoke-tests
 | `lib/connectors/` | Nango, agent MCP, the MCP proxy, git/gh access and proxies, connector settings |
 | `lib/update/` | The GitHub Releases updater, release manifest, release notes |
 | `android/` | Kotlin: runtime and update channels, permissions, the foreground service, asset plumbing |
-| `tool/` | `fetch_runtime.sh`, `bundle_runtime.sh`, `verify_runtime.sh`, release and smoke helpers |
+| `tool/` | `fetch_runtime.sh`, `bundle_runtime.sh`, `verify_runtime.sh`, `build_agent_docs.sh`, release and smoke helpers |
 | `runtime/` | `pins.json` and the runtime README; no binaries |
 | `docs/` | Design notes and decisions: `ARCHITECTURE.md`, `HOME_A2UI.md`, `PROACTIVE.md`, `SKILLS_MEMORY.md`, `GH_CLI.md` |
 | `site/` | This handbook: Docsify pages, sidebar and `.nojekyll` |
@@ -238,7 +238,7 @@ version, and `AGENTS.md` for the repo-specific traps.
 
 | Screen | Contract |
 |---|---|
-| **Home** | The agent's A2UI board with the Pocket catalog. The app supplies the frame, date, empty state, composing state and action bridge. Every card is the agent's; the app does not add content |
+| **Home** | The agent's A2UI board with the Pocket catalog. The app supplies the frame, empty state, composing state and action bridge. The date in the empty state is the app's; every card on a board is the agent's |
 | **Chat** | One persistent session: a status line while Pi works, then the final answer. No tool cards, ever. Home actions arrive as visible user turns; the composer is inert while a turn is in flight |
 | **Tasks** | A placeholder empty state today. The architecture says the agent files work and the user completes it; there is no task store yet |
 | **Proactivity** | The loop's controls: enabled, level (quiet/normal/eager), city, °C/°F, calendar permission, last outcome, **Run now** |
@@ -274,7 +274,7 @@ PocketAssistantApp
 | Hidden preview | A second copy of Home behind the opaque stack, at 1% opacity. `IndexedStack` leaves offstage children unpainted, so the real Home cannot be screenshotted while Chat is open; this copy can |
 | Home polling | Every two seconds, `HomeController.reloadIfChanged()` re-reads `workspace/.pocket/home.json`; a new board repaints and the preview is rewritten |
 | Home reload on tab | Selecting Home calls `home.load()`, so a board written during Chat is visible on return |
-| Proactive controller | Owns the signal check and the separate `pocket-proactive` harness; runs on launch, resume, every 15 minutes and **Run now** |
+| `ProactiveController` | Owns the signal check and the separate `pocket-proactive` harness; runs on launch, resume, every 15 minutes and **Run now** |
 | Drawer | The user's authority. The app chrome and the agent's stores are separate |
 
 Provider and connector processes are app-owned, not screen-owned:
@@ -327,8 +327,8 @@ display name, and refuses an empty id. Saving a key fetches the list as the proo
 the key works. The app does not auto-pick a model for a fetched list; choosing
 one is the user's decision.
 
-The key is read back only when a harness is built or a model list is fetched. It
-never enters the guest: for providers with a base URL, Pi gets a loopback proxy
+The key is read at load to set `hasKey`, when a harness is built, and when a
+model list is fetched. It never enters the guest: for providers with a base URL, Pi gets a loopback proxy
 URL and a placeholder; the real `Authorization` header is added as the request
 leaves the app. Providers Pi talks to directly get their key through the
 environment variable Pi expects, because there is no proxy for them.

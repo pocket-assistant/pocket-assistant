@@ -1977,7 +1977,8 @@ uses the same Flutter and Java as the workspace.
 
 `minSdk = 37` means only Android 17 devices install the app. That is deliberate:
 the runtime depends on 16 KB page support and there are no compatibility
-branches for older releases.
+branches for older releases. The iOS project is kept in-tree but is not built;
+CI spends no macOS minutes on it.
 
 Install the Flutter SDK first, then the Android packages:
 
@@ -2129,8 +2130,9 @@ Each of these was a device failure:
   execute.
 - `androidResources.noCompress += listOf("bin", "pi", "gz")`. aapt2 otherwise
   decompresses and renames the rootfs archive.
-- `--hard-dereference` when tarring the rootfs, and materialised hard links
-  before that. Android denies `link()` inside app data.
+- Hard links are materialised before tarring. Android denies `link()` inside
+  app data, so the rootfs cannot contain real hard links; the bundle replaces
+  each one with a copy. Do not hand-build this tar with a host tool.
 - Absolute symlinks rewritten relative to the rootfs root, plus the escape
   guard. toybox `tar` rejects absolute or escaping symlinks; an Ubuntu rootfs is
   full of them.
@@ -2173,7 +2175,7 @@ retried without clearing app data. It writes DNS, copies Pi, and smoke-tests
 | `lib/connectors/` | Nango, agent MCP, the MCP proxy, git/gh access and proxies, connector settings |
 | `lib/update/` | The GitHub Releases updater, release manifest, release notes |
 | `android/` | Kotlin: runtime and update channels, permissions, the foreground service, asset plumbing |
-| `tool/` | `fetch_runtime.sh`, `bundle_runtime.sh`, `verify_runtime.sh`, release and smoke helpers |
+| `tool/` | `fetch_runtime.sh`, `bundle_runtime.sh`, `verify_runtime.sh`, `build_agent_docs.sh`, release and smoke helpers |
 | `runtime/` | `pins.json` and the runtime README; no binaries |
 | `docs/` | Design notes and decisions: `ARCHITECTURE.md`, `HOME_A2UI.md`, `PROACTIVE.md`, `SKILLS_MEMORY.md`, `GH_CLI.md` |
 | `site/` | This handbook: Docsify pages, sidebar and `.nojekyll` |
@@ -2188,7 +2190,7 @@ version, and `AGENTS.md` for the repo-specific traps.
 
 | Screen | Contract |
 |---|---|
-| **Home** | The agent's A2UI board with the Pocket catalog. The app supplies the frame, date, empty state, composing state and action bridge. Every card is the agent's; the app does not add content |
+| **Home** | The agent's A2UI board with the Pocket catalog. The app supplies the frame, empty state, composing state and action bridge. The date in the empty state is the app's; every card on a board is the agent's |
 | **Chat** | One persistent session: a status line while Pi works, then the final answer. No tool cards, ever. Home actions arrive as visible user turns; the composer is inert while a turn is in flight |
 | **Tasks** | A placeholder empty state today. The architecture says the agent files work and the user completes it; there is no task store yet |
 | **Proactivity** | The loop's controls: enabled, level (quiet/normal/eager), city, °C/°F, calendar permission, last outcome, **Run now** |
@@ -2224,7 +2226,7 @@ PocketAssistantApp
 | Hidden preview | A second copy of Home behind the opaque stack, at 1% opacity. `IndexedStack` leaves offstage children unpainted, so the real Home cannot be screenshotted while Chat is open; this copy can |
 | Home polling | Every two seconds, `HomeController.reloadIfChanged()` re-reads `workspace/.pocket/home.json`; a new board repaints and the preview is rewritten |
 | Home reload on tab | Selecting Home calls `home.load()`, so a board written during Chat is visible on return |
-| Proactive controller | Owns the signal check and the separate `pocket-proactive` harness; runs on launch, resume, every 15 minutes and **Run now** |
+| `ProactiveController` | Owns the signal check and the separate `pocket-proactive` harness; runs on launch, resume, every 15 minutes and **Run now** |
 | Drawer | The user's authority. The app chrome and the agent's stores are separate |
 
 Provider and connector processes are app-owned, not screen-owned:
@@ -2277,8 +2279,8 @@ display name, and refuses an empty id. Saving a key fetches the list as the proo
 the key works. The app does not auto-pick a model for a fetched list; choosing
 one is the user's decision.
 
-The key is read back only when a harness is built or a model list is fetched. It
-never enters the guest: for providers with a base URL, Pi gets a loopback proxy
+The key is read at load to set `hasKey`, when a harness is built, and when a
+model list is fetched. It never enters the guest: for providers with a base URL, Pi gets a loopback proxy
 URL and a placeholder; the real `Authorization` header is added as the request
 leaves the app. Providers Pi talks to directly get their key through the
 environment variable Pi expects, because there is no proxy for them.
@@ -2841,8 +2843,8 @@ The path:
 1. A GitHub connection exists in Nango. The switch is on the Connectors screen,
    off by default.
 2. `GitHubAccess.warm` preinstalls `git`, `gh` and certificates in the
-   background as soon as a GitHub connection is present. The switch then joins
-   the same install; it does not start a second one.
+   background once a GitHub connection is present and the runtime is ready. The
+   switch then joins the same install; it does not start a second one.
 3. `gitRevision` is bumped when the install finishes. Chat includes it in the
    harness signature, so the next turn starts with the tools available.
 4. `buildHarness` starts `GitHubProxy`, which writes the app-owned
@@ -2948,7 +2950,7 @@ Things that are working as intended:
   yet, the capture returns null and leaves the old PNG in place.
 - The hidden copy has the same width, padding and safe area as Home. It is
   behind the opaque tab stack at 1% opacity, so it keeps painting.
-- The poll is every two seconds while the app is alive. Nothing captures while
+- The poll is every 2 seconds while the app is alive. Nothing captures while
   the app is closed.
 
 If the image is old:

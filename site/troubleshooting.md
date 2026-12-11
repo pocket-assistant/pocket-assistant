@@ -259,8 +259,8 @@ The path:
 1. A GitHub connection exists in Nango. The switch is on the Connectors screen,
    off by default.
 2. `GitHubAccess.warm` preinstalls `git`, `gh` and certificates in the
-   background as soon as a GitHub connection is present. The switch then joins
-   the same install; it does not start a second one.
+   background once a GitHub connection is present and the runtime is ready. The
+   switch then joins the same install; it does not start a second one.
 3. `gitRevision` is bumped when the install finishes. Chat includes it in the
    harness signature, so the next turn starts with the tools available.
 4. `buildHarness` starts `GitHubProxy`, which writes the app-owned
@@ -366,7 +366,7 @@ Things that are working as intended:
   yet, the capture returns null and leaves the old PNG in place.
 - The hidden copy has the same width, padding and safe area as Home. It is
   behind the opaque tab stack at 1% opacity, so it keeps painting.
-- The poll is every two seconds while the app is alive. Nothing captures while
+- The poll is every 2 seconds while the app is alive. Nothing captures while
   the app is closed.
 
 If the image is old:
