@@ -32,6 +32,10 @@ class AgentMcp {
   /// The soonest expiry among the sessions written; null until a write happens.
   DateTime? _expiresAt;
 
+  /// True when the last write actually changed mcp.json. Pi watches that file,
+  /// so an identical rewrite would reload the MCP layer for nothing.
+  bool changed = false;
+
   /// Reachability is stable for the life of this harness; do not pay a network
   /// round trip for every connector on every write.
   final Map<String, bool> _reachableCache = {};
@@ -51,6 +55,7 @@ class AgentMcp {
   /// Writes the config and returns how many servers it holds. Never throws: a Nango
   /// outage must not stop the user talking to their agent.
   Future<int> write() async {
+    changed = false;
     final client = await settings.client();
     if (client == null) return 0;
 
@@ -116,11 +121,21 @@ class AgentMcp {
 
       if (servers.isEmpty) {
         _expiresAt = null;
-        _deleteConfig();
+        if (_configFile.existsSync()) {
+          _configFile.deleteSync();
+          changed = true;
+        }
         return 0;
       }
-      _configFile.parent.createSync(recursive: true);
-      _configFile.writeAsStringSync(const JsonEncoder.withIndent('  ').convert({'mcpServers': servers}));
+      final encoded =
+          const JsonEncoder.withIndent('  ').convert({'mcpServers': servers});
+      final previous =
+          _configFile.existsSync() ? _configFile.readAsStringSync() : null;
+      if (encoded != previous) {
+        _configFile.parent.createSync(recursive: true);
+        _configFile.writeAsStringSync(encoded);
+        changed = true;
+      }
       _expiresAt = soonest;
       return servers.length;
     } catch (e) {

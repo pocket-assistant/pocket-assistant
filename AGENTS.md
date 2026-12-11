@@ -22,7 +22,7 @@ Elsewhere: install Flutter 3.47.2 stable and SDK platform 37. The SDK package is
 ## Commands
 - `flutter pub get`
 - `flutter analyze --fatal-infos` — CI gate; infos are fatal.
-- `flutter test` — 133 tests; no device or runtime needed.
+- `flutter test` — 134 tests; no device or runtime needed.
 - Single file: `flutter test test/rpc_harness_test.dart`
 - Single test: `flutter test --plain-name "two consecutive turns"`
 - `flutter build apk --debug`
@@ -51,6 +51,7 @@ Do not remove these, they were each a device failure:
 - `lib/memory/` + `lib/skills/` + `pi_context.dart`: app-owned memory and skill stores. `PiContextWriter` renders `<agent-dir>/AGENTS.md` and enabled `skills/pocket/*/SKILL.md` into the guest at every harness build; a Pi extension (`pocket-memory.ts`) appends remembered facts to the workspace inbox, which Chat drains. Store revisions are in the harness signature, so Chat restarts Pi before the next turn when memory or skills change.
 - `lib/update/` + `UpdateChannel.kt`: the GitHub Releases updater. It checks `version.json` on launch/resume, downloads the fixed-name APK, verifies its SHA-256, and hands it to the system installer. Releases must carry `version.json` and `pocket-assistant.apk` (see `tool/release_assets.sh`). `.github/workflows/release-build.yml` builds the same signed APK on the runner from the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` repository secrets, then attaches both assets; `.github/workflows/release-assets.yml` is the older URL-based alternative.
 - `lib/settings/app_settings.dart`: provider/model/key. The key lives only in `flutter_secure_storage`; `provider.json` stores no secret. OpenCode Go models are fetched live from `baseUrl`; built-in providers use hardcoded model IDs.
+- `lib/connectors/agent_mcp.dart`: mints Nango MCP sessions and writes `mcp.json`. Write it before Pi starts and only when the content changes; Chat listens to `ConnectorSettings` and restarts once after a connector change. Relative `mcp_url`s are resolved against Nango, localhost is refused, and a server that fails a reachability probe is omitted.
 - `lib/a2ui/`: `pocket_catalog.dart` is the only Home catalog (semantic components mapped to `Pd`); `home_controller.dart` reads `workspace/.pocket/home.json`, bounds it and pins the surface/catalog ids; `surface_host.dart` applies the envelopes. `render_home` is in Pi's tool allowlist always, and `PiContextWriter` writes the `pocket-home.ts` extension on every build.
 - `lib/proactive/`: `ProactiveStore` (cap, quiet hours, cooldown, seen signals), `day_context.dart` (device calendar, Open-Meteo weather, prompt, `workspace/.pocket/day.json` snapshot), `proactive_runner.dart` (separate `pocket-proactive` Pi session), `proactive_controller.dart` (signals, run, Home reload). Chat writes the same snapshot before a turn, and the `pocket-day.ts` extension exposes `read_day` so Chat can answer from it. A 2-hour stale signal refreshes a quiet board. Foreground only: launch, resume, 15-minute tick. Read-only.
 - Home reloads when its tab is selected and shows a composing state while a proactive run is in flight, so a Chat-written board is visible on return.

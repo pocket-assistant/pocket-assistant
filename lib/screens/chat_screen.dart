@@ -58,14 +58,16 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   DateTime? _busySince;
   Timer? _ticker;
   ChatStore? _store;
-  Future<void>? _mcpRefresh;
   bool _restored = false;
+  bool _mcpDirty = false;
+  bool _mcpSyncing = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.settings.addListener(_onSettingsChanged);
+    widget.connectors?.addListener(_onConnectorsChanged);
     _start();
   }
 
@@ -74,9 +76,16 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     super.didUpdateWidget(oldWidget);
     final settingsChanged = !identical(oldWidget.settings, widget.settings);
     final harnessChanged = !identical(oldWidget.harness, widget.harness);
+    final connectorsChanged = !identical(oldWidget.connectors, widget.connectors);
     if (settingsChanged) {
       oldWidget.settings.removeListener(_onSettingsChanged);
       widget.settings.addListener(_onSettingsChanged);
+    }
+    if (connectorsChanged) {
+      oldWidget.connectors?.removeListener(_onConnectorsChanged);
+      widget.connectors?.addListener(_onConnectorsChanged);
+      _mcpDirty = true;
+      unawaited(_syncMcp());
     }
     if (harnessChanged) {
       final old = _conversation;
@@ -100,6 +109,11 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _onSettingsChanged() => _resolveIfChanged();
+
+  void _onConnectorsChanged() {
+    _mcpDirty = true;
+    unawaited(_syncMcp());
+  }
 
   /// Rebuild only when the things that decide the harness changed. Fetching a
   /// model list, for instance, must not restart the session.
@@ -136,6 +150,12 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final connectors = widget.connectors;
     final mcp = connectors == null ? null : await buildMcp(connectors);
     _mcp = mcp;
+    // Pi reads mcp.json at startup. Write it before launch, never after, or the
+    // MCP layer reloads mid-session and the toolset collapses.
+    if (mcp != null) {
+      await mcp.write();
+      if (!mounted || resolution != _resolveToken) return;
+    }
     final choice = await buildHarness(
       widget.settings,
       memory: widget.memory,
@@ -156,18 +176,33 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       current.replaceHarness(choice.harness);
       setState(() {});
     }
-    _mcpRefresh = mcp == null ? null : _refreshMcp(mcp, resolution);
-    if (_mcpRefresh != null) unawaited(_mcpRefresh!);
   }
 
-  /// Nango must never hold up opening Chat. The write still finishes before the
-  /// next turn starts Pi: a process that starts first reads mcp.json once and
-  /// runs the whole turn without the connector tools.
-  Future<void> _refreshMcp(AgentMcp mcp, int resolution) async {
-    final written = await mcp.write();
-    if (!mounted || written == 0 || resolution != _resolveToken) return;
+  /// A connector was added or removed while Chat was open. Rewrite mcp.json and
+  /// restart Pi once, before the next turn, so the new tools are actually
+  /// registered. While a turn is running, defer to its finally block.
+  Future<void> _syncMcp() async {
+    if (widget.harness != null || _mcpSyncing) return;
     final conversation = _conversation;
-    if (conversation != null && !conversation.busy) await conversation.restart();
+    if (conversation != null && conversation.busy) return;
+    final connectors = widget.connectors;
+    if (connectors == null) return;
+    _mcpSyncing = true;
+    try {
+      final mcp = _mcp ?? await buildMcp(connectors);
+      _mcp = mcp;
+      if (mcp == null) return;
+      await mcp.write();
+      if (!mounted) return;
+      _mcpDirty = false;
+      if (mcp.changed) {
+        final current = _conversation;
+        if (current != null && !current.busy) await current.restart();
+      }
+    } finally {
+      _mcpSyncing = false;
+    }
+    if (_mcpDirty && !(conversation?.busy ?? false)) unawaited(_syncMcp());
   }
 
   void _attach(Conversation conversation) {
@@ -228,6 +263,8 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       );
       if (!mounted) return;
     }
+    if (_mcpDirty) await _syncMcp();
+    if (!mounted) return;
     await _resolveIfChanged();
     if (!mounted) return;
     final conversation = _conversation;
@@ -245,12 +282,6 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     unawaited(requestNotificationPermission());
 
     try {
-      // The harness may have restarted for memory or skills; let the MCP write
-      // that went with it finish before Pi starts and reads mcp.json.
-      final refresh = _mcpRefresh;
-      if (refresh != null) await refresh;
-      if (!mounted) return;
-
       // MCP sessions are short-lived and Pi reads them once per process, so a long
       // conversation would otherwise lose its tools silently.
       final mcp = _mcp;
@@ -269,6 +300,7 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       // Make a fact the agent just remembered visible in the Memory screen now;
       // the next turn restarts Pi so it is in the regenerated AGENTS.md.
       if (memory != null) unawaited(memory.drainInbox());
+      if (_mcpDirty) unawaited(_syncMcp());
       if (mounted) setState(() => _busySince = null);
     }
   }
@@ -279,6 +311,7 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final conversation = _conversation;
     if (conversation != null) _store?.save(conversation.messages);
     widget.settings.removeListener(_onSettingsChanged);
+    widget.connectors?.removeListener(_onConnectorsChanged);
     WidgetsBinding.instance.removeObserver(this);
     _conversation?.removeListener(_onChanged);
     _conversation?.dispose();

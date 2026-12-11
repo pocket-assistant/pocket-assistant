@@ -161,6 +161,25 @@ void main() {
     expect(await mcp.refreshIfNeeded(), isFalse);
   });
 
+  test('an identical config is not rewritten, so Pi is not reloaded', () async {
+    final settings = ConnectorSettings(
+      dataDir: data,
+      secrets: _MemSecrets('nango-key'),
+      clientFactory: (baseUrl, apiKey) => _FakeApi(),
+    );
+    await settings.load();
+    final mcp = AgentMcp(
+      settings: settings,
+      layout: layout,
+      probe: (_, _) async => true,
+    );
+
+    await mcp.write();
+    expect(mcp.changed, isTrue);
+    await mcp.write();
+    expect(mcp.changed, isFalse);
+  });
+
   test('mcp urls are resolved and localhost is refused', () {
     expect(
       AgentMcp.normalizeMcpUrl('/mcp', baseUrl: 'https://api.nango.dev'),
