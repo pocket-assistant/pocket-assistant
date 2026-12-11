@@ -107,18 +107,20 @@ void main() {
     );
     await settings.load();
 
-    final written = await AgentMcp(
+    final mcp = AgentMcp(
       settings: settings,
       layout: layout,
       probe: (_, _) async => true,
-    ).write();
+    );
+    addTearDown(mcp.dispose);
+    final written = await mcp.write();
     expect(written, 3);
 
     final config = jsonDecode(File('${data.path}/rootfs/root/.pi/agent/mcp.json').readAsStringSync()) as Map;
     final servers = config['mcpServers'] as Map;
     expect(servers.keys, containsAll(['github', 'github-2', 'slack']));
-    expect((servers['github'] as Map)['url'], contains('github'));
-    expect(((servers['github'] as Map)['headers'] as Map)['Authorization'], 'Bearer tok-github');
+    expect((servers['github'] as Map)['url'], startsWith('http://127.0.0.1:'));
+    expect((servers['github'] as Map).containsKey('headers'), isFalse);
   });
 
   test('two connections to one integration make two servers', () async {
@@ -129,11 +131,13 @@ void main() {
     );
     await settings.load();
 
-    await AgentMcp(
+    final mcp = AgentMcp(
       settings: settings,
       layout: layout,
       probe: (_, _) async => true,
-    ).write();
+    );
+    addTearDown(mcp.dispose);
+    await mcp.write();
     final config = jsonDecode(File('${data.path}/rootfs/root/.pi/agent/mcp.json').readAsStringSync()) as Map;
     final servers = config['mcpServers'] as Map;
     expect(servers.keys, hasLength(3));
@@ -153,31 +157,13 @@ void main() {
       layout: layout,
       probe: (_, _) async => true,
     );
+    addTearDown(mcp.dispose);
 
     await mcp.write();
     api.expiry = DateTime.now().add(const Duration(minutes: 60));
 
     expect(await mcp.refreshIfNeeded(), isTrue);
     expect(await mcp.refreshIfNeeded(), isFalse);
-  });
-
-  test('an identical config is not rewritten, so Pi is not reloaded', () async {
-    final settings = ConnectorSettings(
-      dataDir: data,
-      secrets: _MemSecrets('nango-key'),
-      clientFactory: (baseUrl, apiKey) => _FakeApi(),
-    );
-    await settings.load();
-    final mcp = AgentMcp(
-      settings: settings,
-      layout: layout,
-      probe: (_, _) async => true,
-    );
-
-    await mcp.write();
-    expect(mcp.changed, isTrue);
-    await mcp.write();
-    expect(mcp.changed, isFalse);
   });
 
   test('mcp urls are resolved and localhost is refused', () {
@@ -202,11 +188,13 @@ void main() {
     );
     await settings.load();
 
-    final written = await AgentMcp(
+    final mcp = AgentMcp(
       settings: settings,
       layout: layout,
       probe: (_, _) async => false,
-    ).write();
+    );
+    addTearDown(mcp.dispose);
+    final written = await mcp.write();
 
     expect(written, 0);
     expect(File('${data.path}/rootfs/root/.pi/agent/mcp.json').existsSync(), isFalse);

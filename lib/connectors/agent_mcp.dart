@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../runtime/runtime_layout.dart';
 import 'connector_settings.dart';
+import 'mcp_proxy.dart';
 import 'nango_client.dart';
 
 /// Turns the user's Nango connections into MCP servers the agent can call.
@@ -40,6 +41,10 @@ class AgentMcp {
   /// round trip for every connector on every write.
   final Map<String, bool> _reachableCache = {};
 
+  /// One loopback proxy per server. Pi holds the proxy URL; the app holds the
+  /// Nango session token and makes the upstream request.
+  final List<McpProxy> _proxies = [];
+
   /// True when the sessions are close enough to expiry that Pi must be restarted:
   /// Pi reads mcp.json once per process, so a fresh file alone changes nothing.
   Future<bool> refreshIfNeeded({Duration margin = const Duration(minutes: 5)}) async {
@@ -56,13 +61,23 @@ class AgentMcp {
   /// outage must not stop the user talking to their agent.
   Future<int> write() async {
     changed = false;
+    await _stopProxies();
     final client = await settings.client();
-    if (client == null) return 0;
+    if (client == null) {
+      if (_configFile.existsSync()) {
+        _deleteConfig();
+        changed = true;
+      }
+      return 0;
+    }
 
     try {
       final connections = await client.connections();
       if (connections.isEmpty) {
-        _deleteConfig();
+        if (_configFile.existsSync()) {
+          _deleteConfig();
+          changed = true;
+        }
         return 0;
       }
 
@@ -98,13 +113,13 @@ class AgentMcp {
             debugPrint('agent mcp: $name is not reachable at "${session.mcpUrl}"');
             continue;
           }
+          final proxy = McpProxy(target: Uri.parse(url), token: session.sessionToken);
+          await proxy.start();
+          _proxies.add(proxy);
           final expiry = session.expiresAt;
           if (soonest == null || expiry.isBefore(soonest)) soonest = expiry;
           servers[name] = {
-            'url': url,
-            // The session token is short-lived and scoped to this integration; it is
-            // written literally because the file already lives inside the guest.
-            'headers': {'Authorization': 'Bearer ${session.sessionToken}'},
+            'url': proxy.url,
             // `codemode` exposure is what pairs with codemode.mode=only: Pi lists the
             // server in the system prompt's mcp_servers section, and the model reaches
             // the tools through searchTools/describeTool inside a script. 'direct' would
@@ -177,6 +192,18 @@ class AgentMcp {
       return false;
     } finally {
       client.close(force: true);
+    }
+  }
+
+  Future<void> dispose() async {
+    await _stopProxies();
+  }
+
+  Future<void> _stopProxies() async {
+    final proxies = _proxies.toList(growable: false);
+    _proxies.clear();
+    for (final proxy in proxies) {
+      await proxy.stop();
     }
   }
 

@@ -149,7 +149,9 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
     final connectors = widget.connectors;
     final mcp = connectors == null ? null : await buildMcp(connectors);
+    final previousMcp = _mcp;
     _mcp = mcp;
+    unawaited(previousMcp?.dispose());
     // Pi reads mcp.json at startup. Write it before launch, never after, or the
     // MCP layer reloads mid-session and the toolset collapses.
     if (mcp != null) {
@@ -315,6 +317,7 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _conversation?.removeListener(_onChanged);
     _conversation?.dispose();
+    unawaited(_mcp?.dispose());
     _input.dispose();
     _scroll.dispose();
     super.dispose();

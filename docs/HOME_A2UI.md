@@ -87,8 +87,9 @@ exposes `preview_home`, which returns the latest PNG as an image plus its path.
 The agent can then judge hierarchy, spacing, wrapping and empty space from the
 actual dashboard rather than from its JSON.
 
-The preview is the last painted Home. After a render, open Home once to refresh
-it; while Home is offstage there is no painted layer to capture.
+A second copy of the board is painted behind the tab stack, so the preview is
+fresh even when Chat is open and Home is offstage. The app polls `home.json`
+every two seconds; every change repaints the hidden copy and rewrites the PNG.
 
 This is the 2026 visual-feedback pattern used by agent design tools: render the
 real surface, screenshot it, feed it back. Web-only tools (Onlook, Magic MCP,

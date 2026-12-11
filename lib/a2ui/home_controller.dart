@@ -18,6 +18,8 @@ class HomeController extends ChangeNotifier {
   List<Map<String, Object?>> _messages = const [];
   int _revision = 0;
   String? _error;
+  DateTime? _modified;
+  int? _length;
 
   List<Map<String, Object?>> get messages => _messages;
   int get revision => _revision;
@@ -30,12 +32,17 @@ class HomeController extends ChangeNotifier {
     try {
       final file = _file;
       if (!file.existsSync()) {
+        _modified = null;
+        _length = null;
         _messages = const [];
         _error = null;
         _revision++;
         notifyListeners();
         return;
       }
+      final stat = file.statSync();
+      _modified = stat.modified;
+      _length = stat.size;
       if (file.lengthSync() > maxBytes) {
         _error = 'Home surface is too large';
         notifyListeners();
@@ -76,6 +83,19 @@ class HomeController extends ChangeNotifier {
     }
   }
 
+  /// A cheap poll while the app is open: Chat can write Home without a tab
+  /// switch, and the preview needs the new board.
+  Future<void> reloadIfChanged() async {
+    final file = _file;
+    if (!file.existsSync()) {
+      if (_messages.isNotEmpty) await load();
+      return;
+    }
+    final stat = file.statSync();
+    if (stat.modified == _modified && stat.size == _length) return;
+    await load();
+  }
+
   /// The guest writes this file, so the surface and catalog are app decisions,
   /// not the agent's. A wrong id would render a blank page with no explanation.
   Map<String, Object?> _normalize(Map<String, Object?> message) {
@@ -111,6 +131,8 @@ class HomeController extends ChangeNotifier {
     } on FileSystemException {
       // Already gone is the desired state.
     }
+    _modified = null;
+    _length = null;
     _messages = const [];
     _error = null;
     _revision++;

@@ -224,6 +224,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   late final HomePreviewController _preview;
   late final ProactiveController _proactive;
   Timer? _timer;
+  Timer? _homeTicker;
 
   @override
   void initState() {
@@ -249,6 +250,12 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       const Duration(minutes: 15),
       (_) => unawaited(_proactive.maybeRun()),
     );
+    // Chat can write Home without a tab switch. Poll the file cheaply so the
+    // board and the agent's preview update in the same session.
+    _homeTicker = Timer.periodic(
+      const Duration(seconds: 2),
+      (_) => unawaited(_home.reloadIfChanged()),
+    );
   }
 
   @override
@@ -269,6 +276,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   @override
   void dispose() {
     _timer?.cancel();
+    _homeTicker?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _home.removeListener(_captureHome);
     _home.dispose();
@@ -308,39 +316,55 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         proactive: _proactive,
         home: _home,
       ),
-      body: Column(
+      body: Stack(
         children: [
-          Expanded(
-            child: IndexedStack(
-              index: _index,
-              children: [
-                HomeScreen(
-                  home: _home,
-                  proactive: _proactive,
-                  preview: _preview,
-                  onAction: _onHomeAction,
-                  onAsk: _openChat,
-                ),
-                ChatScreen(
-                  key: _chatKey,
-                  settings: widget.settings,
-                  connectors: widget.connectors,
-                  memory: widget.memory,
-                  skills: widget.skills,
-                  dayStore: _proactive.store,
-                ),
-                TasksScreen(settings: widget.settings),
-              ],
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Opacity(
+                opacity: 0.01,
+                child: HomePreviewSurface(controller: _home, preview: _preview),
+              ),
             ),
           ),
-          const UpdateBanner(),
-          BottomBar(
-            index: _index,
-            onChanged: (i) {
-              setState(() => _index = i);
-              // The agent may have written a new board while Chat was open.
-              if (i == 0) unawaited(_home.load());
-            },
+          Positioned.fill(
+            child: ColoredBox(
+              color: Pd.canvas,
+              child: Column(
+                children: [
+                  Expanded(
+                    child: IndexedStack(
+                      index: _index,
+                      children: [
+                        HomeScreen(
+                          home: _home,
+                          proactive: _proactive,
+                          onAction: _onHomeAction,
+                          onAsk: _openChat,
+                        ),
+                        ChatScreen(
+                          key: _chatKey,
+                          settings: widget.settings,
+                          connectors: widget.connectors,
+                          memory: widget.memory,
+                          skills: widget.skills,
+                          dayStore: _proactive.store,
+                        ),
+                        TasksScreen(settings: widget.settings),
+                      ],
+                    ),
+                  ),
+                  const UpdateBanner(),
+                  BottomBar(
+                    index: _index,
+                    onChanged: (i) {
+                      setState(() => _index = i);
+                      // The agent may have written a new board while Chat was open.
+                      if (i == 0) unawaited(_home.load());
+                    },
+                  ),
+                ],
+              ),
+            ),
           ),
         ],
       ),

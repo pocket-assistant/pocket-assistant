@@ -2,7 +2,6 @@ import 'package:a2ui_core/a2ui_core.dart';
 import 'package:flutter/material.dart';
 
 import '../a2ui/home_controller.dart';
-import '../a2ui/home_preview.dart';
 import '../a2ui/surface_host.dart';
 import '../proactive/proactive_controller.dart';
 import '../theme/tokens.dart';
@@ -15,7 +14,6 @@ class HomeScreen extends StatelessWidget {
   const HomeScreen({
     this.home,
     this.proactive,
-    this.preview,
     this.onAction,
     this.onAsk,
     super.key,
@@ -23,7 +21,6 @@ class HomeScreen extends StatelessWidget {
 
   final HomeController? home;
   final ProactiveController? proactive;
-  final HomePreviewController? preview;
   final void Function(A2uiRendererAction action)? onAction;
   final VoidCallback? onAsk;
 
@@ -43,7 +40,6 @@ class HomeScreen extends StatelessWidget {
                     builder: (context, _) => _Body(
                       controller: controller,
                       busy: proactive?.running ?? false,
-                      preview: preview,
                       onAction: onAction,
                       onAsk: onAsk,
                     ),
@@ -59,14 +55,12 @@ class _Body extends StatelessWidget {
   const _Body({
     required this.controller,
     this.busy = false,
-    this.preview,
     this.onAction,
     this.onAsk,
   });
 
   final HomeController controller;
   final bool busy;
-  final HomePreviewController? preview;
   final void Function(A2uiRendererAction action)? onAction;
   final VoidCallback? onAsk;
 
@@ -87,10 +81,8 @@ class _Body extends StatelessWidget {
       ),
     );
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-      child: preview == null
-          ? board
-          : RepaintBoundary(key: preview!.boundaryKey, child: board),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      child: board,
     );
   }
 }

@@ -5,6 +5,10 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import '../theme/tokens.dart';
+import 'home_controller.dart';
+import 'surface_host.dart';
+
 /// Captures the Home board as a PNG the agent can inspect.
 ///
 /// The boundary lives in HomeScreen, not in a headless renderer: the real
@@ -42,5 +46,44 @@ class HomePreviewController {
     } catch (_) {
       // A preview is a design aid, not a reason to fail a turn.
     }
+  }
+}
+
+/// A second, always-painted copy of the board used only for screenshots.
+///
+/// IndexedStack keeps Home offstage when Chat is open, so the real Home has no
+/// painted layer to capture. This copy sits behind the opaque tab stack at 1%
+/// opacity, keeps the same width, padding and safe area, and gives the agent a
+/// fresh image after every HomeController change.
+class HomePreviewSurface extends StatelessWidget {
+  const HomePreviewSurface({required this.controller, required this.preview, super.key});
+
+  final HomeController controller;
+  final HomePreviewController preview;
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      key: preview.boundaryKey,
+      child: ColoredBox(
+        color: Pd.canvas,
+        child: SafeArea(
+          bottom: false,
+          child: ListenableBuilder(
+            listenable: controller,
+            builder: (context, _) => Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+              child: SingleChildScrollView(
+                child: SurfaceHost(
+                  key: ValueKey(controller.revision),
+                  surfaceId: 'home',
+                  messages: controller.messages,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
