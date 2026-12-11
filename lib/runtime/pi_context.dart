@@ -25,6 +25,7 @@ class PiContextWriter {
   File get _homeExtensionFile => File('${_agentDir.path}/extensions/pocket-home.ts');
   File get _dayExtensionFile => File('${_agentDir.path}/extensions/pocket-day.ts');
   File get _previewExtensionFile => File('${_agentDir.path}/extensions/pocket-preview.ts');
+  File get _docsExtensionFile => File('${_agentDir.path}/extensions/pocket-docs.ts');
 
   void write({MemoryStore? memory, SkillStore? skills}) {
     try {
@@ -32,6 +33,7 @@ class PiContextWriter {
       _writeHomeExtension();
       _writeDayExtension();
       _writePreviewExtension();
+      _writeDocsExtension();
       if (memory != null && skills != null) {
         _writeMemory(memory);
         _writeSkills(skills);
@@ -59,6 +61,11 @@ class PiContextWriter {
   void _writePreviewExtension() {
     _previewExtensionFile.parent.createSync(recursive: true);
     _previewExtensionFile.writeAsStringSync(previewExtensionSource);
+  }
+
+  void _writeDocsExtension() {
+    _docsExtensionFile.parent.createSync(recursive: true);
+    _docsExtensionFile.writeAsStringSync(docsExtensionSource);
   }
 
   void _writeMemory(MemoryStore memory) {
@@ -163,6 +170,114 @@ export default function (pi: ExtensionAPI) {
   });
 }
 ''';
+
+/// A Pi extension that lets the agent read the bundled handbook by section. The
+/// app writes the same Markdown that is hosted on GitHub Pages.
+const docsExtensionSource = r'''import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { existsSync, readFileSync } from "node:fs";
+
+const file = "/workspace/.pocket/docs.md";
+const hosted = "https://pocket-assistant.github.io/pocket-assistant/";
+
+function headings(lines: string[]): { index: number; level: number; text: string }[] {
+  const result: { index: number; level: number; text: string }[] = [];
+  let code = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith("```")) {
+      code = !code;
+      continue;
+    }
+    if (code) continue;
+    const match = /^(#{1,3}) (.*)$/.exec(line);
+    if (match) result.push({ index: i, level: match[1].length, text: match[2] });
+  }
+  return result;
+}
+
+function sections(text: string): string {
+  return headings(text.split("\n"))
+    .map((heading) => "• " + heading.text)
+    .join("\n");
+}
+
+export default function (pi: ExtensionAPI) {
+  pi.registerTool({
+    name: "read_docs",
+    label: "Read docs",
+    description:
+      "Read the Pocket Assistant handbook: harness, runtime, Home, proactive, connectors, releases, development, troubleshooting. Omit topic for the section list; use 'all' for the whole book.",
+    promptGuidelines: [
+      "Use read_docs when you need to understand your environment, a tool, or where a file lives.",
+      "Prefer the section list first, then read only the topic you need."
+    ],
+    parameters: Type.Object({
+      topic: Type.Optional(
+        Type.String({
+          description: "Section heading or a word from it. Omit for the list; use 'all' for everything."
+        })
+      )
+    }),
+    async execute(_toolCallId, params) {
+      if (!existsSync(file)) {
+        return {
+          content: [{ type: "text", text: "No bundled handbook yet. Hosted copy: " + hosted }],
+          details: {}
+        };
+      }
+      const text = readFileSync(file, "utf8");
+      const topic = (params.topic ?? "").trim().toLowerCase();
+      if (!topic || topic === "contents" || topic === "list") {
+        return {
+          content: [
+            {
+              type: "text",
+              text:
+                "Pocket Assistant handbook sections:\n" +
+                sections(text) +
+                "\n\nHosted: " +
+                hosted +
+                "\nCall read_docs with a topic, or 'all'."
+            }
+          ],
+          details: {}
+        };
+      }
+      if (topic === "all") {
+        return { content: [{ type: "text", text: text.slice(0, 120000) }], details: {} };
+      }
+      const lines = text.split("\n");
+      const allHeadings = headings(lines);
+      const startHeading = allHeadings.find((heading) =>
+        heading.text.toLowerCase().includes(topic)
+      );
+      if (!startHeading) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: "No section matched '" + topic + "'. Sections:\n" + sections(text)
+            }
+          ],
+          details: {}
+        };
+      }
+      const next = allHeadings.find(
+        (heading) =>
+          heading.index > startHeading.index && heading.level <= startHeading.level
+      );
+      const end = next ? next.index : lines.length;
+      return {
+        content: [
+          { type: "text", text: lines.slice(startHeading.index, end).join("\n").trim() }
+        ],
+        details: {}
+      };
+    }
+  });
+}''';
+
 
 /// A Pi extension that returns the latest Home screenshot. The app captures the
 /// real Flutter surface, so the agent checks the actual dashboard rather than a

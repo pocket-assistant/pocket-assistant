@@ -3,6 +3,10 @@
 An agent that lives on your phone. Android today; the iOS project is in-tree but not
 built.
 
+**Handbook:** <https://pocket-assistant.github.io/pocket-assistant/> — architecture,
+harness, Home, proactive loop, connectors, releases, development and troubleshooting.
+The same chapters ship in the APK and are readable by the agent through `read_docs`.
+
 Pi, the agent, runs **on the device** inside a PRoot Ubuntu rootfs, reached over Pi's
 RPC mode. No virtual machine, no server, no network round trip to a box you own: the
 phone is the computer.

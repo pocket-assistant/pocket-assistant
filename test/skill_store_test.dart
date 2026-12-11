@@ -24,6 +24,7 @@ void main() {
       'home-layout',
       'home-design',
       'home-question',
+      'harness-guide',
     ]));
     expect(store.isEnabled('expense-report'), isFalse);
   });
@@ -47,6 +48,7 @@ void main() {
     expect(store.isEnabled('home-layout'), isTrue);
     expect(store.isEnabled('home-design'), isTrue);
     expect(store.isEnabled('home-question'), isTrue);
+    expect(store.isEnabled('harness-guide'), isTrue);
 
     store.setEnabled('home-design', false);
     expect(store.isEnabled('home-design'), isTrue);

@@ -1,0 +1,629 @@
+# Development and testing
+
+This chapter is for working on the app itself: the toolchain, the runtime
+payload that makes a build functional, the layout of the repository, the shell,
+the settings that decide whether anything works, the test suite, CI, and where
+to add the pieces people usually add next.
+
+The code is the source of truth. If a detail here disagrees with
+`lib/`, `test/`, `tool/` or `.github/workflows/`, trust those and fix this page.
+
+## Toolchain
+
+Pocket Assistant targets one platform and one ABI. The versions are not
+suggestions: the runtime payload is built for arm64 Android 17, and the CI image
+uses the same Flutter and Java as the workspace.
+
+| Piece | Version | Notes |
+|---|---|---|
+| Flutter | 3.47.2 (stable) | `flutter --version` should print this before you report a bug |
+| Dart | 3.13.2 | Ships with Flutter 3.47.2; `pubspec.yaml` requires `^3.13.2` |
+| Java | 17 | `sourceCompatibility` and `jvmTarget` are 17 in `android/app/build.gradle.kts` |
+| Android SDK platform | 37 | `compileSdk`, `targetSdk` and `minSdk` are all 37 |
+| Android NDK | 28.2.13676358 | The NDK Flutter 3.47.2 expects; `build.gradle.kts` uses `flutter.ndkVersion` |
+| Device ABI | arm64-v8a | The shipped PRoot, loaders and Pi are AArch64; there is no 32-bit payload |
+
+`minSdk = 37` means only Android 17 devices install the app. That is deliberate:
+the runtime depends on 16 KB page support and there are no compatibility
+branches for older releases. The iOS project is kept in-tree but is not built;
+CI spends no macOS minutes on it.
+
+Install the Flutter SDK first, then the Android packages:
+
+```sh
+sdkmanager "platforms;android-37.0" "ndk;28.2.13676358"
+```
+
+Gradle looks for `platforms/android-37`, while some SDK managers install
+`platforms/android-37.0`. If the build cannot find the platform:
+
+```sh
+ln -s "$ANDROID_SDK_ROOT/platforms/android-37.0" "$ANDROID_SDK_ROOT/platforms/android-37"
+```
+
+`android/local.properties` tells Gradle where Flutter and the SDK are. It is
+gitignored, so every checkout sets it once:
+
+```properties
+sdk.dir=/path/to/android-sdk
+flutter.sdk=/path/to/flutter
+```
+
+Export the same locations for command-line builds. The exact prefix depends on
+where the SDK lives; the tools are `flutter`, `adb`, `sdkmanager` and `java`.
+
+```sh
+export ANDROID_SDK_ROOT="$HOME/Android/Sdk"
+export ANDROID_HOME="$ANDROID_SDK_ROOT"
+export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(which java)")")")"
+export PATH="$HOME/flutter/bin:$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$JAVA_HOME/bin:$PATH"
+```
+
+Check before building:
+
+```sh
+flutter --version     # Flutter 3.47.2 • Dart 3.13.2
+java -version         # openjdk 17
+sdkmanager --list_installed | grep -E 'platforms;android-37|ndk;28.2.13676358'
+```
+
+### The commands
+
+```sh
+flutter pub get
+flutter analyze --fatal-infos
+flutter test
+flutter build apk --debug
+bash tool/build_agent_docs.sh   # after editing site/
+```
+
+| Command | What it does | Gate |
+|---|---|---|
+| `flutter pub get` | Resolves the locked dependencies | Needed before anything else |
+| `flutter analyze --fatal-infos` | Static analysis; **infos are fatal** | CI fails on an unused import or a lint info |
+| `flutter test` | Runs the suite with no phone and no runtime | CI fails on any test |
+| `flutter build apk --debug` | Produces `build/app/outputs/flutter-apk/app-debug.apk` | Proves the Android build, not the payload |
+| `bash tool/build_agent_docs.sh` | Concatenates the site chapters into `assets/agent_docs.md` | Only needed after editing `site/`; the app bundles the result |
+
+Run one file or one test while iterating:
+
+```sh
+flutter test test/rpc_harness_test.dart
+flutter test --plain-name "two consecutive turns"
+```
+
+A local debug build is the normal loop. The signed release build is a manual
+workflow, not something a checkout does by accident; see
+[Releases and updates](releases.md).
+
+## The runtime payload is the trap
+
+The agent does not live in the APK's Dart code. It lives in PRoot, a glibc
+Ubuntu rootfs, and a single-file Pi binary. Those are about 150 MB of
+third-party ELF files, and both places they land are gitignored:
+
+| Path | Contents | Git |
+|---|---|---|
+| `android/app/src/main/jniLibs/arm64-v8a/` | `libproot.so`, `libproot-loader.so`, `libtalloc.so`, `libandroid-shmem.so` | Ignored |
+| `android/app/src/main/assets/runtime/` | `rootfs.bin`, `pi` | Ignored |
+
+A plain `flutter build apk` still succeeds, installs and launches. Chat then
+shows **runtime not installed** and answers through `FakeHarness`; the
+`HarnessChoice.reason` is visible under the transcript. That is deliberate: a
+fake that looks real would be the worst outcome available.
+
+### Fetch, bundle, verify
+
+To build an APK that can actually run Pi:
+
+```sh
+bash ./tool/fetch_runtime.sh /tmp/rt
+bash ./tool/bundle_runtime.sh /tmp/rt
+flutter build apk --debug
+```
+
+`fetch_runtime.sh` downloads the pinned rootfs and Pi, resolves the proot
+packages from the termux index, checks every checksum it has, retargets proot's
+`DT_NEEDED`, rewrites its RUNPATH, and verifies the 16 KB `PT_LOAD` alignment.
+`bundle_runtime.sh` moves the result into the two Android destinations, then
+calls `tool/verify_runtime.sh` on the shipped jniLibs.
+
+| Script | Job |
+|---|---|
+| `tool/fetch_runtime.sh /tmp/rt` | Download, checksum, patch and assemble into a scratch directory |
+| `tool/bundle_runtime.sh /tmp/rt` | Copy into `jniLibs` and `assets/runtime`; rewrite symlinks and materialise hard links; call verify |
+| `tool/verify_runtime.sh` | Check the bundled ELFs: AArch64, every `DT_NEEDED` resolvable, 16 KB `PT_LOAD` minimum |
+
+Prerequisites for the fetch step:
+
+```sh
+# Debian/Ubuntu
+sudo apt-get install -y python3 patchelf binutils dpkg curl tar
+
+# or, where dpkg is unavailable, bsdtar is the fallback for .deb files
+```
+
+`python3` parses `runtime/pins.json`; `patchelf` retargets proot's
+`libtalloc.so.2` to `libtalloc.so`; `readelf` is from `binutils`; `dpkg-deb`
+or `bsdtar` reads the termux `.deb` archives; `sha256sum` (or `shasum`) checks
+the downloads. The fetch script reuses a complete artifact already in the output
+directory, so a cached `/tmp/rt` saves the download. Clear it after editing
+`runtime/pins.json`.
+
+### What goes where, and why
+
+Android only executes files from `nativeLibraryDir`, and only files installed as
+`jniLibs/*.so`. Everything else is copied out of assets on first run.
+
+| Piece | Destination | Why |
+|---|---|---|
+| proot | `jniLibs/arm64-v8a/libproot.so` | A program named like a library, because that is the only executable location |
+| PRoot loader | `libproot-loader.so` | PRoot execs it; same rule |
+| libtalloc | `libtalloc.so` | proot's `DT_NEEDED` is retargeted to this name because jniLibs only packages `.so` |
+| libandroid-shmem | `libandroid-shmem.so` | proot's second `DT_NEEDED`; shm emulation on Android |
+| rootfs | `assets/runtime/rootfs.bin` | Copied out and extracted with the platform `tar` on first run |
+| Pi | `assets/runtime/pi` | Copied into the rootfs and chmod-ed; PRoot's loader execs it |
+
+`loader32` is intentionally not shipped. It is a 32-bit ARM ELF and belongs in
+`armeabi-v7a`; the rootfs and Pi are arm64, and a 32-bit `.so` in `arm64-v8a`
+only makes an ABI mismatch look valid.
+
+### The rules that are load-bearing
+
+Each of these was a device failure:
+
+- `useLegacyPackaging = true` and `keepDebugSymbols` in
+  `android/app/build.gradle.kts`. Without legacy packaging, jniLibs stay
+  compressed in the APK, `nativeLibraryDir` is empty, and there is no PRoot to
+  execute.
+- `androidResources.noCompress += listOf("bin", "pi", "gz")`. aapt2 otherwise
+  decompresses and renames the rootfs archive.
+- Hard links are materialised before tarring. Android denies `link()` inside
+  app data, so the rootfs cannot contain real hard links; the bundle replaces
+  each one with a copy. Do not hand-build this tar with a host tool.
+- Absolute symlinks rewritten relative to the rootfs root, plus the escape
+  guard. toybox `tar` rejects absolute or escaping symlinks; an Ubuntu rootfs is
+  full of them.
+- proot's `DT_NEEDED` retargeted to `libtalloc.so`, and `libandroid-shmem`
+  beside it. The termux build points at a prefix that does not exist in this app.
+
+At runtime, `ProotRuntime.environment` supplies `PROOT_LOADER`,
+`LD_LIBRARY_PATH`, `PROOT_TMP_DIR`, `HOME` and a guest `PATH`. Without the
+PATH, the runtime starts and every command inside says `not found`.
+
+### The APK check
+
+The build succeeding proves nothing about the payload. Check what the APK
+actually carries:
+
+```sh
+unzip -l build/app/outputs/flutter-apk/app-debug.apk | \
+  grep -E 'lib/arm64-v8a/(libproot|libproot-loader|libtalloc|libandroid-shmem)|assets/runtime/(rootfs.bin|pi)'
+```
+
+You should see all six entries. CI runs the same assertion; see below.
+
+On device, install the payload from Settings → About → Runtime → **Install**. The
+installer wipes a partial rootfs before extracting, so a failed attempt can be
+retried without clearing app data. It writes DNS, copies Pi, and smoke-tests
+`pi --version` through PRoot before reporting success.
+
+## Repository layout
+
+| Path | What it owns |
+|---|---|
+| `lib/agent/` | The `AgentHarness` seam, `RpcHarness`, the conversation model, the persisted transcript, the foreground-service bridge |
+| `lib/runtime/` | Runtime layout and readiness, installer, PRoot argv/env, DNS, Pi config and context, the credential proxy and the app-wide provider proxy |
+| `lib/a2ui/` | The Pocket Home catalog, the board reader, the surface host, the hidden preview |
+| `lib/proactive/` | Day context (calendar, weather), the proactive store, runner and controller |
+| `lib/screens/` | Home, Chat, Tasks, Proactivity, Settings, Providers, Connectors, Memory, Skills |
+| `lib/settings/` | Provider selection, the Keystore-held key, the live model catalogue |
+| `lib/memory/` | The canonical memory store and the inbox drain |
+| `lib/skills/` | The bundled/custom skill catalogue and the enabled set |
+| `lib/connectors/` | Nango, agent MCP, the MCP proxy, git/gh access and proxies, connector settings |
+| `lib/update/` | The GitHub Releases updater, release manifest, release notes |
+| `android/` | Kotlin: runtime and update channels, permissions, the foreground service, asset plumbing |
+| `tool/` | `fetch_runtime.sh`, `bundle_runtime.sh`, `verify_runtime.sh`, release and smoke helpers |
+| `runtime/` | `pins.json` and the runtime README; no binaries |
+| `docs/` | Design notes and decisions: `ARCHITECTURE.md`, `HOME_A2UI.md`, `PROACTIVE.md`, `SKILLS_MEMORY.md`, `GH_CLI.md` |
+| `site/` | This handbook: Docsify pages, sidebar and `.nojekyll` |
+
+Other useful files: `test/` for the suite, `assets/agent_docs.md` for the
+agent's bundled copy of this handbook, `pubspec.yaml` for dependencies and the
+version, and `AGENTS.md` for the repo-specific traps.
+
+## The app shell
+
+### The screens
+
+| Screen | Contract |
+|---|---|
+| **Home** | The agent's A2UI board with the Pocket catalog. The app supplies the frame, date, empty state, composing state and action bridge. Every card is the agent's; the app does not add content |
+| **Chat** | One persistent session: a status line while Pi works, then the final answer. No tool cards, ever. Home actions arrive as visible user turns; the composer is inert while a turn is in flight |
+| **Tasks** | A placeholder empty state today. The architecture says the agent files work and the user completes it; there is no task store yet |
+| **Proactivity** | The loop's controls: enabled, level (quiet/normal/eager), city, °C/°F, calendar permission, last outcome, **Run now** |
+| **Settings → Providers** | Provider list and model picker. Choosing a provider starts its model fetch; the key stays on the Settings screen |
+| **Settings** | Provider/model/key, version, updates, runtime install. The key is written only to secure storage |
+| **Drawer pages** | Memory, Skills, Proactivity and Connectors are real screens. Schedules and About currently show "not built yet" |
+
+The app is one `Scaffold` with an `IndexedStack`; there is no route table and no
+per-screen navigation stack beyond the drawer's `Navigator.push`. If a new
+top-level tab is ever needed, it belongs in `BottomBar` and the stack; a new
+settings-like page belongs behind the drawer.
+
+
+
+`lib/app.dart` is the whole shell. There is no router, no DI container and no
+state management beyond `ChangeNotifier`.
+
+```text
+PocketAssistantApp
+  └── Shell
+        ├── AppDrawer          Memory · Skills · Proactivity · Schedules · Connectors · Settings · About
+        └── Stack
+              ├── HomePreviewSurface   hidden, painted, 1% opacity
+              └── Column
+                    ├── IndexedStack    Home · Chat · Tasks
+                    ├── UpdateBanner
+                    └── BottomBar       Home · Chat · Tasks
+```
+
+| Piece | Behaviour |
+|---|---|
+| `IndexedStack` | Keeps all three tabs alive. Switching tabs does not dispose Chat, so the session and its transcript survive |
+| Hidden preview | A second copy of Home behind the opaque stack, at 1% opacity. `IndexedStack` leaves offstage children unpainted, so the real Home cannot be screenshotted while Chat is open; this copy can |
+| Home polling | Every two seconds, `HomeController.reloadIfChanged()` re-reads `workspace/.pocket/home.json`; a new board repaints and the preview is rewritten |
+| Home reload on tab | Selecting Home calls `home.load()`, so a board written during Chat is visible on return |
+| Proactive controller | Owns the signal check and the separate `pocket-proactive` harness; runs on launch, resume, every 15 minutes and **Run now** |
+| Drawer | The user's authority. The app chrome and the agent's stores are separate |
+
+Provider and connector processes are app-owned, not screen-owned:
+
+| Proxy | Lifetime | What the guest sees |
+|---|---|---|
+| `ProviderProxy` | One per app, shared by Chat and the proactive run | A loopback base URL; the placeholder key |
+| `GitHubProxy` | Started and stopped with a harness that opted in | Loopback git and API hosts, a per-launch token and a certificate |
+| `McpProxy` | One per MCP server, for the life of the `AgentMcp` that wrote `mcp.json` | A loopback URL; never the Nango session token |
+
+The shell never starts a provider proxy per harness. Chat and proactive share one
+so a short-lived run cannot leave the other pointing at a dead port. That
+distinction is load-bearing and has its own failure in
+[Troubleshooting](troubleshooting.md#pi-process-errors-and-econnrefused).
+
+Home actions route through `Shell._onHomeAction` into `ChatScreenState.ask`:
+`context.prompt` becomes a visible user turn. `dismiss_home` is the exception;
+it clears the board and snoozes the proactive loop without waking the model.
+
+## Settings and providers
+
+Settings → Provider is the first screen that matters. Nothing else works until a
+provider, a model and a key are chosen.
+
+| Field | Where it lives | Notes |
+|---|---|---|
+| Provider id | `provider.json` | One of the built-in catalogue entries |
+| Model | `provider.json` | The model **id** the provider expects, not the display name |
+| Base URL | `provider.json` | Fixed by the provider catalogue; used for the live model list and the proxy upstream |
+| API key | `flutter_secure_storage` only | Never written to `provider.json`, never put in argv |
+| Fetched models | `provider.json` | Cached with `modelsFetchedAt`; a failed fetch is kept as `lastFetchError` |
+
+The built-in providers in `lib/settings/app_settings.dart` are:
+
+| Provider | Id | Model list |
+|---|---|---|
+| OpenCode Go | `opencode-go` | Fetched live from `baseUrl/models` |
+| OpenCode Zen | `opencode` | Fetched live from `baseUrl/models` |
+| Anthropic | `anthropic` | Hardcoded model ids |
+| OpenAI | `openai` | Hardcoded model ids |
+| Google | `google` | Hardcoded model ids |
+| OpenRouter | `openrouter` | Hardcoded model ids |
+| Radius | `radius` | Hardcoded model ids |
+
+For OpenCode Go and Zen, the list is fetched from the provider's
+OpenAI-compatible `/models` endpoint with the stored key. Nothing is hardcoded
+there: a copied list is wrong the week after it is written, and a wrong model id
+fails at the first request. `ModelCatalog` keeps chat models only, sorts by
+display name, and refuses an empty id. Saving a key fetches the list as the proof
+the key works. The app does not auto-pick a model for a fetched list; choosing
+one is the user's decision.
+
+The key is read back only when a harness is built or a model list is fetched. It
+never enters the guest: for providers with a base URL, Pi gets a loopback proxy
+URL and a placeholder; the real `Authorization` header is added as the request
+leaves the app. Providers Pi talks to directly get their key through the
+environment variable Pi expects, because there is no proxy for them.
+
+The rest of Settings → About is app state:
+
+- **Version** comes from `lib/app_version.dart`, not from the platform.
+- **Updates** drives `Updater`; a release is downloaded only after a tap.
+- **Runtime** reports `RuntimeLayout.isReady` and runs the installer.
+
+Changing provider, model or key rebuilds the harness on the next resolution.
+Chat listens to `AppSettings` and re-resolves without an app restart. Installing
+the runtime calls `runtimeChanged()` for the same reason.
+
+## Tests
+
+The suite is 135 tests and needs no device, no runtime and no network. That is
+the point: the device path is tested on a phone, and the app logic is tested
+here.
+
+```sh
+flutter test
+flutter test test/rpc_harness_test.dart
+flutter test --plain-name "two consecutive turns"
+```
+
+### The patterns
+
+Widget tests inject everything the app would get from a plugin host:
+
+```dart
+final settings = AppSettings(
+  dataDir: Directory.systemTemp.createTempSync('pocket-chat-'),
+);
+
+await tester.pumpWidget(MaterialApp(
+  home: ChatScreen(
+    settings: settings,
+    harness: FakeHarness(),
+  ),
+));
+```
+
+- For the shell, use `PocketAssistantApp(settingsOverride: settings)`. That
+  skips `getApplicationSupportDirectory`, the updater and secure storage.
+- For a single screen, pass an injected harness and a temp `dataDir`. Do not
+  call `AppSettings.load()` in a widget test; it reaches secure storage. Set the
+  fields you need directly.
+- Runtime, store, proxy and updater tests use `Directory.systemTemp.createTempSync`
+  with a teardown. They do not need a phone.
+- `RpcHarness` is tested with a shell script as the fake Pi. The script prints
+  JSONL records, reads stdin, and exits on cue. No Pi binary is needed.
+- A fake harness implements the four `AgentEvent` cases; there is no mocking
+  package.
+
+### Representative test files
+
+| File | Covers |
+|---|---|
+| `test/app_test.dart` | Three tabs, the drawer, keyboard overflow, empty states |
+| `test/chat_test.dart` | A turn from user line to status line to answer; failed turns; the composer |
+| `test/rpc_harness_test.dart` | Two turns on one stdout, rejected prompts, `message_end` errors, aborts, process exit, timeouts, stderr tail |
+| `test/harness_factory_test.dart` | The tool allowlist, provider environment, missing key, missing model |
+| `test/runtime_layout_test.dart` | Paths, `isReady`, the PRoot argv and environment |
+| `test/runtime_dns_test.dart` | `resolv.conf` writing, usable servers, dangling symlinks |
+| `test/provider_proxy_test.dart`, `test/credential_proxy_test.dart` | One shared proxy; the key is added on the way out |
+| `test/agent_mcp_test.dart`, `test/mcp_proxy_test.dart`, `test/nango_client_test.dart` | Sessions, tool ranking, `mcp.json`, URL normalisation, forwarding |
+| `test/home_controller_test.dart`, `test/pocket_catalog_test.dart`, `test/home_preview_test.dart` | Board bounds and id pinning, catalog rendering, preview capture |
+| `test/proactive_test.dart` | Signals, budgets, quiet hours, the day snapshot |
+| `test/memory_store_test.dart`, `test/skill_store_test.dart`, `test/pi_context_test.dart` | Stores, the generated `AGENTS.md`, system skills, extensions |
+| `test/updater_test.dart`, `test/release_notes_test.dart` | Manifest validation, download checks, the once-per-version changelog |
+| `test/github_proxy_test.dart`, `test/apt_proxy_test.dart` | The git/API proxy and the package proxy |
+
+If you change a public behaviour, change the test that already covers it. If
+there is no test, add one in `test/<area>_test.dart`; CI picks it up by filename
+and needs no registration.
+
+## CI
+
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request.
+The order is the whole point:
+
+```text
+checkout → Java 17 → Flutter 3.47.2 → pub get
+         → apt: patchelf, binutils
+         → cache /tmp/rt (keyed on runtime/pins.json)
+         → fetch_runtime.sh → bundle_runtime.sh
+         → flutter analyze --fatal-infos
+         → flutter test
+         → flutter build apk --debug
+         → assert the APK carries the payload
+         → upload the debug APK
+```
+
+Why fetch before analyze and build: a fresh checkout has no runtime payload.
+Without it the APK still builds and launches, and then fails the first time it
+tries to exec PRoot. That is exactly the failure the job exists to prevent, so
+CI builds the same functional payload a device installs.
+
+The payload assertion is a `unzip -l` loop over six paths:
+
+```text
+lib/arm64-v8a/libproot.so
+lib/arm64-v8a/libproot-loader.so
+lib/arm64-v8a/libtalloc.so
+lib/arm64-v8a/libandroid-shmem.so
+assets/runtime/rootfs.bin
+assets/runtime/pi
+```
+
+Any missing path fails the job before the APK is uploaded. The artifact is named
+`app-debug-apk`.
+
+The release path is separate and manual:
+
+| Workflow | Trigger | What it does |
+|---|---|---|
+| `.github/workflows/release-build.yml` | `workflow_dispatch` with an existing tag | Fetches and bundles the runtime, restores the signing key from repository secrets, builds an arm64 release APK, writes `version.json` and the fixed-name APK, verifies the signature, uploads both to the release |
+| `.github/workflows/release-assets.yml` | `workflow_dispatch` with an APK URL | The older alternative: downloads an already-built APK and attaches the same two assets |
+
+Neither workflow creates the release. Create it with notes, then dispatch the
+build. The full version and asset contract is in
+[Releases and updates](releases.md).
+
+## Adding things
+
+### A catalog component
+
+Home may only use the Pocket catalog. A new component is a deliberate vocabulary
+change, not a one-off widget.
+
+1. Add a `ComponentImplementation` in `lib/a2ui/pocket_catalog.dart`: a schema
+   built with `json_schema_builder`, then a builder that renders with `Pd`
+   tokens. Do not accept a raw colour, font, radius or pixel size.
+2. Register it in the `components` list in `pocketCatalog()`.
+3. Update the `_instructions` string in the same file and the `home-layout` /
+   `home-design` system skills in `lib/skills/skill_store.dart`, because those
+   are what the model reads.
+4. Update the catalog table in [Home and A2UI](home.md).
+5. Add a rendering or schema test in `test/pocket_catalog_test.dart`.
+
+A component the agent cannot discover is dead weight. The instructions and the
+skill bodies are part of the feature.
+
+### A Pi extension
+
+Extensions are small TypeScript files written into the guest at every harness
+build. They are how `render_home`, `read_day`, `preview_home`, `read_docs`,
+`remember` and `recall` exist.
+
+1. Add the source as a `const ...Source = r'''...'''` string in
+   `lib/runtime/pi_context.dart`.
+2. Write it in `PiContextWriter.write()` (or a helper it calls) to
+   `<rootfs>/root/.pi/agent/extensions/<name>.ts`.
+3. If it registers a tool, add that tool to the `--tools` allowlist in
+   `buildPiArgs` in `lib/agent/harness_factory.dart`. An extension tool not in
+   the allowlist is registered but disabled.
+4. Follow the existing shape: `export default function (pi: ExtensionAPI)`,
+   `pi.registerTool`, `Type.Object` parameters, a short label and description.
+5. Test the file is written and contains the tool name in
+   `test/pi_context_test.dart`, and the allowlist in
+   `test/harness_factory_test.dart`.
+
+Guest files written by the app belong under `/workspace/.pocket/` (the guest
+view of the host `workspace`) or `/root/.pi/agent/` (Pi's own config). The
+workspace survives a runtime reinstall; the rootfs does not, and the next build
+writes the generated files again.
+
+### A system skill
+
+A system skill is always written to the guest and never appears as a switch in
+the Skills screen. The Home design contract is the reason the concept exists.
+
+1. Add a `Skill` to `bundledSkills` in `lib/skills/skill_store.dart`.
+2. Set `system: true`, `bundled: true`, `defaultEnabled: true`, a lowercase
+   hyphenated `id`, a routing-oriented `description` (it decides whether the
+   body is loaded), and the Markdown `body`.
+3. No UI change is needed; `enabledSkills` includes every system skill.
+4. Test it is written even when toggled off in `test/skill_store_test.dart`, and
+   that it reaches `SKILL.md` in `test/pi_context_test.dart`.
+
+Skills are native Pi skills: one directory with `SKILL.md` per enabled skill
+under `~/.pi/agent/skills/pocket/`. The app clears only that directory, then
+copies the enabled set.
+
+### A connector
+
+Connectors turn Nango integrations into agent tools. The path is:
+
+```text
+Nango catalog → connection → AgentMcp session → mcp.json → Pi (codemode)
+                                      └── McpProxy → Nango MCP server
+```
+
+1. The Nango side lives in `lib/connectors/nango_client.dart`: connections,
+   catalog, integration tools, connection tokens, agent sessions and connect
+   sessions.
+2. `AgentMcp` in `lib/connectors/agent_mcp.dart` mints one session per
+   connection, ranks and pins at most 25 tools, probes the URL, starts an
+   `McpProxy`, and writes `mcp.json`. A server that fails the probe is omitted
+   rather than written and failing at turn time.
+3. The guest entry is `exposure: codemode`, because `codemode.mode` is
+   `only`. `direct` would declare tools the mode then hides.
+4. `McpProxy` in `lib/connectors/mcp_proxy.dart` is the loopback reverse proxy;
+   it adds the session token and makes the upstream call.
+5. The UI is `lib/screens/connectors_screen.dart` and
+   `catalog_screen.dart`. The Nango key is Keystore-only; the guest never gets
+   it or a session token.
+6. Tests: `test/nango_client_test.dart`, `test/agent_mcp_test.dart`,
+   `test/mcp_proxy_test.dart`, `test/connector_settings_test.dart` and the screen
+   test.
+
+The full connector contract, including the four Nango API quirks, is in
+[Connectors and MCP](connectors.md).
+
+### A store schema change (there are no migrations)
+
+There is no migration framework, no codegen and no backend. The stores are JSON
+files in the app support directory, written atomically with a temp file and a
+rename. `load()` treats a corrupt or missing file as empty/defaults rather than
+refusing to start.
+
+When a store shape changes:
+
+- Add fields in a way an older file can omit. Read with a default, and do not
+  require the new key.
+- If a key is renamed, read the old key first and write the new one on the next
+  save. Do not drop the old value silently.
+- Keep parsed values validated: an unknown enum value falls back to the default,
+  as `ProactiveStore` and `SkillStore` already do.
+- Bump the store's `revision` when the change must reach the guest; Chat
+  restarts Pi before the next turn when a revision moves.
+- Add a test that loads the old JSON shape and asserts the new behaviour. Old
+  files live in phones; that test is the migration.
+
+### Where the tests go
+
+| Change | Test file |
+|---|---|
+| Shell, tabs, drawer, a screen | `test/app_test.dart` or `test/<screen>_test.dart` |
+| Harness, RPC, allowlist | `test/rpc_harness_test.dart`, `test/harness_factory_test.dart` |
+| Runtime paths, installer, DNS | `test/runtime_layout_test.dart`, `test/runtime_dns_test.dart` |
+| Proxies | `test/provider_proxy_test.dart`, `test/credential_proxy_test.dart`, `test/mcp_proxy_test.dart`, `test/github_proxy_test.dart` |
+| A store or guest context | `test/<store>_test.dart`, `test/pi_context_test.dart` |
+| Home/A2UI | `test/home_controller_test.dart`, `test/pocket_catalog_test.dart`, `test/home_preview_test.dart` |
+| Proactive | `test/proactive_test.dart` |
+| Updates | `test/updater_test.dart`, `test/release_notes_test.dart` |
+
+## Agent docs
+
+The same handbook has two readers: a person on GitHub Pages and Chief inside the
+guest.
+
+```text
+site/*.md ──► GitHub Pages (Docsify)
+    │
+    └── tool/build_agent_docs.sh ──► assets/agent_docs.md
+                                            │
+                                            └── buildHarness copies it to
+                                                /workspace/.pocket/docs.md
+                                                    │
+                                                    └── pocket-docs.ts → read_docs
+```
+
+- `site/` is a Docsify site: `index.html`, `_sidebar.md`, `README.md`,
+  chapter files and `.nojekyll`. It is hosted at
+  `https://pocket-assistant.github.io/pocket-assistant/`.
+- `.github/workflows/pages.yml` deploys `site/` to GitHub Pages on a push to
+  `main` that touches `site/**`.
+- `tool/build_agent_docs.sh` concatenates `README.md` and the eight chapters
+  in a fixed order into `assets/agent_docs.md`, the agent's bundled copy.
+  `buildHarness` copies it into the workspace before Pi starts, and
+  `pocket-docs.ts` registers `read_docs`. `read_docs` lists `#`/`##`/`###` headings, returns one section
+  by topic, or the whole book with `all`.
+- `read_docs` is in the `--tools` allowlist in `buildPiArgs`. A new chapter that
+  the agent should be able to read must be added to the bundled copy as well as
+  to `site/`.
+
+When adding a chapter:
+
+1. Add `site/<chapter>.md` with one H1 and stable H2/H3 headings. `read_docs`
+   matches the headings, so renaming one changes what the agent can find.
+2. Add it to `site/_sidebar.md` and the "Start here" table in `site/README.md`.
+3. Run `bash tool/build_agent_docs.sh` so `assets/agent_docs.md` includes it
+   for the guest.
+4. Keep secrets, tokens, keystore paths and private machine paths out of both
+   copies. The guest can read the bundled copy.
+
+## Where to go next
+
+- [Harness, runtime and security](harness.md) for the process, the rootfs and
+  the proxies.
+- [Home and A2UI](home.md) for the catalog and the board.
+- [Proactive Chief](proactive.md) for the day loop.
+- [Connectors and MCP](connectors.md) for Nango and the MCP proxies.
+- [Releases and updates](releases.md) for the signed build and the updater.
+- [Troubleshooting](troubleshooting.md) when the build works and the phone does
+  not.

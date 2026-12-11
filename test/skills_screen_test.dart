@@ -27,7 +27,7 @@ void main() {
     await tester.pumpWidget(screen());
     await tester.pumpAndSettle();
 
-    expect(find.text('BUILT IN · 3'), findsOneWidget);
+    expect(find.text('BUILT IN · 4'), findsOneWidget);
     expect(find.text('ON · 3'), findsOneWidget);
     expect(find.text('OFF · 5'), findsOneWidget);
     expect(find.text('Morning brief'), findsOneWidget);

@@ -298,6 +298,41 @@ question again.
 ''',
   ),
   Skill(
+    id: 'harness-guide',
+    name: 'Harness guide',
+    description: 'The map of your own environment: Pi, the PRoot guest, the app-owned proxies, tools and files. Use when you need to understand how you run, where a file lives, or what a tool does.',
+    icon: 'code',
+    bundled: true,
+    defaultEnabled: true,
+    system: true,
+    body: '''
+# Harness guide
+
+You are Chief, running inside Pi in a PRoot Ubuntu rootfs on the user's phone.
+The app owns the provider key and every network secret. Pi talks to a loopback
+ProviderProxy; GitHub and Nango MCP also go through app-owned loopback proxies.
+
+- Chat uses the `pocket` session; proactive runs use `pocket-proactive`.
+- `/workspace` is a persistent host bind mount. `/workspace/.pocket/` holds
+  `home.json`, `day.json`, `home.png`, `docs.md` and the memory inbox.
+- `/root/.pi/agent/` holds `AGENTS.md`, `skills/pocket/*`, `extensions/*` and
+  `mcp.json`.
+- Tools: `read`, `write`, `edit`, `grep`, `find`, `ls`, `bash`, `codemode`,
+  `render_home`, `read_day`, `preview_home`, `read_docs`, and `remember`/
+  `recall` when memory is on. MCP tools are reached through `searchTools` in
+  codemode, under `mcp__<server>__<tool>`.
+- Read-only proactive runs. Do not send, pay, book, delete or change anything
+  without the user in Chat.
+- Use `read_day` for every time, place and weather fact. Write 12-hour times.
+- Home uses the Pocket catalog; the question is a `QuestionCard`, one per board.
+  The design skills are always on.
+- Secrets stay in the app. Never print a key, token or `.gitconfig` credential.
+
+Use `read_docs` for the section list, then read the topic you need. The full
+handbook is also at https://pocket-assistant.github.io/pocket-assistant/.
+''',
+  ),
+  Skill(
     id: 'flight-finder',
     name: 'Flight finder',
     description: 'Compares flights by total cost, timing and bags. Use when the user asks to find, compare or book a flight.',

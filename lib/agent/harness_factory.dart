@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../memory/memory_store.dart';
@@ -91,7 +94,7 @@ List<String> buildPiArgs(
     // --tools is an allowlist. An extension tool that is not named here is
     // registered but disabled, so remember only appears when memory is on.
     '--tools',
-    'read,bash,edit,write,grep,find,ls,codemode,render_home,read_day,preview_home${memoryTool ? ',remember,recall' : ''}',
+    'read,bash,edit,write,grep,find,ls,codemode,render_home,read_day,preview_home,read_docs${memoryTool ? ',remember,recall' : ''}',
     '--provider', settings.providerId,
   ];
   if (settings.model.isNotEmpty) args.addAll(['--model', settings.model]);
@@ -137,6 +140,16 @@ Future<HarnessChoice> buildHarness(
 
     // The Home extension is written even when memory or skills are absent.
     PiContextWriter(layout).write(memory: memory, skills: skills);
+    // The guest gets the same handbook that is hosted on GitHub Pages; the
+    // read_docs tool reads it without depending on guest DNS.
+    try {
+      final docs = await rootBundle.loadString('assets/agent_docs.md');
+      final docsFile = File('${layout.workspace}/.pocket/docs.md');
+      await docsFile.parent.create(recursive: true);
+      await docsFile.writeAsString(docs);
+    } catch (e) {
+      debugPrint('docs: could not copy handbook: $e');
+    }
 
     // The git/gh proxy must be listening before Pi starts: the generated
     // .gitconfig and GH_HOST point at its ports.

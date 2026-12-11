@@ -3,7 +3,7 @@
 Pocket Assistant: a Flutter app that runs an on-device agent (Pi) inside a PRoot Ubuntu rootfs. Android only; the iOS project is kept in-tree but not built.
 
 ## Read first
-- `docs/ARCHITECTURE.md` for the decisions and the open questions.
+- `docs/ARCHITECTURE.md` for the decisions and the open questions; `site/` for the Docsify handbook hosted at <https://pocket-assistant.github.io/pocket-assistant/>.
 - `README.md`'s "Status: scaffold" line is stale: the real Pi path exists now. Trust the code and CI over that line.
 - `runtime/README.md` and `tool/*.sh` before touching the runtime.
 
@@ -26,6 +26,7 @@ Elsewhere: install Flutter 3.47.2 stable and SDK platform 37. The SDK package is
 - Single file: `flutter test test/rpc_harness_test.dart`
 - Single test: `flutter test --plain-name "two consecutive turns"`
 - `flutter build apk --debug`
+- `bash tool/build_agent_docs.sh` after editing `site/` — regenerates the bundled handbook in `assets/agent_docs.md`.
 
 ## The runtime payload is the trap
 `android/app/src/main/jniLibs/` and `android/app/src/main/assets/runtime/` are gitignored (~150 MB). A plain `flutter build apk` produces an installable app that launches, but Chat silently uses `FakeHarness` ("runtime not installed"). To build a functional APK:
@@ -52,7 +53,8 @@ Do not remove these, they were each a device failure:
 - `lib/update/` + `UpdateChannel.kt`: the GitHub Releases updater. It checks `version.json` on launch/resume, downloads the fixed-name APK, verifies its SHA-256, and hands it to the system installer. Releases must carry `version.json` and `pocket-assistant.apk` (see `tool/release_assets.sh`). `.github/workflows/release-build.yml` builds the same signed APK on the runner from the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` repository secrets, then attaches both assets; `.github/workflows/release-assets.yml` is the older URL-based alternative.
 - `lib/settings/app_settings.dart`: provider/model/key. The key lives only in `flutter_secure_storage`; `provider.json` stores no secret. OpenCode Go models are fetched live from `baseUrl`; built-in providers use hardcoded model IDs.
 - `lib/connectors/agent_mcp.dart`: mints Nango MCP sessions and writes `mcp.json`. Write it before Pi starts, only when the content changes; Chat listens to `ConnectorSettings` and restarts once after a connector change. Relative `mcp_url`s are resolved against Nango and a server that fails a reachability probe is omitted. Each server is fronted by a loopback `McpProxy`; the guest gets a localhost URL, never the Nango session token, and the proxy makes the upstream call.
-- `lib/a2ui/`: `pocket_catalog.dart` is the only Home catalog (semantic components mapped to `Pd`); `home_controller.dart` polls `workspace/.pocket/home.json`, bounds it and pins the surface/catalog ids; `surface_host.dart` applies the envelopes; `home_preview.dart` renders an always-painted copy behind the tab stack and captures it to `workspace/.pocket/home.png`, so previews stay fresh while Chat is open. `render_home`, `read_day` and `preview_home` are always in Pi's allowlist, and `PiContextWriter` writes `pocket-home.ts`, `pocket-day.ts` and `pocket-preview.ts` on every build.
+- `lib/a2ui/`: `pocket_catalog.dart` is the only Home catalog (semantic components mapped to `Pd`); `home_controller.dart` polls `workspace/.pocket/home.json`, bounds it and pins the surface/catalog ids; `surface_host.dart` applies the envelopes; `home_preview.dart` renders an always-painted copy behind the tab stack and captures it to `workspace/.pocket/home.png`, so previews stay fresh while Chat is open. `render_home`, `read_day`, `preview_home` and `read_docs` are always in Pi's allowlist, and `PiContextWriter` writes `pocket-home.ts`, `pocket-day.ts`, `pocket-preview.ts` and `pocket-docs.ts` on every build.
+- `site/` is the Docsify handbook; `.github/workflows/pages.yml` deploys it to GitHub Pages. `tool/build_agent_docs.sh` concatenates it to `assets/agent_docs.md`; `buildHarness` copies that to `workspace/.pocket/docs.md`, and `pocket-docs.ts` exposes `read_docs`.
 - `lib/proactive/`: `ProactiveStore` (cap, quiet hours, cooldown, seen signals), `day_context.dart` (device calendar, Open-Meteo weather, prompt, `workspace/.pocket/day.json` snapshot), `proactive_runner.dart` (separate `pocket-proactive` Pi session), `proactive_controller.dart` (signals, run, Home reload). Chat writes the same snapshot before a turn, and the `pocket-day.ts` extension exposes `read_day` so Chat can answer from it. A 2-hour stale signal refreshes a quiet board. Foreground only: launch, resume, 15-minute tick. Read-only.
 - Home reloads when its tab is selected and shows a composing state while a proactive run is in flight, so a Chat-written board is visible on return.
 - Built-in design skills (`home-layout`, `home-design`, `home-question`) are `Skill.system`: always written, no switch in the Skills UI. `lib/update/release_notes.dart` fetches the GitHub release body once per installed version and `changelog_dialog.dart` shows it after launch.
