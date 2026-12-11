@@ -6,6 +6,7 @@ import '../runtime/proot_runtime.dart';
 import '../runtime/runtime_dns.dart';
 import '../runtime/runtime_installer.dart';
 import '../runtime/runtime_layout.dart';
+import 'apt_proxy.dart';
 import 'connector_settings.dart';
 import 'nango_client.dart';
 
@@ -55,33 +56,55 @@ class GitHubAccess {
 
     if (installed(layout)) return;
 
-    onProgress?.call('Updating package lists…');
-    await _run(runtime, [
-      '/usr/bin/apt-get',
-      '-o',
-      'APT::Sandbox::User=root',
-      'update',
-    ]);
+    final proxy = AptProxy();
+    await proxy.start();
+    final aptConfig = File('${layout.rootfs}/etc/apt/apt.conf.d/99pocket-proxy');
+    aptConfig.parent.createSync(recursive: true);
+    aptConfig.writeAsStringSync('Acquire::http::Proxy "http://${proxy.host}";\n');
 
-    onProgress?.call('Installing git, gh and certificates…');
-    await _run(runtime, [
-      '/usr/bin/apt-get',
-      '-o',
-      'APT::Sandbox::User=root',
-      'install',
-      '-y',
-      '--no-install-recommends',
-      'gh',
-      'git',
-      'ca-certificates',
-    ]);
+    var updateLog = '';
+    try {
+      onProgress?.call('Updating package lists…');
+      updateLog = await _run(runtime, [
+        '/usr/bin/apt-get',
+        '-o',
+        'APT::Sandbox::User=root',
+        'update',
+      ]);
 
-    if (!installed(layout)) {
-      throw StateError('apt finished but git or gh is still missing.');
+      final lists = Directory('${layout.rootfs}/var/lib/apt/lists');
+      final downloaded = lists.existsSync() && lists.listSync().isNotEmpty;
+      if (!downloaded) {
+        throw StateError(
+          'The sandbox could not download the Ubuntu package lists.\n$updateLog',
+        );
+      }
+
+      onProgress?.call('Installing git, gh and certificates…');
+      await _run(runtime, [
+        '/usr/bin/apt-get',
+        '-o',
+        'APT::Sandbox::User=root',
+        'install',
+        '-y',
+        '--no-install-recommends',
+        'gh',
+        'git',
+        'ca-certificates',
+      ]);
+
+      if (!installed(layout)) {
+        throw StateError('apt finished but git or gh is still missing.');
+      }
+    } catch (e) {
+      throw StateError('$e${updateLog.isEmpty ? '' : '\n\napt update output:\n$updateLog'}');
+    } finally {
+      if (aptConfig.existsSync()) aptConfig.deleteSync();
+      await proxy.stop();
     }
   }
 
-  static Future<void> _run(ProotRuntime runtime, List<String> args) async {
+  static Future<String> _run(ProotRuntime runtime, List<String> args) async {
     final process = await Process.start(
       runtime.layout.proot,
       runtime.wrap(args),
@@ -110,10 +133,11 @@ class GitHubAccess {
       throw StateError('Package installation timed out.');
     }
 
+    final text = output.toString().trim();
     if (code != 0) {
-      final text = output.toString().trim();
-      final tail = text.length > 800 ? text.substring(text.length - 800) : text;
+      final tail = text.length > 1200 ? text.substring(text.length - 1200) : text;
       throw StateError('apt-get failed ($code): $tail');
     }
+    return text;
   }
 }
