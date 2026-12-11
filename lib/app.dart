@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import 'screens/chat_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/tasks_screen.dart';
 import 'connectors/connector_settings.dart';
+import 'connectors/github_access.dart';
 import 'settings/app_settings.dart';
 import 'skills/skill_store.dart';
 import 'theme/tokens.dart';
@@ -101,6 +103,9 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
         _memory = memory;
         _skills = skills;
       });
+      // The binaries are harmless without the opt-in; pre-installing them in the
+      // background is what makes the switch instant later.
+      unawaited(GitHubAccess.warm(connectors));
     }
   }
 

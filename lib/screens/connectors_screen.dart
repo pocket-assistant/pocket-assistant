@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../agent/harness_factory.dart';
@@ -54,6 +56,9 @@ class _ConnectorsScreenState extends State<ConnectorsScreen> {
     try {
       final list = await client.connections();
       if (mounted) setState(() => _connections = list);
+      if (list.any((connection) => connection.integration == 'github')) {
+        unawaited(GitHubAccess.warm(widget.settings));
+      }
     } on NangoException catch (e) {
       if (mounted) setState(() => _listError = e.message);
     } catch (e) {
@@ -279,7 +284,7 @@ class _ConnectorsScreenState extends State<ConnectorsScreen> {
     try {
       await GitHubAccess.verifyToken(widget.settings);
       final layout = await currentRuntimeLayout();
-      await GitHubAccess.install(layout);
+      await GitHubAccess.ensureInstalled(layout, settings: widget.settings);
       widget.settings.setGitAccess(true);
       navigator.pop();
       if (mounted) setState(() {});

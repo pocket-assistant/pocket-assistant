@@ -63,6 +63,10 @@ class ConnectorSettings extends ChangeNotifier {
   /// app; the proxy only gives the guest a per-launch token.
   bool gitAccess = false;
 
+  /// Bumped when the background install finishes, so Chat rebuilds the harness
+  /// and starts the proxy without another settings change.
+  int gitRevision = 0;
+
   /// A stable id for this install. Nango needs an end user on every connection,
   /// and 'this phone' is the only identity the app honestly has today.
   String installId = '';
@@ -153,6 +157,11 @@ class ConnectorSettings extends ChangeNotifier {
     keyLast4 = trimmedKey.length <= 4 ? trimmedKey : trimmedKey.substring(trimmedKey.length - 4);
     hasKey = true;
     _save();
+    notifyListeners();
+  }
+
+  void markGitReady() {
+    gitRevision++;
     notifyListeners();
   }
 

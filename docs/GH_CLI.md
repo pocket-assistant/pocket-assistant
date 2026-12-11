@@ -126,3 +126,18 @@ proxy lifecycle are shared.
 2. Do we log every clone/push/API call app-side for audit? Recommended yes.
 3. Do we need `gh release upload` in v1, or defer it until the upload URL
    mapping is proven?
+
+## Pre-install and speed
+
+The tools are installed in the background, not when the switch is flipped. As
+soon as the app has a GitHub connection and a ready runtime, it downloads the
+Ubuntu packages through the app-side apt proxy and unpacks their data with
+`tar --hard-dereference`. Flipping the switch is then a file check plus the
+Nango token check, well under ten seconds.
+
+dpkg itself cannot unpack on Android: it creates backup hardlinks, and `link()`
+inside app data is denied. The installer therefore downloads the debs with apt
+and extracts their data directly; maintainer scripts are skipped, `ldconfig`
+and `update-ca-certificates` are run by hand. This is the `shortcut:` in
+`github_access.dart`; a prebuilt rootfs is the upgrade if apt is ever needed
+for more than git and gh.

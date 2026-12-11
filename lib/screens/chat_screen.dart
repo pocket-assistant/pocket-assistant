@@ -111,9 +111,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<String> _harnessSignature() async {
     final ready = await runtimeInstalled();
     final settings = widget.settings;
+    final gitAccess = widget.connectors?.gitAccess ?? false;
     return '${settings.providerId}|${settings.model}|${settings.hasKey}|$ready'
         '|${widget.memory?.revision ?? 0}|${widget.skills?.revision ?? 0}'
-        '|${widget.connectors?.gitAccess ?? false}';
+        '|$gitAccess'
+        '|${gitAccess ? (widget.connectors?.gitRevision ?? 0) : 0}';
   }
 
   Future<void> _start({int? token, String? signature}) async {
