@@ -107,7 +107,11 @@ void main() {
     );
     await settings.load();
 
-    final written = await AgentMcp(settings: settings, layout: layout).write();
+    final written = await AgentMcp(
+      settings: settings,
+      layout: layout,
+      probe: (_, _) async => true,
+    ).write();
     expect(written, 3);
 
     final config = jsonDecode(File('${data.path}/rootfs/root/.pi/agent/mcp.json').readAsStringSync()) as Map;
@@ -125,7 +129,11 @@ void main() {
     );
     await settings.load();
 
-    await AgentMcp(settings: settings, layout: layout).write();
+    await AgentMcp(
+      settings: settings,
+      layout: layout,
+      probe: (_, _) async => true,
+    ).write();
     final config = jsonDecode(File('${data.path}/rootfs/root/.pi/agent/mcp.json').readAsStringSync()) as Map;
     final servers = config['mcpServers'] as Map;
     expect(servers.keys, hasLength(3));
@@ -140,12 +148,48 @@ void main() {
       clientFactory: (baseUrl, apiKey) => api,
     );
     await settings.load();
-    final mcp = AgentMcp(settings: settings, layout: layout);
+    final mcp = AgentMcp(
+      settings: settings,
+      layout: layout,
+      probe: (_, _) async => true,
+    );
 
     await mcp.write();
     api.expiry = DateTime.now().add(const Duration(minutes: 60));
 
     expect(await mcp.refreshIfNeeded(), isTrue);
     expect(await mcp.refreshIfNeeded(), isFalse);
+  });
+
+  test('mcp urls are resolved and localhost is refused', () {
+    expect(
+      AgentMcp.normalizeMcpUrl('/mcp', baseUrl: 'https://api.nango.dev'),
+      'https://api.nango.dev/mcp',
+    );
+    expect(
+      AgentMcp.normalizeMcpUrl('https://mcp.nango.dev/x'),
+      'https://mcp.nango.dev/x',
+    );
+    expect(AgentMcp.normalizeMcpUrl('http://localhost:3000/mcp'), isNull);
+    expect(AgentMcp.normalizeMcpUrl('http://127.0.0.1:3000/mcp'), isNull);
+    expect(AgentMcp.normalizeMcpUrl('ftp://example.com/mcp'), isNull);
+  });
+
+  test('an unreachable server is not written to Pi', () async {
+    final settings = ConnectorSettings(
+      dataDir: data,
+      secrets: _MemSecrets('nango-key'),
+      clientFactory: (baseUrl, apiKey) => _FakeApi(),
+    );
+    await settings.load();
+
+    final written = await AgentMcp(
+      settings: settings,
+      layout: layout,
+      probe: (_, _) async => false,
+    ).write();
+
+    expect(written, 0);
+    expect(File('${data.path}/rootfs/root/.pi/agent/mcp.json').existsSync(), isFalse);
   });
 }

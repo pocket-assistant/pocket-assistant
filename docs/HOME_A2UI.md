@@ -36,6 +36,7 @@ pixel size.
 | `Column` / `Row` | children, gap 8/12/16/24, justify, align, weight | flex with the design gap |
 | `List` | children, direction, gap, align | vertical or horizontal flex |
 | `Card` | child, tone surface/sand | 16 radius, hairline, 16 padding, no elevation |
+| `QuestionCard` | question, choices, primary, dismiss, label, pill | the white asking card, kicker, pill and action row |
 | `Text` | text, variant display/title/heading/body/label/caption, tone ink/muted/faint | Inter scale; label is uppercase 9.5 |
 | `Pill` | text, tone accent/neutral/green | 9.5 uppercase, accentSoft or liveSoft |
 | `Choice` | title, subtitle, value, selected, action | radio row, accent selected |

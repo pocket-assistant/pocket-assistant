@@ -98,6 +98,10 @@ Only these exist. Never set a colour, font, radius, pixel size or raw style.
   `justify` start|center|end|spaceBetween|spaceAround|spaceEvenly,
   `align` start|center|end|stretch, optional `weight`.
 - `Card` — `child`, `tone` surface|sand. One subject per card. Do not nest cards.
+- `QuestionCard` — `question`, `choices` (Choice ids), `primary` (a Button id),
+  `dismiss` (a Button id), optional `label`, `pill`. It supplies the white card,
+  the "Chief is asking" kicker, the needs-you pill and the action row. Use it for
+  the one question; never hand-build that card from a Card and Column.
 - `Text` — `text`, `variant` display|title|heading|body|label|caption,
   `tone` ink|muted|faint. `display` is for one large number; `title` is a
   question or headline; `label` is small uppercase.
@@ -116,13 +120,16 @@ Every action that should reach Chat carries the exact message in
 2. A `Card` `tone` sand for weather when known: temperature, summary, high and
    rain chance.
 3. The next one or two calendar items with time and place, in one `Card`.
-4. At most one question card: a `label` "CHIEF IS ASKING", a `title` question,
-   two or three `Choice` rows, a primary `Button`, and a borderless "Not now"
-   button with `dismiss_home`.
+4. At most one `QuestionCard`: a `question`, two or three `Choice` rows, a
+   primary `Button`, and a borderless "Not now" button with `dismiss_home`.
+   The component renders the white card, kicker and pill; do not build it by hand.
+
+Write times as 9:30 AM, never 09:30 or 18:00. Use 12-hour time everywhere,
+including card copy and choice titles.
 
 A good question is specific and answerable in one tap:
-"The 9:30 with Dana overlaps the school run. Move it, ask Dana for 10:30, or skip
-the run?" It is never "How can I help today?".
+"The 9:30 AM with Dana overlaps the school run. Move it, ask Dana for 10:30 AM,
+or skip the run?" It is never "How can I help today?".
 
 If the user says Home is wrong or asks to refresh it, call `read_day` first,
 then `render_home` with the current board. Do not reuse the old times.
@@ -136,23 +143,19 @@ person, price or forecast.
 [
   {"version":"1.0","createSurface":{"surfaceId":"home","catalogId":"https://pocketassistant.app/a2ui/home.json"}},
   {"version":"1.0","updateComponents":{"surfaceId":"home","components":[
-    {"id":"root","component":"Column","gap":"12","children":["date","weather","ask"]},
+    {"id":"root","component":"Column","gap":"16","children":["date","weather","ask"]},
     {"id":"date","component":"Text","variant":"caption","tone":"muted","text":"Friday, 11 December"},
     {"id":"weather","component":"Card","tone":"sand","child":"weatherCol"},
-    {"id":"weatherCol","component":"Column","gap":"8","children":["weatherTop","weatherLine"]},
+    {"id":"weatherCol","component":"Column","gap":"8","children":["place","weatherTop","weatherLine"]},
+    {"id":"place","component":"Text","variant":"caption","tone":"muted","text":"Austin, Texas"},
     {"id":"weatherTop","component":"Row","justify":"spaceBetween","align":"center","children":["temp","pill"]},
-    {"id":"temp","component":"Text","variant":"display","text":"4°"},
-    {"id":"pill","component":"Pill","tone":"accent","text":"rain 60%"},
-    {"id":"weatherLine","component":"Text","variant":"body","tone":"muted","text":"Overcast · high 7° · low 2°"},
-    {"id":"ask","component":"Card","tone":"surface","child":"askCol"},
-    {"id":"askCol","component":"Column","gap":"12","children":["label","q","choices","actions"]},
-    {"id":"label","component":"Text","variant":"label","tone":"muted","text":"Chief is asking"},
-    {"id":"q","component":"Text","variant":"title","text":"The 9:30 with Dana overlaps the school run."},
-    {"id":"choices","component":"Column","gap":"8","children":["a","b"]},
-    {"id":"a","component":"Choice","title":"Move it to 10:30","value":"move","action":{"event":{"name":"choose","context":{"prompt":"Move the 9:30 with Dana to 10:30."}}}},
-    {"id":"b","component":"Choice","title":"Keep it and skip the run","value":"keep","action":{"event":{"name":"choose","context":{"prompt":"Keep the 9:30 with Dana; I will skip the run."}}}},
-    {"id":"actions","component":"Row","gap":"8","children":["go","later"]},
-    {"id":"go","component":"Button","variant":"primary","action":{"event":{"name":"choose","context":{"prompt":"Ask Dana if 10:30 works."}}},"child":"goText"},
+    {"id":"temp","component":"Text","variant":"display","text":"43°"},
+    {"id":"pill","component":"Pill","tone":"accent","text":"rain 20%"},
+    {"id":"weatherLine","component":"Text","variant":"body","tone":"muted","text":"Partly cloudy · high 45° · low 38°"},
+    {"id":"ask","component":"QuestionCard","question":"The 9:30 AM with Dana overlaps the school run. Move it to 10:30 AM, or skip the run?","choices":["a","b"],"primary":"go","dismiss":"later"},
+    {"id":"a","component":"Choice","title":"Move it to 10:30 AM","subtitle":"Dana is free then","value":"move","action":{"event":{"name":"choose","context":{"prompt":"Move the 9:30 AM with Dana to 10:30 AM."}}}},
+    {"id":"b","component":"Choice","title":"Keep 9:30 AM and skip the run","subtitle":"The run waits until tomorrow","value":"keep","action":{"event":{"name":"choose","context":{"prompt":"Keep the 9:30 AM with Dana; I will skip the run."}}}},
+    {"id":"go","component":"Button","variant":"primary","action":{"event":{"name":"choose","context":{"prompt":"Ask Dana if 10:30 AM works."}}},"child":"goText"},
     {"id":"goText","component":"Text","variant":"body","tone":"ink","text":"Ask Dana"},
     {"id":"later","component":"Button","variant":"borderless","action":{"event":{"name":"dismiss_home"}},"child":"laterText"},
     {"id":"laterText","component":"Text","variant":"body","tone":"ink","text":"Not now"}
@@ -226,6 +229,7 @@ Home is a quiet page, not a dashboard. One idea should read at a glance.
 ## Copy
 
 - Keep a card under about 40 words. Prefer nouns and times to adjectives.
+- Write times as 9:30 AM, never 09:30 or 18:00. Use 12-hour time in every card.
 - Use the read_day snapshot for every time, name and place. Never invent one.
 - Write like a person: "Dana moved the review to 2." not "Calendar event updated".
 ''',
@@ -254,12 +258,15 @@ you cannot ground in the read_day snapshot.
 
 ## The card
 
-- `label`: "Chief is asking".
-- `title`: the decision, in one sentence. Put the trade-off in the title, not in
-  the choices.
-- Two or three `Choice` rows. Titles start with the action: "Move it to 10:30",
-  "Keep 9:30", "Skip the run".
+Use `QuestionCard`: it supplies the white card, the "Chief is asking" kicker,
+the needs-you pill and the action row. Do not build that card by hand.
+
+- `question`: the decision, in one sentence. Put the trade-off in the question,
+  not in the choices.
+- Two or three `Choice` rows. Titles start with the action: "Move it to
+  10:30 AM", "Keep 9:30 AM", "Skip the run".
 - Subtitles carry the consequence: who is free, when it ends, what it costs.
+- Write times as 9:30 AM, never 09:30 or 18:00.
 - One primary `Button` for the recommended action. One borderless "Not now".
 - Every action is `{"event":{"name":"choose","context":{"prompt":"..."}}}`.
   The prompt is the exact message Chat should receive, in the user's voice.
@@ -267,12 +274,12 @@ you cannot ground in the read_day snapshot.
 
 ## Examples
 
-Good: "The 9:30 with Dana overlaps the school run. Move it to 10:30, keep it and
-skip the run, or ask Dana for another time?"
+Good: "The 9:30 AM with Dana overlaps the school run. Move it to 10:30 AM, keep
+it and skip the run, or ask Dana for another time?"
 
 Bad: "How can I help with your day?"
 
-Good: "Rain starts at 3. Move the walk to 1, or take the car?"
+Good: "Rain starts at 3 PM. Move the walk to 1 PM, or take the car?"
 
 Bad: "What would you like to do today?"
 

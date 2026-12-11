@@ -49,6 +49,70 @@ void main() {
     expect(find.text('6:40 PM · nonstop'), findsOneWidget);
   });
 
+  testWidgets('QuestionCard supplies the card, kicker, pill and actions', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(),
+      home: Scaffold(
+        body: SurfaceHost(
+          surfaceId: 'home',
+          messages: [
+            {
+              'version': '1.0',
+              'createSurface': {'surfaceId': 'home', 'catalogId': pocketCatalogId},
+            },
+            {
+              'version': '1.0',
+              'updateComponents': {
+                'surfaceId': 'home',
+                'components': [
+                  {'id': 'root', 'component': 'Column', 'children': ['ask']},
+                  {
+                    'id': 'ask',
+                    'component': 'QuestionCard',
+                    'question': 'Move the 9:30 AM with Dana?',
+                    'choices': ['a'],
+                    'primary': 'go',
+                    'dismiss': 'later',
+                  },
+                  {
+                    'id': 'a',
+                    'component': 'Choice',
+                    'title': 'Move it to 10:30 AM',
+                    'value': 'move',
+                  },
+                  {
+                    'id': 'go',
+                    'component': 'Button',
+                    'variant': 'primary',
+                    'action': {'event': {'name': 'choose'}},
+                    'child': 'goText',
+                  },
+                  {'id': 'goText', 'component': 'Text', 'text': 'Ask Dana'},
+                  {
+                    'id': 'later',
+                    'component': 'Button',
+                    'variant': 'borderless',
+                    'action': {'event': {'name': 'dismiss_home'}},
+                    'child': 'laterText',
+                  },
+                  {'id': 'laterText', 'component': 'Text', 'text': 'Not now'},
+                ],
+              },
+            },
+          ],
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('CHIEF IS ASKING'), findsOneWidget);
+    expect(find.text('NEEDS YOU'), findsOneWidget);
+    expect(find.text('Move the 9:30 AM with Dana?'), findsOneWidget);
+    expect(find.text('Move it to 10:30 AM'), findsOneWidget);
+    expect(find.text('Ask Dana'), findsOneWidget);
+    expect(find.text('Not now'), findsOneWidget);
+  });
+
   testWidgets('a Home button reaches the action bridge with its prompt', (tester) async {
     A2uiRendererAction? seen;
     await tester.pumpWidget(MaterialApp(

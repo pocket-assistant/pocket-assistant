@@ -64,7 +64,7 @@ void main() {
 
     expect(prompt, contains('render_home'));
     expect(prompt, contains('Dana sync'));
-    expect(prompt, contains('10:00–10:30'));
+    expect(prompt, contains('10:00 AM–10:30 AM'));
     expect(prompt, contains('Austin'));
     expect(prompt, contains('partly cloudy'));
     expect(prompt, contains('NOTHING'));

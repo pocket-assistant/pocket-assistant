@@ -365,10 +365,12 @@ String buildProactivePrompt(DayContext context) {
     ..writeln()
     ..writeln('Rules:')
     ..writeln('- A question must be specific, grounded in the observations, and answerable in one tap.')
+    ..writeln('- Use QuestionCard for the question; it supplies the card, kicker, pill and actions.')
     ..writeln('- Use two or three Choice rows and a primary Button. Every action is')
     ..writeln('  {"event":{"name":"choose","context":{"prompt":"..."}}} with the exact message to send to Chat.')
     ..writeln('  Add a borderless "Not now" button with {"event":{"name":"dismiss_home"}}.')
     ..writeln('- Never invent an event, person, time, price or forecast.')
+    ..writeln('- Write times as 9:30 AM, never 09:30 or 18:00. Use 12-hour time everywhere.')
     ..writeln('- This run is read-only. Do not send, pay, delete, book or change anything.')
     ..writeln('- If nothing is worth putting on Home, do not call render_home. Reply exactly NOTHING.');
   return buffer.toString();
@@ -377,8 +379,12 @@ String buildProactivePrompt(DayContext context) {
 String formatDayLong(DateTime time) =>
     '${_weekdays[time.weekday - 1]}, ${time.day} ${_months[time.month - 1]} ${time.year}';
 
-String formatClock(DateTime time) =>
-    '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+String formatClock(DateTime time) {
+  final hour = time.hour % 12 == 0 ? 12 : time.hour % 12;
+  final minute = time.minute.toString().padLeft(2, '0');
+  final suffix = time.hour < 12 ? 'AM' : 'PM';
+  return '$hour:$minute $suffix';
+}
 
 String weatherSummary(int code) {
   if (code == 0) return 'clear';

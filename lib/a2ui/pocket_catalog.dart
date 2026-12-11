@@ -43,6 +43,7 @@ CatalogImplementation pocketCatalog() {
       _row,
       _list,
       _card,
+      _questionCard,
       _text,
       _pill,
       _choice,
@@ -67,6 +68,9 @@ per subject, separated by the Column's gap. Do not nest cards.
 - Text: display (large number), title (question), heading, body, label
   (uppercase small), caption; tone ink, muted or faint.
 - Pill: text, tone accent, neutral or green. Use for status, not for headings.
+- QuestionCard: question, choices, primary, dismiss, optional label and pill.
+  It supplies the white card, "Chief is asking" kicker, pill and action row. Use
+  it instead of hand-building the question from a Card and Column.
 - Choice: title, subtitle, value, selected, action. One choice row per option.
 - Button: primary or borderless, child, action.
 - Icon: a fixed name. Image: an https URL, otherwise omit it.
@@ -211,19 +215,90 @@ final _pill = ComponentImplementation(
     },
     required: ['text'],
   ),
+  builder: (context, node, props, buildChild) =>
+      _pillBox(props.string('text') ?? '', props.string('tone') ?? 'neutral'),
+);
+
+Widget _pillBox(String text, String tone) {
+  final (background, foreground) = switch (tone) {
+    'accent' => (Pd.accentSoft, Pd.accentInk),
+    'green' => (Pd.liveSoft, Pd.liveGreen),
+    _ => (Pd.sand, Pd.muted),
+  };
+  return Container(
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+    decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(999)),
+    child: Text(
+      text.toUpperCase(),
+      style: TextStyle(fontSize: 9, letterSpacing: .7, fontWeight: FontWeight.w500, color: foreground),
+    ),
+  );
+}
+
+final _questionCard = ComponentImplementation(
+  name: 'QuestionCard',
+  schema: _object(
+    name: 'QuestionCard',
+    properties: {
+      'question': _ref('DynamicString'),
+      'choices': _ref('ChildList'),
+      'primary': _ref('Child'),
+      'dismiss': _ref('Child'),
+      'label': _ref('DynamicString'),
+      'pill': _ref('DynamicString'),
+      'weight': _weight(),
+    },
+    required: ['question', 'choices', 'primary', 'dismiss'],
+  ),
   builder: (context, node, props, buildChild) {
-    final tone = props.string('tone') ?? 'neutral';
-    final (background, foreground) = switch (tone) {
-      'accent' => (Pd.accentSoft, Pd.accentInk),
-      'green' => (Pd.liveSoft, Pd.liveGreen),
-      _ => (Pd.sand, Pd.muted),
-    };
+    final question = props.string('question') ?? '';
+    final label = (props.string('label') ?? 'Chief is asking').toUpperCase();
+    final pill = props.string('pill') ?? 'needs you';
+    final choices = props.children('choices');
+    final primary = props.child('primary');
+    final dismiss = props.child('dismiss');
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-      decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(999)),
-      child: Text(
-        (props.string('text') ?? '').toUpperCase(),
-        style: TextStyle(fontSize: 9, letterSpacing: .7, fontWeight: FontWeight.w500, color: foreground),
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Pd.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Pd.hairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: [
+          Row(
+            children: [
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 9.5,
+                  letterSpacing: .9,
+                  fontWeight: FontWeight.w500,
+                  color: Pd.faint,
+                ),
+              ),
+              const Spacer(),
+              if (pill.isNotEmpty) _pillBox(pill, 'accent'),
+            ],
+          ),
+          Text(question, style: _textStyle('title').copyWith(color: Pd.ink)),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 8,
+            children: [for (final child in choices) buildChild(child)],
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (primary != null) buildChild(primary),
+              if (primary != null && dismiss != null) const SizedBox(width: 8),
+              if (dismiss != null) buildChild(dismiss),
+            ],
+          ),
+        ],
       ),
     );
   },

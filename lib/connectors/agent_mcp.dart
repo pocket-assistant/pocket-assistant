@@ -13,10 +13,16 @@ import 'nango_client.dart';
 /// `github__list_issues`, not `nango_execute`. That needs a session per integration
 /// with its tools pinned, because Nango sessions list nothing by default.
 class AgentMcp {
-  AgentMcp({required this.settings, required this.layout, this.maxToolsPerIntegration = 25});
+  AgentMcp({
+    required this.settings,
+    required this.layout,
+    this.maxToolsPerIntegration = 25,
+    Future<bool> Function(String url, String token)? probe,
+  }) : _probe = probe ?? _reachable;
 
   final ConnectorSettings settings;
   final RuntimeLayout layout;
+  final Future<bool> Function(String url, String token) _probe;
 
   /// Pinned tools are in the model's context from the first token, so an integration
   /// with 120 tools would crowd out the conversation. The cap picks the tools most
@@ -25,6 +31,10 @@ class AgentMcp {
 
   /// The soonest expiry among the sessions written; null until a write happens.
   DateTime? _expiresAt;
+
+  /// Reachability is stable for the life of this harness; do not pay a network
+  /// round trip for every connector on every write.
+  final Map<String, bool> _reachableCache = {};
 
   /// True when the sessions are close enough to expiry that Pi must be restarted:
   /// Pi reads mcp.json once per process, so a fresh file alone changes nothing.
@@ -74,11 +84,19 @@ class AgentMcp {
             connectionId: connection.id,
             pinnedTools: pinned,
           );
-          if (session.mcpUrl.isEmpty || session.sessionToken.isEmpty) continue;
+          final url = normalizeMcpUrl(session.mcpUrl, baseUrl: settings.baseUrl);
+          final reachable = url == null
+              ? false
+              : _reachableCache[url] ?? await _probe(url, session.sessionToken);
+          if (url != null) _reachableCache[url] = reachable;
+          if (url == null || session.sessionToken.isEmpty || !reachable) {
+            debugPrint('agent mcp: $name is not reachable at "${session.mcpUrl}"');
+            continue;
+          }
           final expiry = session.expiresAt;
           if (soonest == null || expiry.isBefore(soonest)) soonest = expiry;
           servers[name] = {
-            'url': session.mcpUrl,
+            'url': url,
             // The session token is short-lived and scoped to this integration; it is
             // written literally because the file already lives inside the guest.
             'headers': {'Authorization': 'Bearer ${session.sessionToken}'},
@@ -110,6 +128,40 @@ class AgentMcp {
       return 0;
     } finally {
       client.close();
+    }
+  }
+
+  /// A relative mcp_url is resolved against Nango; localhost is not reachable
+  /// from the guest, and an empty/invalid URL must never be written to mcp.json.
+  static String? normalizeMcpUrl(String raw, {String? baseUrl}) {
+    final text = raw.trim();
+    if (text.isEmpty) return null;
+    final base = baseUrl == null ? null : Uri.tryParse(baseUrl);
+    final uri = base != null && !text.contains('://') ? base.resolve(text) : Uri.tryParse(text);
+    if (uri == null || uri.host.isEmpty) return null;
+    if (uri.scheme != 'http' && uri.scheme != 'https') return null;
+    final host = uri.host.toLowerCase();
+    if (host == 'localhost' || host == '127.0.0.1' || host == '::1') return null;
+    return uri.toString();
+  }
+
+  /// Any HTTP response means the server is there; a 401/405 is not a reason to
+  /// hide it. A refused socket is: Pi aborts the whole turn on it.
+  static Future<bool> _reachable(String url, String token) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return false;
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+    try {
+      final request = await client.openUrl('GET', uri);
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      final response = await request.close().timeout(const Duration(seconds: 4));
+      await response.drain<void>();
+      return true;
+    } catch (e) {
+      debugPrint('agent mcp: reachability check failed: $e');
+      return false;
+    } finally {
+      client.close(force: true);
     }
   }
 
