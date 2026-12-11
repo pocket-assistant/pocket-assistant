@@ -106,6 +106,9 @@ Only these exist. Never set a colour, font, radius, pixel size or raw style.
   `tone` ink|muted|faint. `display` is for one large number; `title` is a
   question or headline; `label` is small uppercase.
 - `Pill` — `text`, `tone` accent|neutral|green. Status, not headings.
+- `WeatherIcon` — `condition` clear|partly|cloudy|rain|snow|storm|fog, `size`
+  medium|large. Use one large icon in the weather card; it replaces a row of
+  adjectives.
 - `Choice` — `title`, optional `subtitle`, `value`, `selected`, `action`.
   One row per option.
 - `Button` — `child` (a Text), `variant` primary|borderless, `action`.
@@ -123,6 +126,9 @@ Every action that should reach Chat carries the exact message in
 4. At most one `QuestionCard`: a `question`, two or three `Choice` rows, a
    primary `Button`, and a borderless "Not now" button with `dismiss_home`.
    The component renders the white card, kicker and pill; do not build it by hand.
+5. If that leaves fewer than three cards, add one short footer `Card` with a
+   useful action, such as "Plan tomorrow" or "Ask Chief". Do not leave the page
+   as a wall of empty canvas.
 
 Write times as 9:30 AM, never 09:30 or 18:00. Use 12-hour time everywhere,
 including card copy and choice titles.
@@ -148,10 +154,10 @@ person, price or forecast.
     {"id":"weather","component":"Card","tone":"sand","child":"weatherCol"},
     {"id":"weatherCol","component":"Column","gap":"8","children":["place","weatherTop","weatherLine"]},
     {"id":"place","component":"Text","variant":"caption","tone":"muted","text":"Austin, Texas"},
-    {"id":"weatherTop","component":"Row","justify":"spaceBetween","align":"center","children":["temp","pill"]},
+    {"id":"weatherTop","component":"Row","justify":"spaceBetween","align":"center","children":["temp","weatherIcon"]},
     {"id":"temp","component":"Text","variant":"display","text":"43°"},
-    {"id":"pill","component":"Pill","tone":"accent","text":"rain 20%"},
-    {"id":"weatherLine","component":"Text","variant":"body","tone":"muted","text":"Partly cloudy · high 45° · low 38°"},
+    {"id":"weatherIcon","component":"WeatherIcon","condition":"partly","size":"large"},
+    {"id":"weatherLine","component":"Text","variant":"body","tone":"muted","text":"Partly cloudy · high 45° · low 38° · rain 20%"},
     {"id":"ask","component":"QuestionCard","question":"The 9:30 AM with Dana overlaps the school run. Move it to 10:30 AM, or skip the run?","choices":["a","b"],"primary":"go","dismiss":"later"},
     {"id":"a","component":"Choice","title":"Move it to 10:30 AM","subtitle":"Dana is free then","value":"move","action":{"event":{"name":"choose","context":{"prompt":"Move the 9:30 AM with Dana to 10:30 AM."}}}},
     {"id":"b","component":"Choice","title":"Keep 9:30 AM and skip the run","subtitle":"The run waits until tomorrow","value":"keep","action":{"event":{"name":"choose","context":{"prompt":"Keep the 9:30 AM with Dana; I will skip the run."}}}},
@@ -208,9 +214,10 @@ Home is a quiet page, not a dashboard. One idea should read at a glance.
 
 ## Weather card
 
-- A caption for the place, a display number with the degree, one line of
-  conditions, and a short high/low or rain chance.
-- Put the rain or clear state in a Pill, not in another sentence.
+- A caption for the place, a display number with the degree, one large
+  `WeatherIcon` on the right, and one line with conditions, high/low and rain.
+- The icon carries the condition; a Pill is optional and only for a number like
+  rain 20%.
 - No hourly strip, no five-day forecast, no radar description on Home.
 
 ## Agenda card
@@ -222,8 +229,11 @@ Home is a quiet page, not a dashboard. One idea should read at a glance.
 
 ## Empty days
 
-- Do not fill space. One quiet card or no board is correct.
-- If there is nothing to say, say nothing. A manufactured card is worse than a
+- Do not fill space with invented content. One quiet card or no board is fine.
+- If the board has fewer than three cards, add one short footer Card with a
+  useful action: "Plan tomorrow", "Ask Chief", or a single next step. The action
+  is the content; a wall of empty canvas is not.
+- If there is nothing to say, say nothing. A manufactured fact is worse than a
   blank page.
 
 ## Copy

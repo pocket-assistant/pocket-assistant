@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'a2ui/home_controller.dart';
+import 'a2ui/home_preview.dart';
 import 'memory/memory_store.dart';
 import 'proactive/proactive_controller.dart';
 import 'screens/chat_screen.dart';
@@ -220,6 +221,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   int _index = 0;
   final _chatKey = GlobalKey<ChatScreenState>();
   late final HomeController _home;
+  late final HomePreviewController _preview;
   late final ProactiveController _proactive;
   Timer? _timer;
 
@@ -228,6 +230,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _home = HomeController(dataDir: widget.settings.dataDir);
+    _preview = HomePreviewController();
+    _home.addListener(_captureHome);
     unawaited(_home.load());
     _proactive = ProactiveController(
       settings: widget.settings,
@@ -254,10 +258,19 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     unawaited(_proactive.maybeRun());
   }
 
+  /// After the board paints, leave the agent a PNG of exactly what the user
+  /// sees. Offstage Home has no painted layer; the next visible frame writes it.
+  void _captureHome() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_preview.write(widget.settings.dataDir));
+    });
+  }
+
   @override
   void dispose() {
     _timer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    _home.removeListener(_captureHome);
     _home.dispose();
     _proactive.dispose();
     super.dispose();
@@ -304,6 +317,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                 HomeScreen(
                   home: _home,
                   proactive: _proactive,
+                  preview: _preview,
                   onAction: _onHomeAction,
                   onAsk: _openChat,
                 ),

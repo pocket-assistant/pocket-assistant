@@ -50,6 +50,7 @@ CatalogImplementation pocketCatalog() {
       _button,
       _divider,
       _icon,
+      _weatherIcon,
       _image,
     ],
     functions: basic.functions.values.toList(),
@@ -74,6 +75,8 @@ per subject, separated by the Column's gap. Do not nest cards.
 - Choice: title, subtitle, value, selected, action. One choice row per option.
 - Button: primary or borderless, child, action.
 - Icon: a fixed name. Image: an https URL, otherwise omit it.
+- WeatherIcon: condition clear/partly/cloudy/rain/snow/storm/fog, size medium/large.
+  Use one large icon in the weather card.
 
 The first card is usually the date/weather or the question. Use at most one
 question card per screen. Never invent a component or a colour. If nothing is
@@ -410,6 +413,40 @@ final _icon = ComponentImplementation(
     return Icon(_icons[name] ?? Icons.circle_outlined, size: 20, color: Pd.muted);
   },
 );
+
+final _weatherIcon = ComponentImplementation(
+  name: 'WeatherIcon',
+  schema: _object(
+    name: 'WeatherIcon',
+    properties: {
+      'condition': Schema.string(
+        enumValues: ['clear', 'partly', 'cloudy', 'rain', 'snow', 'storm', 'fog'],
+      ),
+      'size': Schema.string(enumValues: ['medium', 'large']),
+      'weight': _weight(),
+    },
+    required: ['condition'],
+  ),
+  builder: (context, node, props, buildChild) {
+    final condition = props.string('condition') ?? 'cloudy';
+    final large = props.string('size') == 'large';
+    return Icon(
+      _weatherIcons[condition] ?? Icons.cloud_outlined,
+      size: large ? 64 : 28,
+      color: Pd.accentInk,
+    );
+  },
+);
+
+const _weatherIcons = <String, IconData>{
+  'clear': Icons.wb_sunny_outlined,
+  'partly': Icons.wb_cloudy_outlined,
+  'cloudy': Icons.cloud_outlined,
+  'rain': Icons.water_drop_outlined,
+  'snow': Icons.ac_unit,
+  'storm': Icons.thunderstorm_outlined,
+  'fog': Icons.blur_on,
+};
 
 final _image = ComponentImplementation(
   name: 'Image',

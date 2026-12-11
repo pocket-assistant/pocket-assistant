@@ -2,6 +2,7 @@ import 'package:a2ui_core/a2ui_core.dart';
 import 'package:flutter/material.dart';
 
 import '../a2ui/home_controller.dart';
+import '../a2ui/home_preview.dart';
 import '../a2ui/surface_host.dart';
 import '../proactive/proactive_controller.dart';
 import '../theme/tokens.dart';
@@ -11,10 +12,18 @@ import '../widgets/menu_button.dart';
 /// Home is the agent's board. The app supplies the frame, the catalog and the
 /// action bridge; every card on it was composed by Chief.
 class HomeScreen extends StatelessWidget {
-  const HomeScreen({this.home, this.proactive, this.onAction, this.onAsk, super.key});
+  const HomeScreen({
+    this.home,
+    this.proactive,
+    this.preview,
+    this.onAction,
+    this.onAsk,
+    super.key,
+  });
 
   final HomeController? home;
   final ProactiveController? proactive;
+  final HomePreviewController? preview;
   final void Function(A2uiRendererAction action)? onAction;
   final VoidCallback? onAsk;
 
@@ -34,6 +43,7 @@ class HomeScreen extends StatelessWidget {
                     builder: (context, _) => _Body(
                       controller: controller,
                       busy: proactive?.running ?? false,
+                      preview: preview,
                       onAction: onAction,
                       onAsk: onAsk,
                     ),
@@ -46,10 +56,17 @@ class HomeScreen extends StatelessWidget {
 }
 
 class _Body extends StatelessWidget {
-  const _Body({required this.controller, this.busy = false, this.onAction, this.onAsk});
+  const _Body({
+    required this.controller,
+    this.busy = false,
+    this.preview,
+    this.onAction,
+    this.onAsk,
+  });
 
   final HomeController controller;
   final bool busy;
+  final HomePreviewController? preview;
   final void Function(A2uiRendererAction action)? onAction;
   final VoidCallback? onAsk;
 
@@ -58,8 +75,8 @@ class _Body extends StatelessWidget {
     if (controller.messages.isEmpty) {
       return _EmptyHome(onAsk: onAsk, error: controller.error, busy: busy);
     }
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+    final board = AnimatedSwitcher(
+      duration: const Duration(milliseconds: 220),
       child: SurfaceHost(
         // A new board replaces the whole processor; replaying createSurface
         // into a live surface is not an update.
@@ -68,6 +85,12 @@ class _Body extends StatelessWidget {
         messages: controller.messages,
         onAction: onAction,
       ),
+    );
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      child: preview == null
+          ? board
+          : RepaintBoundary(key: preview!.boundaryKey, child: board),
     );
   }
 }

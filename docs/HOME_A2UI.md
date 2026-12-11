@@ -39,6 +39,7 @@ pixel size.
 | `QuestionCard` | question, choices, primary, dismiss, label, pill | the white asking card, kicker, pill and action row |
 | `Text` | text, variant display/title/heading/body/label/caption, tone ink/muted/faint | Inter scale; label is uppercase 9.5 |
 | `Pill` | text, tone accent/neutral/green | 9.5 uppercase, accentSoft or liveSoft |
+| `WeatherIcon` | condition clear/partly/cloudy/rain/snow/storm/fog, size medium/large | 64px condition icon in the weather card |
 | `Choice` | title, subtitle, value, selected, action | radio row, accent selected |
 | `Button` | child, variant primary/borderless, action | accent filled or text-only |
 | `Divider`, `Icon`, `Image` | basic schemas; Image is https only | Pd hairline, fixed icon set, rounded image |
@@ -77,6 +78,22 @@ is not a preference.
 The proactive loop uses the same tool. It runs in a separate Pi session
 (`pocket-proactive`) and writes the same file; Home reloads when the run
 finishes.
+
+## Seeing the board
+
+`lib/a2ui/home_preview.dart` captures the real painted `RepaintBoundary` to
+`workspace/.pocket/home.png` after Home loads. The `pocket-preview.ts` extension
+exposes `preview_home`, which returns the latest PNG as an image plus its path.
+The agent can then judge hierarchy, spacing, wrapping and empty space from the
+actual dashboard rather than from its JSON.
+
+The preview is the last painted Home. After a render, open Home once to refresh
+it; while Home is offstage there is no painted layer to capture.
+
+This is the 2026 visual-feedback pattern used by agent design tools: render the
+real surface, screenshot it, feed it back. Web-only tools (Onlook, Magic MCP,
+tweakcn) do not fit a Flutter A2UI surface; A2UI plus the app's `Pd` tokens is
+the native equivalent.
 
 ## Limits and tests
 

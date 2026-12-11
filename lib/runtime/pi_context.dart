@@ -24,12 +24,14 @@ class PiContextWriter {
   File get _extensionFile => File('${_agentDir.path}/extensions/pocket-memory.ts');
   File get _homeExtensionFile => File('${_agentDir.path}/extensions/pocket-home.ts');
   File get _dayExtensionFile => File('${_agentDir.path}/extensions/pocket-day.ts');
+  File get _previewExtensionFile => File('${_agentDir.path}/extensions/pocket-preview.ts');
 
   void write({MemoryStore? memory, SkillStore? skills}) {
     try {
       _agentDir.createSync(recursive: true);
       _writeHomeExtension();
       _writeDayExtension();
+      _writePreviewExtension();
       if (memory != null && skills != null) {
         _writeMemory(memory);
         _writeSkills(skills);
@@ -52,6 +54,11 @@ class PiContextWriter {
   void _writeDayExtension() {
     _dayExtensionFile.parent.createSync(recursive: true);
     _dayExtensionFile.writeAsStringSync(dayExtensionSource);
+  }
+
+  void _writePreviewExtension() {
+    _previewExtensionFile.parent.createSync(recursive: true);
+    _previewExtensionFile.writeAsStringSync(previewExtensionSource);
   }
 
   void _writeMemory(MemoryStore memory) {
@@ -149,6 +156,53 @@ export default function (pi: ExtensionAPI) {
             type: "text",
             text: messages.length === 0 ? "Home cleared." : "Home updated."
           }
+        ],
+        details: {}
+      };
+    }
+  });
+}
+''';
+
+/// A Pi extension that returns the latest Home screenshot. The app captures the
+/// real Flutter surface, so the agent checks the actual dashboard rather than a
+/// second rendering of its own JSON.
+const previewExtensionSource = r'''
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { existsSync, readFileSync, statSync } from "node:fs";
+
+const file = "/workspace/.pocket/home.png";
+
+export default function (pi: ExtensionAPI) {
+  pi.registerTool({
+    name: "preview_home",
+    label: "Preview Home",
+    description:
+      "Return the latest rendered screenshot of Home so you can check hierarchy, spacing, wrapping and empty space. Open Home once if no preview exists.",
+    promptGuidelines: [
+      "Use preview_home after rendering Home or when the user says Home looks wrong.",
+      "Use the image to fix layout; do not guess what the board looks like."
+    ],
+    parameters: Type.Object({}),
+    async execute() {
+      if (!existsSync(file)) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: "No Home preview yet. Ask the user to open Home once, then try again."
+            }
+          ],
+          details: {}
+        };
+      }
+      const data = readFileSync(file).toString("base64");
+      const at = statSync(file).mtime.toISOString();
+      return {
+        content: [
+          { type: "text", text: "Latest Home screenshot at " + at + ": /workspace/.pocket/home.png" },
+          { type: "image", data, mimeType: "image/png" }
         ],
         details: {}
       };
