@@ -3,10 +3,12 @@ package app.pocketassistant
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.provider.CalendarContract
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.plugin.common.MethodChannel
+import java.time.Instant
 
 class MainActivity : FlutterActivity() {
     override fun provideFlutterEngine(context: Context): FlutterEngine? =
@@ -29,8 +31,71 @@ class MainActivity : FlutterActivity() {
                         }
                         result.success(true)
                     }
+                    "calendarStatus" -> result.success(hasCalendar())
+                    "requestCalendar" -> {
+                        if (!hasCalendar()) {
+                            requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR), 2)
+                        }
+                        result.success(true)
+                    }
+                    "readCalendar" -> {
+                        val hours = call.argument<Int>("hours") ?: 24
+                        result.success(readCalendar(hours))
+                    }
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun hasCalendar(): Boolean =
+        checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
+
+    /// Read-only, next [hours] hours, capped at 20 items. The proactive loop
+    /// never needs more, and a smaller payload keeps the prompt honest.
+    private fun readCalendar(hours: Int): Map<String, Any> {
+        if (!hasCalendar()) {
+            return mapOf("granted" to false, "events" to emptyList<Map<String, Any>>())
+        }
+        val begin = System.currentTimeMillis()
+        val end = begin + hours.coerceIn(1, 48) * 60L * 60L * 1000L
+        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon()
+            .appendPath(begin.toString())
+            .appendPath(end.toString())
+            .build()
+        val projection = arrayOf(
+            CalendarContract.Instances._ID,
+            CalendarContract.Instances.TITLE,
+            CalendarContract.Instances.BEGIN,
+            CalendarContract.Instances.END,
+            CalendarContract.Instances.EVENT_LOCATION,
+            CalendarContract.Instances.ALL_DAY,
+        )
+        val events = mutableListOf<Map<String, Any>>()
+        try {
+            contentResolver.query(
+                uri,
+                projection,
+                null,
+                null,
+                CalendarContract.Instances.BEGIN + " ASC",
+            )?.use { cursor ->
+                while (cursor.moveToNext() && events.size < 20) {
+                    val id = cursor.getLong(0)
+                    events.add(
+                        mapOf(
+                            "id" to id.toString(),
+                            "title" to (cursor.getString(1) ?: ""),
+                            "start" to Instant.ofEpochMilli(cursor.getLong(2)).toString(),
+                            "end" to Instant.ofEpochMilli(cursor.getLong(3)).toString(),
+                            "location" to (cursor.getString(4) ?: ""),
+                            "allDay" to (cursor.getInt(5) == 1),
+                        )
+                    )
+                }
+            }
+        } catch (_: SecurityException) {
+            return mapOf("granted" to false, "events" to emptyList<Map<String, Any>>())
+        }
+        return mapOf("granted" to true, "events" to events)
     }
 }

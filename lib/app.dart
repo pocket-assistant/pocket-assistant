@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:a2ui_core/a2ui_core.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'a2ui/home_controller.dart';
 import 'memory/memory_store.dart';
+import 'proactive/proactive_controller.dart';
 import 'screens/chat_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/tasks_screen.dart';
@@ -192,8 +195,73 @@ class Shell extends StatefulWidget {
   State<Shell> createState() => _ShellState();
 }
 
-class _ShellState extends State<Shell> {
+class _ShellState extends State<Shell> with WidgetsBindingObserver {
   int _index = 0;
+  final _chatKey = GlobalKey<ChatScreenState>();
+  late final HomeController _home;
+  late final ProactiveController _proactive;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _home = HomeController(dataDir: widget.settings.dataDir);
+    unawaited(_home.load());
+    _proactive = ProactiveController(
+      settings: widget.settings,
+      home: _home,
+      memory: widget.memory,
+      skills: widget.skills,
+      isChatBusy: () => _chatKey.currentState?.busy ?? false,
+    );
+    unawaited(_proactive.load().then((_) {
+      if (mounted) unawaited(_proactive.maybeRun());
+    }));
+    // A slow foreground tick catches a calendar item that comes into range
+    // while the app is open. Closed-app runs are the next release.
+    _timer = Timer.periodic(
+      const Duration(minutes: 15),
+      (_) => unawaited(_proactive.maybeRun()),
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    unawaited(_home.load());
+    unawaited(_proactive.maybeRun());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _home.dispose();
+    _proactive.dispose();
+    super.dispose();
+  }
+
+  /// A Home action is a visible Chat turn. Dismiss is the one exception: it
+  /// clears the board and snoozes the loop without waking the model.
+  Future<void> _onHomeAction(A2uiRendererAction action) async {
+    if (action.name == 'dismiss_home') {
+      await _home.clear();
+      await _proactive.dismiss();
+      return;
+    }
+    final raw = action.context['prompt'];
+    final value = action.context['value'];
+    final prompt = raw is String && raw.trim().isNotEmpty
+        ? raw.trim()
+        : 'From Home: ${action.name}${value == null ? '' : ' ($value)'}';
+    setState(() => _index = 1);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _chatKey.currentState?.ask(prompt);
+    });
+  }
+
+  void _openChat() => setState(() => _index = 1);
 
   @override
   Widget build(BuildContext context) {
@@ -203,6 +271,8 @@ class _ShellState extends State<Shell> {
         connectors: widget.connectors,
         memory: widget.memory,
         skills: widget.skills,
+        proactive: _proactive,
+        home: _home,
       ),
       body: Column(
         children: [
@@ -210,8 +280,9 @@ class _ShellState extends State<Shell> {
             child: IndexedStack(
               index: _index,
               children: [
-                HomeScreen(settings: widget.settings),
+                HomeScreen(home: _home, onAction: _onHomeAction, onAsk: _openChat),
                 ChatScreen(
+                  key: _chatKey,
                   settings: widget.settings,
                   connectors: widget.connectors,
                   memory: widget.memory,

@@ -38,13 +38,16 @@ not allowed to show those.
 
 ## The screens
 
-- **Home** is agent-composed: an A2UI v1.0 surface (`a2ui_flutter`), updated by tool
-  calls. The app renders; the agent decides what is there.
+- **Home** is agent-composed: an A2UI v1.0 surface rendered with the Pocket catalog
+  (semantic components mapped to `Pd`). The agent writes it through `render_home`;
+  the app pins the surface/catalog, bounds the file and routes actions to Chat.
 - **Chat** is one persistent session: a status line while it works, then the final
-  answer. No tool cards, ever.
-- **Tasks** is shared: the agent files, the user completes.
-- **Drawer** is the user's authority: Memory, Skills, Schedules, Connectors, Settings,
-  About. None of it is agent-driven.
+  answer. No tool cards, ever. Home actions become visible user turns here.
+- **Tasks** is shared: the agent files, the user completes. Still a placeholder.
+- **Proactivity** is the dial for the foreground loop: level, city, calendar
+  permission, last run, Run now.
+- **Drawer** is the user's authority: Memory, Skills, Proactivity, Schedules,
+  Connectors, Settings, About. None of it is agent-driven.
 
 ## The approval gate (decided, not built)
 

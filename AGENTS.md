@@ -22,7 +22,7 @@ Elsewhere: install Flutter 3.47.2 stable and SDK platform 37. The SDK package is
 ## Commands
 - `flutter pub get`
 - `flutter analyze --fatal-infos` — CI gate; infos are fatal.
-- `flutter test` — 34 tests; no device or runtime needed.
+- `flutter test` — 123 tests; no device or runtime needed.
 - Single file: `flutter test test/rpc_harness_test.dart`
 - Single test: `flutter test --plain-name "two consecutive turns"`
 - `flutter build apk --debug`
@@ -51,7 +51,9 @@ Do not remove these, they were each a device failure:
 - `lib/memory/` + `lib/skills/` + `pi_context.dart`: app-owned memory and skill stores. `PiContextWriter` renders `<agent-dir>/AGENTS.md` and enabled `skills/pocket/*/SKILL.md` into the guest at every harness build; a Pi extension (`pocket-memory.ts`) appends remembered facts to the workspace inbox, which Chat drains. Store revisions are in the harness signature, so Chat restarts Pi before the next turn when memory or skills change.
 - `lib/update/` + `UpdateChannel.kt`: the GitHub Releases updater. It checks `version.json` on launch/resume, downloads the fixed-name APK, verifies its SHA-256, and hands it to the system installer. Releases must carry `version.json` and `pocket-assistant.apk` (see `tool/release_assets.sh` and `.github/workflows/release-assets.yml`).
 - `lib/settings/app_settings.dart`: provider/model/key. The key lives only in `flutter_secure_storage`; `provider.json` stores no secret. OpenCode Go models are fetched live from `baseUrl`; built-in providers use hardcoded model IDs.
-- Screens: Home is the agent-composed A2UI surface; Chat is one session with a status line and a final answer, no tool cards; Tasks; Settings/Providers. `ScreenMenu` is the shared top bar, and Chat adds the Chief identity in its centre.
+- `lib/a2ui/`: `pocket_catalog.dart` is the only Home catalog (semantic components mapped to `Pd`); `home_controller.dart` reads `workspace/.pocket/home.json`, bounds it and pins the surface/catalog ids; `surface_host.dart` applies the envelopes. `render_home` is in Pi's tool allowlist always, and `PiContextWriter` writes the `pocket-home.ts` extension on every build.
+- `lib/proactive/`: `ProactiveStore` (cap, quiet hours, cooldown, seen signals), `day_context.dart` (device calendar, Open-Meteo weather, prompt), `proactive_runner.dart` (separate `pocket-proactive` Pi session), `proactive_controller.dart` (signals, run, Home reload). Foreground only: launch, resume, 15-minute tick. Read-only.
+- Screens: Home is the agent-composed A2UI surface with the Pocket catalog; Chat is one session with a status line and a final answer, no tool cards; Tasks; Proactivity; Settings/Providers. `ScreenMenu` is the shared top bar, and Chat adds the Chief identity in its centre. Home actions route through `Shell._onHomeAction` into `ChatScreenState.ask`; `dismiss_home` clears and snoozes.
 
 ## Tests
 Widget tests inject `settingsOverride` and a harness; they do not touch path_provider or secure storage. Follow that pattern or you will hit MissingPluginException. Runtime tests use temp directories and do not need a device.
@@ -59,6 +61,7 @@ Widget tests inject `settingsOverride` and a harness; they do not touch path_pro
 ## Gotchas
 - `minSdk = 37`: only Android 17 devices install. The Galaxy S26 Ultra is the test device.
 - On device: Settings → About → Runtime → Install. It wipes the partial rootfs first, so retries are safe.
+- Proactivity needs calendar permission (Proactivity screen) and a weather city to know the day. Without either it still runs from time and memory; it never invents an event.
 - The version shown in Settings is hardcoded in `settings_screen.dart`; bump it with `pubspec.yaml`.
 - `runtime/pins.json` claims checksums are verified at install time; today they are only verified at fetch time. Don't rely on the app re-checking.
 - No codegen, migrations, or backend. Never commit runtime binaries.

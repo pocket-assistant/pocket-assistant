@@ -1,0 +1,78 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pocketassistant/proactive/day_context.dart';
+import 'package:pocketassistant/proactive/proactive_store.dart';
+
+void main() {
+  late Directory data;
+
+  setUp(() => data = Directory.systemTemp.createTempSync('proactive-'));
+  tearDown(() => data.deleteSync(recursive: true));
+
+  test('the daily cap stops runs and resets the next day', () async {
+    final store = ProactiveStore(dataDir: data);
+    await store.load();
+    final at = DateTime(2026, 12, 11, 9);
+
+    expect(store.canRun(at), isTrue);
+    for (var i = 0; i < 3; i++) {
+      await store.recordRun(
+        signal: 's$i',
+        outcome: 'updated',
+        at: at.add(Duration(minutes: 60 * i)),
+      );
+    }
+
+    expect(store.canRun(at.add(const Duration(hours: 4))), isFalse);
+    expect(store.canRun(DateTime(2026, 12, 12, 9)), isTrue);
+    expect(store.runsToday, 0);
+  });
+
+  test('quiet hours and a paused loop block a run', () async {
+    final store = ProactiveStore(dataDir: data);
+    await store.load();
+
+    expect(store.canRun(DateTime(2026, 12, 11, 23)), isFalse);
+    await store.setEnabled(false);
+    expect(store.canRun(DateTime(2026, 12, 11, 9)), isFalse);
+  });
+
+  test('the prompt carries the day and the Home contract', () {
+    final prompt = buildProactivePrompt(DayContext(
+      now: DateTime(2026, 12, 11, 9, 30),
+      trigger: 'morning',
+      events: [
+        CalendarEvent(
+          id: '1',
+          title: 'Dana sync',
+          start: DateTime(2026, 12, 11, 10),
+          end: DateTime(2026, 12, 11, 10, 30),
+          location: 'Zoom',
+        ),
+      ],
+      weather: const WeatherSnapshot(
+        city: 'Austin',
+        temperature: 12,
+        high: 18,
+        low: 6,
+        rainChance: 20,
+        code: 1,
+      ),
+      memories: const ['Lives in Austin'],
+    ));
+
+    expect(prompt, contains('render_home'));
+    expect(prompt, contains('Dana sync'));
+    expect(prompt, contains('10:00–10:30'));
+    expect(prompt, contains('Austin'));
+    expect(prompt, contains('partly cloudy'));
+    expect(prompt, contains('NOTHING'));
+  });
+
+  test('weather codes become words, not numbers', () {
+    expect(weatherSummary(0), 'clear');
+    expect(weatherSummary(61), 'rain');
+    expect(weatherSummary(95), 'thunderstorm');
+  });
+}

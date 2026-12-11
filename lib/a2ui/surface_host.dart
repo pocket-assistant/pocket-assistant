@@ -1,7 +1,8 @@
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
-import 'package:a2ui_flutter/basic_catalog.dart';
 import 'package:flutter/widgets.dart';
+
+import 'pocket_catalog.dart';
 
 /// Owns one A2UI surface and renders whatever the agent has put on it.
 ///
@@ -18,7 +19,7 @@ class SurfaceHost extends StatefulWidget {
 
   final String surfaceId;
 
-  /// Envelopes to apply on mount, in order. Later updates go through [SurfaceHostState.apply].
+  /// Envelopes to apply on mount, in order. A new list replaces the surface.
   final List<Map<String, Object?>> messages;
 
   /// Renderer-side actions (button presses and the like) go back to the agent.
@@ -36,13 +37,19 @@ class SurfaceHostState extends State<SurfaceHost> {
   void initState() {
     super.initState();
     _processor = MessageProcessor<ComponentImplementation>(
-      catalogs: [basicCatalog()],
+      catalogs: [pocketCatalog()],
       defaultVersion: A2uiProtocolVersion.v1_0,
       onAction: widget.onAction,
     );
     _subscriptions.add(_processor.model.onSurfaceCreated.subscribe((_) => _changed()));
     _subscriptions.add(_processor.model.onSurfaceDeleted.subscribe((_) => _changed()));
     apply(widget.messages);
+  }
+
+  @override
+  void didUpdateWidget(covariant SurfaceHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.messages, widget.messages)) apply(widget.messages);
   }
 
   void _changed() {

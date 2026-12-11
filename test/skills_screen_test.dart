@@ -23,7 +23,7 @@ void main() {
     await tester.pumpWidget(screen());
     await tester.pumpAndSettle();
 
-    expect(find.text('ON · 3'), findsOneWidget);
+    expect(find.text('ON · 4'), findsOneWidget);
     expect(find.text('OFF · 5'), findsOneWidget);
     expect(find.text('Morning brief'), findsOneWidget);
     expect(find.text('Expense report'), findsOneWidget);
@@ -31,7 +31,7 @@ void main() {
     await tester.tap(find.byType(Switch).first);
     await tester.pumpAndSettle();
     expect(skills.isEnabled('morning-brief'), isFalse);
-    expect(find.text('ON · 2'), findsOneWidget);
+    expect(find.text('ON · 3'), findsOneWidget);
   });
 
   testWidgets('creates a custom skill from the plus button', (tester) async {

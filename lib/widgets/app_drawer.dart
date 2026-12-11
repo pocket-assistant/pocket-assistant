@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../a2ui/home_controller.dart';
 import '../app_version.dart';
 import '../connectors/connector_settings.dart';
 import '../memory/memory_store.dart';
+import '../proactive/proactive_controller.dart';
 import '../screens/connectors_screen.dart';
 import '../screens/memory_screen.dart';
+import '../screens/proactive_screen.dart';
 import '../screens/settings_screen.dart';
 import '../screens/skills_screen.dart';
 import '../settings/app_settings.dart';
@@ -20,6 +23,8 @@ class AppDrawer extends StatelessWidget {
     this.connectors,
     this.memory,
     this.skills,
+    this.proactive,
+    this.home,
     super.key,
   });
 
@@ -27,6 +32,8 @@ class AppDrawer extends StatelessWidget {
   final ConnectorSettings? connectors;
   final MemoryStore? memory;
   final SkillStore? skills;
+  final ProactiveController? proactive;
+  final HomeController? home;
 
   @override
   Widget build(BuildContext context) {
@@ -58,6 +65,11 @@ class AppDrawer extends StatelessWidget {
               icon: Icons.auto_awesome_outlined,
               label: 'Skills',
               onTap: () => _openSkills(context),
+            ),
+            _Item(
+              icon: Icons.wb_twilight_outlined,
+              label: 'Proactivity',
+              onTap: () => _openProactive(context),
             ),
             _Item(
               icon: Icons.schedule_outlined,
@@ -132,6 +144,17 @@ class AppDrawer extends StatelessWidget {
     navigator.pop();
     navigator.push(MaterialPageRoute(
       builder: (_) => SettingsScreen(settings: settings),
+    ));
+  }
+
+  void _openProactive(BuildContext context) {
+    final navigator = Navigator.of(context);
+    final proactive = this.proactive;
+    final home = this.home;
+    navigator.pop();
+    if (proactive == null || home == null) return;
+    navigator.push(MaterialPageRoute(
+      builder: (_) => ProactiveScreen(controller: proactive, home: home),
     ));
   }
 }

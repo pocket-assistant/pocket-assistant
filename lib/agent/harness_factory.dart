@@ -78,15 +78,19 @@ class MissingKeyHarness implements AgentHarness {
 /// Pi's argv for one session. The built-in tools run inside the PRoot rootfs,
 /// and codemode lets the model call them from JavaScript. Pi does not ask before
 /// a tool call, so the rootfs is the boundary.
-List<String> buildPiArgs(AppSettings settings, {bool memoryTool = false}) {
+List<String> buildPiArgs(
+  AppSettings settings, {
+  bool memoryTool = false,
+  String sessionId = 'pocket',
+}) {
   final args = <String>[
     '--mode', 'rpc',
     '--session-dir', '/workspace/.pi/sessions',
-    '--session-id', 'pocket',
+    '--session-id', sessionId,
     // --tools is an allowlist. An extension tool that is not named here is
     // registered but disabled, so remember only appears when memory is on.
     '--tools',
-    'read,bash,edit,write,grep,find,ls,codemode${memoryTool ? ',remember,recall' : ''}',
+    'read,bash,edit,write,grep,find,ls,codemode,render_home${memoryTool ? ',remember,recall' : ''}',
     '--provider', settings.providerId,
   ];
   if (settings.model.isNotEmpty) args.addAll(['--model', settings.model]);
@@ -103,6 +107,7 @@ Future<HarnessChoice> buildHarness(
   MemoryStore? memory,
   SkillStore? skills,
   ConnectorSettings? connectors,
+  String sessionId = 'pocket',
 }) async {
   // Credentials come before the runtime: launching Pi without a key only turns
   // a Settings omission into a process that fails later, less clearly.
@@ -129,9 +134,8 @@ Future<HarnessChoice> buildHarness(
       );
     }
 
-    if (memory != null && skills != null) {
-      PiContextWriter(layout).write(memory: memory, skills: skills);
-    }
+    // The Home extension is written even when memory or skills are absent.
+    PiContextWriter(layout).write(memory: memory, skills: skills);
 
     // The git/gh proxy must be listening before Pi starts: the generated
     // .gitconfig and GH_HOST point at its ports.
@@ -180,7 +184,11 @@ Future<HarnessChoice> buildHarness(
       executable: layout.proot,
       arguments: runtime.wrap([
         '/usr/local/bin/pi',
-        ...buildPiArgs(settings, memoryTool: memory?.rememberAcrossChats ?? false),
+        ...buildPiArgs(
+          settings,
+          memoryTool: memory?.rememberAcrossChats ?? false,
+          sessionId: sessionId,
+        ),
       ]),
       workingDirectory: layout.dataDir.path,
       environment: environment,

@@ -40,10 +40,10 @@ class ChatScreen extends StatefulWidget {
   final AgentHarness? harness;
 
   @override
-  State<ChatScreen> createState() => _ChatScreenState();
+  State<ChatScreen> createState() => ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
+class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Conversation? _conversation;
   AgentMcp? _mcp;
   String? _harnessNote;
@@ -189,6 +189,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             duration: const Duration(milliseconds: 180), curve: Curves.easeOut);
       }
     });
+  }
+
+  /// True while a user turn is in flight. Proactive work yields to it.
+  bool get busy => _conversation?.busy ?? false;
+
+  /// The Home bridge. A card action becomes a visible user turn, so the agent
+  /// answers in Chat with the user watching instead of acting silently.
+  Future<void> ask(String prompt) async {
+    final trimmed = prompt.trim();
+    if (trimmed.isEmpty) return;
+    _input.text = trimmed;
+    await _send();
   }
 
   Future<void> _send() async {

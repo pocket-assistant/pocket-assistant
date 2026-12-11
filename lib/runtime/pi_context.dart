@@ -22,16 +22,27 @@ class PiContextWriter {
   File get _memoryFile => File('${_agentDir.path}/AGENTS.md');
   Directory get _skillsDir => Directory('${_agentDir.path}/skills/pocket');
   File get _extensionFile => File('${_agentDir.path}/extensions/pocket-memory.ts');
+  File get _homeExtensionFile => File('${_agentDir.path}/extensions/pocket-home.ts');
 
-  void write({required MemoryStore memory, required SkillStore skills}) {
+  void write({MemoryStore? memory, SkillStore? skills}) {
     try {
       _agentDir.createSync(recursive: true);
-      _writeMemory(memory);
-      _writeSkills(skills);
-      _writeExtension(memory.rememberAcrossChats);
+      _writeHomeExtension();
+      if (memory != null && skills != null) {
+        _writeMemory(memory);
+        _writeSkills(skills);
+        _writeExtension(memory.rememberAcrossChats);
+      }
     } catch (e) {
       debugPrint('pi context: could not write: $e');
     }
+  }
+
+  /// Home is core, not a memory feature: render_home is written on every build
+  /// so a fresh install can compose a board before anything is remembered.
+  void _writeHomeExtension() {
+    _homeExtensionFile.parent.createSync(recursive: true);
+    _homeExtensionFile.writeAsStringSync(homeExtensionSource);
   }
 
   void _writeMemory(MemoryStore memory) {
@@ -67,6 +78,75 @@ class PiContextWriter {
     _extensionFile.writeAsStringSync(memoryExtensionSource);
   }
 }
+
+/// A Pi extension that gives the agent one way to replace Home. The guest only
+/// writes envelopes; the app pins the surface and catalog and validates the
+/// components before rendering.
+const homeExtensionSource = r'''
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { mkdirSync, writeFileSync } from "node:fs";
+
+const dir = "/workspace/.pocket";
+const file = dir + "/home.json";
+const catalog = "https://pocketassistant.app/a2ui/home.json";
+const maxBytes = 200000;
+
+function normalize(messages: Record<string, unknown>[]): Record<string, unknown>[] {
+  return messages.map((message) => {
+    const out: Record<string, unknown> = { ...message, version: "1.0" };
+    const create = out.createSurface;
+    if (create && typeof create === "object") {
+      out.createSurface = { ...(create as object), surfaceId: "home", catalogId: catalog };
+    }
+    const update = out.updateComponents;
+    if (update && typeof update === "object") {
+      out.updateComponents = { ...(update as object), surfaceId: "home" };
+    }
+    return out;
+  });
+}
+
+export default function (pi: ExtensionAPI) {
+  pi.registerTool({
+    name: "render_home",
+    label: "Render Home",
+    description:
+      "Replace the Home board with A2UI envelopes in the Pocket Home catalog. Send the complete board in one call; an empty array clears Home.",
+    promptGuidelines: [
+      "Use render_home when the user asks to change Home or when a proactive run composes the board.",
+      "Follow the home-layout skill: only the Pocket catalog components, at most one question card, no invented facts."
+    ],
+    parameters: Type.Object({
+      messages: Type.Array(Type.Any(), {
+        description: "A2UI envelopes: createSurface followed by updateComponents."
+      })
+    }),
+    async execute(_toolCallId, params) {
+      const raw = Array.isArray(params.messages) ? params.messages : [];
+      const messages = normalize(raw.filter((m) => m && typeof m === "object"));
+      const encoded = JSON.stringify(messages);
+      if (encoded.length > maxBytes) {
+        return {
+          content: [{ type: "text", text: "Home is too large; send a shorter board." }],
+          details: {}
+        };
+      }
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(file, encoded);
+      return {
+        content: [
+          {
+            type: "text",
+            text: messages.length === 0 ? "Home cleared." : "Home updated."
+          }
+        ],
+        details: {}
+      };
+    }
+  });
+}
+''';
 
 /// A Pi extension that gives the agent one way to write a memory: append to a
 /// file the app drains. It never rewrites the canonical store, so a bad line

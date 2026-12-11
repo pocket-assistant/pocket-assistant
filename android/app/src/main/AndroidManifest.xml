@@ -3,6 +3,8 @@
     <!-- RuntimeChannel reads the active network's DNS servers so the guest
          resolver can be written with the ones the phone is actually using. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <!-- Read-only, for the day page: next 24 hours only. -->
+    <uses-permission android:name="android.permission.READ_CALENDAR"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>

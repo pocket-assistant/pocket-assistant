@@ -41,8 +41,10 @@ void main() {
     expect(index, isNonNegative);
     expect(
       args[index + 1].split(','),
-      containsAll(['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls', 'codemode']),
+      containsAll(['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls', 'codemode', 'render_home']),
     );
+    final proactive = buildPiArgs(settings, sessionId: 'pocket-proactive');
+    expect(proactive[proactive.indexOf('--session-id') + 1], 'pocket-proactive');
   });
 
   test('remember is only in the allowlist when memory is on', () {

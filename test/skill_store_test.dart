@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -11,7 +12,7 @@ void main() {
   });
   tearDown(() => data.deleteSync(recursive: true));
 
-  test('the bundle starts with three skills on', () async {
+  test('the bundle starts with the default skills on', () async {
     final store = SkillStore(dataDir: data);
     await store.load();
 
@@ -20,6 +21,7 @@ void main() {
       'morning-brief',
       'flight-finder',
       'code-review',
+      'home-layout',
     ]));
     expect(store.isEnabled('expense-report'), isFalse);
   });
@@ -34,6 +36,22 @@ void main() {
     await reloaded.load();
     expect(reloaded.isEnabled('expense-report'), isTrue);
     expect(reloaded.isEnabled('morning-brief'), isFalse);
+  });
+
+  test('an older skills file gets home-layout once, then respects the toggle', () async {
+    File('${data.path}/skills.json').writeAsStringSync(jsonEncode({
+      'enabled': ['morning-brief'],
+      'custom': [],
+    }));
+
+    final store = SkillStore(dataDir: data);
+    await store.load();
+    expect(store.isEnabled('home-layout'), isTrue);
+
+    store.setEnabled('home-layout', false);
+    final reloaded = SkillStore(dataDir: data);
+    await reloaded.load();
+    expect(reloaded.isEnabled('home-layout'), isFalse);
   });
 
   test('a custom skill becomes enabled and writes valid frontmatter', () async {

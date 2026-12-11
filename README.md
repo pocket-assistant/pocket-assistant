@@ -28,8 +28,10 @@ Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi �
 | Path | What it is |
 |---|---|
 | `lib/agent/` | The harness seam (`AgentHarness`), the RPC client, the conversation model, the persisted transcript, the background service bridge |
+| `lib/a2ui/` | The Pocket Home catalog, the Home surface host, and the board file reader |
+| `lib/proactive/` | Day context (calendar, weather), the proactive store/runner/controller |
 | `lib/runtime/` | PRoot runtime: layout and readiness, installer, DNS, argv/env, and the credential proxy |
-| `lib/screens/` | Home, Chat, Tasks, Settings, Providers |
+| `lib/screens/` | Home, Chat, Tasks, Proactivity, Settings, Providers |
 | `lib/settings/` | Provider selection, the Keystore-held key, the live model catalogue |
 | `android/` | Kotlin: runtime channel, background service, asset plumbing |
 | `tool/` | `fetch_runtime.sh`, `bundle_runtime.sh`, `verify_runtime.sh` |

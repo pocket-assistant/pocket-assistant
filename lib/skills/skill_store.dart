@@ -60,6 +60,95 @@ Then, in this order:
 Keep it under 120 words. Do not list things that are already done. If a source is unavailable, say so in one line and continue with the rest.''',
   ),
   Skill(
+    id: 'home-layout',
+    name: 'Home layout',
+    description: 'Composes the Home board with the Pocket A2UI catalog. Use when the user asks to change Home or when a proactive run builds the day page.',
+    icon: 'home',
+    bundled: true,
+    defaultEnabled: true,
+    body: '''
+# Home layout
+
+Home is one A2UI surface. Replace it in a single `render_home` call with the
+complete board; an empty array clears it. The app pins the surface and catalog,
+but send them correctly:
+
+```json
+[
+  {"version":"1.0","createSurface":{"surfaceId":"home","catalogId":"https://pocketassistant.app/a2ui/home.json"}},
+  {"version":"1.0","updateComponents":{"surfaceId":"home","components":[]}}
+]
+```
+
+## Components
+
+Only these exist. Never set a colour, font, radius, pixel size or raw style.
+
+- `Column`, `Row`, `List` — `children` (component ids), `gap` "8"|"12"|"16"|"24",
+  `justify` start|center|end|spaceBetween|spaceAround|spaceEvenly,
+  `align` start|center|end|stretch, optional `weight`.
+- `Card` — `child`, `tone` surface|sand. One subject per card. Do not nest cards.
+- `Text` — `text`, `variant` display|title|heading|body|label|caption,
+  `tone` ink|muted|faint. `display` is for one large number; `title` is a
+  question or headline; `label` is small uppercase.
+- `Pill` — `text`, `tone` accent|neutral|green. Status, not headings.
+- `Choice` — `title`, optional `subtitle`, `value`, `selected`, `action`.
+  One row per option.
+- `Button` — `child` (a Text), `variant` primary|borderless, `action`.
+- `Divider`, `Icon` (`name`), `Image` (https `url`).
+
+Every action that should reach Chat carries the exact message in
+`context.prompt`. A dismiss button uses `{"event":{"name":"dismiss_home"}}`.
+
+## The board
+
+1. Date as a `caption` in `muted`.
+2. A `Card` `tone` sand for weather when known: temperature, summary, high and
+   rain chance.
+3. The next one or two calendar items with time and place, in one `Card`.
+4. At most one question card: a `label` "CHIEF IS ASKING", a `title` question,
+   two or three `Choice` rows, a primary `Button`, and a borderless "Not now"
+   button with `dismiss_home`.
+
+A good question is specific and answerable in one tap:
+"The 9:30 with Dana overlaps the school run. Move it, ask Dana for 10:30, or skip
+the run?" It is never "How can I help today?".
+
+If nothing is worth showing, do not render a board. Never invent an event,
+person, price or forecast.
+
+## Example
+
+```json
+[
+  {"version":"1.0","createSurface":{"surfaceId":"home","catalogId":"https://pocketassistant.app/a2ui/home.json"}},
+  {"version":"1.0","updateComponents":{"surfaceId":"home","components":[
+    {"id":"root","component":"Column","gap":"12","children":["date","weather","ask"]},
+    {"id":"date","component":"Text","variant":"caption","tone":"muted","text":"Friday, 11 December"},
+    {"id":"weather","component":"Card","tone":"sand","child":"weatherCol"},
+    {"id":"weatherCol","component":"Column","gap":"8","children":["weatherTop","weatherLine"]},
+    {"id":"weatherTop","component":"Row","justify":"spaceBetween","align":"center","children":["temp","pill"]},
+    {"id":"temp","component":"Text","variant":"display","text":"4°"},
+    {"id":"pill","component":"Pill","tone":"accent","text":"rain 60%"},
+    {"id":"weatherLine","component":"Text","variant":"body","tone":"muted","text":"Overcast · high 7° · low 2°"},
+    {"id":"ask","component":"Card","tone":"surface","child":"askCol"},
+    {"id":"askCol","component":"Column","gap":"12","children":["label","q","choices","actions"]},
+    {"id":"label","component":"Text","variant":"label","tone":"muted","text":"Chief is asking"},
+    {"id":"q","component":"Text","variant":"title","text":"The 9:30 with Dana overlaps the school run."},
+    {"id":"choices","component":"Column","gap":"8","children":["a","b"]},
+    {"id":"a","component":"Choice","title":"Move it to 10:30","value":"move","action":{"event":{"name":"choose","context":{"prompt":"Move the 9:30 with Dana to 10:30."}}}},
+    {"id":"b","component":"Choice","title":"Keep it and skip the run","value":"keep","action":{"event":{"name":"choose","context":{"prompt":"Keep the 9:30 with Dana; I will skip the run."}}}},
+    {"id":"actions","component":"Row","gap":"8","children":["go","later"]},
+    {"id":"go","component":"Button","variant":"primary","action":{"event":{"name":"choose","context":{"prompt":"Ask Dana if 10:30 works."}}},"child":"goText"},
+    {"id":"goText","component":"Text","variant":"body","tone":"ink","text":"Ask Dana"},
+    {"id":"later","component":"Button","variant":"borderless","action":{"event":{"name":"dismiss_home"}},"child":"laterText"},
+    {"id":"laterText","component":"Text","variant":"body","tone":"ink","text":"Not now"}
+  ]}}
+]
+```
+''',
+  ),
+  Skill(
     id: 'flight-finder',
     name: 'Flight finder',
     description: 'Compares flights by total cost, timing and bags. Use when the user asks to find, compare or book a flight.',
@@ -220,6 +309,11 @@ class SkillStore extends ChangeNotifier {
           ..clear()
           ..addAll(enabled.whereType<String>().where((id) => catalog.any((s) => s.id == id)));
       }
+      // 0.7.0 added home-layout. A file written before it has no known list;
+      // enable it once so the Home tool has its catalog, then respect the toggle.
+      final known = decoded['known'];
+      final knownIds = known is List ? known.whereType<String>().toSet() : <String>{};
+      if (!knownIds.contains('home-layout')) _enabled.add('home-layout');
     } catch (e) {
       debugPrint('skills: could not load: $e');
     }
@@ -339,6 +433,7 @@ class SkillStore extends ChangeNotifier {
       final temp = File('${_file.path}.tmp');
       temp.writeAsStringSync(const JsonEncoder.withIndent('  ').convert({
         'enabled': _enabled.toList()..sort(),
+        'known': [for (final skill in _bundled) skill.id],
         'custom': [for (final skill in _custom) skill.toJson()],
       }));
       temp.renameSync(_file.path);
