@@ -13,6 +13,8 @@ import '../agent/notifications.dart';
 import '../connectors/agent_mcp.dart';
 import '../connectors/connector_settings.dart';
 import '../memory/memory_store.dart';
+import '../proactive/day_context.dart';
+import '../proactive/proactive_store.dart';
 import '../settings/app_settings.dart';
 import '../skills/skill_store.dart';
 import '../theme/tokens.dart';
@@ -28,6 +30,7 @@ class ChatScreen extends StatefulWidget {
     this.harness,
     this.memory,
     this.skills,
+    this.dayStore,
     super.key,
   });
 
@@ -35,6 +38,7 @@ class ChatScreen extends StatefulWidget {
   final ConnectorSettings? connectors;
   final MemoryStore? memory;
   final SkillStore? skills;
+  final ProactiveStore? dayStore;
 
   /// Injected by tests; the app uses the fake harness until the runtime ships.
   final AgentHarness? harness;
@@ -210,6 +214,17 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final memory = widget.memory;
     if (memory != null) {
       await memory.drainInbox();
+      if (!mounted) return;
+    }
+    // Chat gets the same day the proactive loop sees. The guest's read_day tool
+    // reads this file, so it must exist before the turn starts. A standalone
+    // ChatScreen (tests) has no day store and skips the snapshot.
+    final dayStore = widget.dayStore;
+    if (dayStore != null) {
+      await writeDaySnapshot(
+        dataDir: widget.settings.dataDir,
+        city: dayStore.city,
+      );
       if (!mounted) return;
     }
     await _resolveIfChanged();

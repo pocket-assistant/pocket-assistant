@@ -42,6 +42,10 @@ void main() {
     final home = File('${data.path}/rootfs/root/.pi/agent/extensions/pocket-home.ts');
     expect(home.existsSync(), isTrue);
     expect(home.readAsStringSync(), contains('render_home'));
+
+    final day = File('${data.path}/rootfs/root/.pi/agent/extensions/pocket-day.ts');
+    expect(day.existsSync(), isTrue);
+    expect(day.readAsStringSync(), contains('read_day'));
   });
 
   test('memory off removes the generated context and extension, not the skills', () async {

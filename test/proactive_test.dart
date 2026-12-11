@@ -70,6 +70,38 @@ void main() {
     expect(prompt, contains('NOTHING'));
   });
 
+  test('the day snapshot has the calendar and weather the guest reads', () async {
+    await writeDayContext(
+      DayContext(
+        now: DateTime(2026, 12, 11, 9, 30),
+        calendarGranted: true,
+        events: [
+          CalendarEvent(
+            id: '1',
+            title: 'Dana sync',
+            start: DateTime(2026, 12, 11, 10),
+            end: DateTime(2026, 12, 11, 10, 30),
+          ),
+        ],
+        weather: const WeatherSnapshot(
+          city: 'Austin',
+          temperature: 12,
+          high: 18,
+          low: 6,
+          rainChance: 20,
+          code: 1,
+        ),
+      ),
+      dataDir: data,
+    );
+
+    final raw = await File('${data.path}/workspace/.pocket/day.json').readAsString();
+    expect(raw, contains('Dana sync'));
+    expect(raw, contains('Austin'));
+    expect(raw, contains('"calendar"'));
+    expect(raw, contains('"granted":true'));
+  });
+
   test('weather codes become words, not numbers', () {
     expect(weatherSummary(0), 'clear');
     expect(weatherSummary(61), 'rain');

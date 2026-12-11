@@ -75,11 +75,15 @@ class ProactiveController extends ChangeNotifier {
       final context = DayContext(
         now: now,
         events: calendar.events,
+        calendarGranted: calendar.granted,
         weather: await _weatherFor(store.city),
         memories: memory?.entries.map((entry) => entry.text).toList(growable: false) ?? const [],
         lastOutcome: store.lastOutcome,
         trigger: signal,
       );
+      // The same snapshot Chat's read_day tool sees. Written before the run so
+      // a follow-up question starts from the day the board was built from.
+      await writeDayContext(context, dataDir: settings.dataDir);
       final outcome = await _runner.run(context);
       if (outcome == 'unavailable') {
         _status = 'Add an API key and install the runtime to use proactive Home.';

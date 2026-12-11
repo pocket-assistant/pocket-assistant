@@ -195,6 +195,7 @@ class DayContext {
   const DayContext({
     required this.now,
     required this.events,
+    this.calendarGranted = true,
     this.weather,
     this.memories = const [],
     this.lastOutcome,
@@ -203,6 +204,7 @@ class DayContext {
 
   final DateTime now;
   final List<CalendarEvent> events;
+  final bool calendarGranted;
   final WeatherSnapshot? weather;
   final List<String> memories;
   final String? lastOutcome;
@@ -216,6 +218,80 @@ class DayContext {
     if (hour < 21) return 'evening';
     return 'night';
   }
+
+  /// What the guest's read_day tool (and a Chat turn) can see. No memory here:
+  /// AGENTS.md already carries it, and this is the day, not the person.
+  Map<String, Object?> toJson() => {
+        'now': now.toIso8601String(),
+        'daypart': daypart,
+        'calendar': {
+          'granted': calendarGranted,
+          'events': [
+            for (final event in events)
+              {
+                'id': event.id,
+                'title': event.title,
+                'start': event.start.toIso8601String(),
+                'end': event.end.toIso8601String(),
+                'location': event.location,
+                'allDay': event.allDay,
+              },
+          ],
+        },
+        'weather': weather == null
+            ? null
+            : {
+                'city': weather!.city,
+                'temperature': weather!.temperature,
+                'high': weather!.high,
+                'low': weather!.low,
+                'rainChance': weather!.rainChance,
+                'summary': weather!.summary,
+              },
+      };
+}
+
+/// Writes the snapshot the guest reads through read_day. The app is the only
+/// writer: the guest gets the day, not permission to rewrite it.
+Future<void> writeDayContext(DayContext context, {required Directory dataDir}) async {
+  try {
+    final file = File('${dataDir.path}/workspace/.pocket/day.json');
+    await file.parent.create(recursive: true);
+    final temp = File('${file.path}.tmp');
+    await temp.writeAsString(jsonEncode(context.toJson()));
+    await temp.rename(file.path);
+  } catch (_) {
+    // A missing snapshot makes read_day say unavailable; it must not fail a turn.
+  }
+}
+
+/// The Chat path: read the phone once before a turn, then let the guest's
+/// read_day tool answer from the same snapshot the proactive run would see.
+Future<void> writeDaySnapshot({
+  required Directory dataDir,
+  required String city,
+  DateTime? now,
+}) async {
+  final at = now ?? DateTime.now();
+  // A platform channel that never answers must not hold up a Chat turn.
+  final calendar = await CalendarAccess.read()
+      .timeout(const Duration(seconds: 2), onTimeout: () => CalendarDay.empty);
+  WeatherSnapshot? weather;
+  if (city.trim().isNotEmpty) {
+    weather = await WeatherClient()
+        .fetch(city)
+        .timeout(const Duration(seconds: 3), onTimeout: () => null);
+  }
+  await writeDayContext(
+    DayContext(
+      now: at,
+      events: calendar.events,
+      calendarGranted: calendar.granted,
+      weather: weather,
+      trigger: 'chat',
+    ),
+    dataDir: dataDir,
+  );
 }
 
 String buildProactivePrompt(DayContext context) {
@@ -232,7 +308,9 @@ String buildProactivePrompt(DayContext context) {
   } else {
     buffer.writeln('- Weather: unavailable');
   }
-  if (context.events.isEmpty) {
+  if (!context.calendarGranted) {
+    buffer.writeln('- Calendar: not allowed (the user can allow it in Proactivity)');
+  } else if (context.events.isEmpty) {
     buffer.writeln('- Calendar, next 24 hours: nothing');
   } else {
     buffer.writeln('- Calendar, next 24 hours:');

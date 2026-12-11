@@ -163,6 +163,12 @@ Shipped in 0.7.0:
    Geocoding and the forecast are keyless, and no location permission is used.
 3. **Memory** entries, already app-owned.
 
+Both are written to `workspace/.pocket/day.json` before a proactive run and
+before a Chat turn. The `pocket-day.ts` extension exposes `read_day`, so asking
+"what does today look like?" in Chat uses the same calendar and weather the
+board was built from. The guest never gets the permission or the key; it reads
+the app's snapshot.
+
 Still missing:
 
 - **Local tasks.** The Tasks screen is still a placeholder, so due/overdue is not

@@ -41,7 +41,7 @@ void main() {
     expect(index, isNonNegative);
     expect(
       args[index + 1].split(','),
-      containsAll(['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls', 'codemode', 'render_home']),
+      containsAll(['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls', 'codemode', 'render_home', 'read_day']),
     );
     final proactive = buildPiArgs(settings, sessionId: 'pocket-proactive');
     expect(proactive[proactive.indexOf('--session-id') + 1], 'pocket-proactive');

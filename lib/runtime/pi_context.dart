@@ -23,11 +23,13 @@ class PiContextWriter {
   Directory get _skillsDir => Directory('${_agentDir.path}/skills/pocket');
   File get _extensionFile => File('${_agentDir.path}/extensions/pocket-memory.ts');
   File get _homeExtensionFile => File('${_agentDir.path}/extensions/pocket-home.ts');
+  File get _dayExtensionFile => File('${_agentDir.path}/extensions/pocket-day.ts');
 
   void write({MemoryStore? memory, SkillStore? skills}) {
     try {
       _agentDir.createSync(recursive: true);
       _writeHomeExtension();
+      _writeDayExtension();
       if (memory != null && skills != null) {
         _writeMemory(memory);
         _writeSkills(skills);
@@ -43,6 +45,13 @@ class PiContextWriter {
   void _writeHomeExtension() {
     _homeExtensionFile.parent.createSync(recursive: true);
     _homeExtensionFile.writeAsStringSync(homeExtensionSource);
+  }
+
+  /// Calendar and weather reach Chat through the same app-written snapshot the
+  /// proactive run uses. The guest never gets the permission itself.
+  void _writeDayExtension() {
+    _dayExtensionFile.parent.createSync(recursive: true);
+    _dayExtensionFile.writeAsStringSync(dayExtensionSource);
   }
 
   void _writeMemory(MemoryStore memory) {
@@ -139,6 +148,42 @@ export default function (pi: ExtensionAPI) {
           {
             type: "text",
             text: messages.length === 0 ? "Home cleared." : "Home updated."
+          }
+        ],
+        details: {}
+      };
+    }
+  });
+}
+''';
+
+/// A Pi extension that exposes the app's day snapshot to Chat. The app reads
+/// the device calendar and Open-Meteo; the guest only reads the result.
+const dayExtensionSource = r'''
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { existsSync, readFileSync } from "node:fs";
+
+const file = "/workspace/.pocket/day.json";
+
+export default function (pi: ExtensionAPI) {
+  pi.registerTool({
+    name: "read_day",
+    label: "Read day",
+    description:
+      "Read the phone's current day snapshot: time, the next 24 hours of calendar, and weather for the saved city. Read-only.",
+    promptGuidelines: [
+      "Use read_day before answering what today looks like, whether a time is free, or what the weather is.",
+      "If calendar.granted is false, say it is not allowed in Proactivity; never guess events."
+    ],
+    parameters: Type.Object({}),
+    async execute() {
+      const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+      return {
+        content: [
+          {
+            type: "text",
+            text: text || "No day snapshot yet. Ask the user to open Proactivity once."
           }
         ],
         details: {}

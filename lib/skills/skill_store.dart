@@ -50,6 +50,10 @@ const bundledSkills = <Skill>[
     body: '''
 # Morning brief
 
+Call `read_day` first. Use its time, calendar and weather. If `calendar.granted` is
+false, say it is not allowed in Proactivity and continue; never invent an event.
+If the snapshot says no day is available yet, say so in one line.
+
 Start with the date and one line on the weather.
 
 Then, in this order:
