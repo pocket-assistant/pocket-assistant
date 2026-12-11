@@ -1,0 +1,95 @@
+name: Build release assets
+
+# The signed APK cannot be built on the runner from the repository alone: it
+# needs the 150 MB runtime payload and the release keystore. This workflow
+# fetches the runtime, restores the key from repository secrets, builds the
+# app, and attaches the updater's two fixed-name assets to an existing release.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag, for example v0.7.0
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.2
+          channel: stable
+          cache: true
+
+      - name: Dependencies
+        run: flutter pub get
+
+      - name: Runtime toolchain
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends patchelf binutils
+
+      - name: Cache fetched runtime
+        uses: actions/cache@v4
+        with:
+          path: /tmp/rt
+          key: runtime-${{ hashFiles('runtime/pins.json') }}-${{ runner.os }}
+
+      - name: Fetch runtime
+        run: bash ./tool/fetch_runtime.sh /tmp/rt
+
+      - name: Bundle runtime into the app
+        run: bash ./tool/bundle_runtime.sh /tmp/rt
+
+      - name: Restore signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          umask 077
+          cat > android/key.properties <<EOF
+          storeFile=$RUNNER_TEMP/release.jks
+          storePassword=$STORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+
+      - name: Build release APK
+        run: flutter build apk --release --target-platform android-arm64
+
+      - name: Make updater assets
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version: //p' pubspec.yaml)
+          name=${version%%+*}
+          code=${version##*+}
+          bash tool/release_assets.sh build/app/outputs/flutter-apk/app-release.apk "$name" "$code"
+
+      - name: Verify signature
+        run: |
+          set -euo pipefail
+          $ANDROID_HOME/build-tools/37.0.0/apksigner verify --print-certs \
+            build/app/outputs/flutter-apk/app-release.apk | \
+            grep -q '96f38faa81f8d7f9e08f5a9df8e002e8c3e8929436a06e4c4545b98d16fc9be3'
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release upload "${{ inputs.tag }}" dist/pocket-assistant.apk dist/version.json \
+            --clobber -R pocket-assistant/pocket-assistant
