@@ -77,16 +77,15 @@ jobs:
           set -euo pipefail
           version=$(sed -n 's/^version: //p' pubspec.yaml)
           name=${version%%+*}
-          # YYMMDD*1000 leaves 999 codes a day for canary builds: the same day's
-          # canary is above this stable, and the next day's stable is above every
-          # canary from this day. Android cannot downgrade a version code, so a
-          # canary user switching back waits for the next daily stable. Fits in
-          # the 32-bit version code until 2100. The code input is a hotfix
-          # override; leave it empty for a daily release.
+          # The same clock as the canary workflow: seconds since 2017-07-14.
+          # Every build outranks every earlier build in either channel, so a
+          # stable released after a canary installs over it, and a canary pushed
+          # after a stable installs over that. Fits the 32-bit code until 2084.
+          # The input is an escape hatch; leave it empty normally.
           if [ -n "${{ inputs.code }}" ]; then
             code="${{ inputs.code }}"
           else
-            code=$((10#$(date -u +%y%m%d) * 1000))
+            code=$(( $(date -u +%s) - 1500000000 ))
           fi
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "code=$code" >> "$GITHUB_OUTPUT"

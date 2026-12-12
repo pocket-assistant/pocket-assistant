@@ -79,13 +79,12 @@ jobs:
           set -euo pipefail
           base=$(sed -n 's/^version: //p' pubspec.yaml)
           name=${base%%+*}
-          day=$(date -u +%y%m%d)
-          # Stable is day*1000; canary fills the 999 codes above it, so a canary
-          # installs over the same day's stable and the next stable installs over
-          # any canary. 32-bit version code, valid until 2100.
-          # shortcut: more than 999 canary pushes in one UTC day repeats a code;
-          # the app would then see "up to date" until the next day.
-          code=$((10#$day * 1000 + (${{ github.run_number }} % 999) + 1))
+          # One clock for both channels: seconds since 2017-07-14. Every build,
+          # stable or canary, outranks every earlier build, so a canary pushed
+          # after a stable still installs. Fits the 32-bit code until 2084.
+          # shortcut: two builds starting in the same second share a code; the
+          # second is not offered. Rare enough to accept.
+          code=$(( $(date -u +%s) - 1500000000 ))
           echo "name=${name}-canary.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
           echo "code=${code}" >> "$GITHUB_OUTPUT"
 

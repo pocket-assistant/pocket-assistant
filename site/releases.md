@@ -50,7 +50,7 @@ notes against. It defaults to the value in `pubspec.yaml` and the release
 workflows override it:
 
 ```dart
-const String appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '0.11.0');
+const String appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '0.11.1');
 ```
 
 Both workflows pass `--dart-define=APP_VERSION=<versionName>` so Settings →
@@ -58,18 +58,18 @@ About → **Version** and the changelog marker match the APK that was built.
 
 `versionName` is what Android reports and what the update banner shows, taken
 from the release manifest rather than the build. Release builds compute
-`versionCode` on the runner, not from `pubspec.yaml`:
+`versionCode` on the runner from one clock shared by both channels, not from
+`pubspec.yaml`:
 
 | Build | `versionCode` | Example for 12 Dec 2026 |
 |---|---|---|
-| Daily stable | `YYMMDD * 1000` | `261212000` |
-| Canary | `YYMMDD * 1000 + run % 999 + 1` | `261212042` |
+| Stable and canary | `unix_seconds - 1500000000` | `297096381` |
 
-The scheme leaves 999 codes a day for canary, so the same day's canary is above
-its stable and the next day's stable is above every canary from the day before.
-Android refuses to install a lower code; that ordering is what lets a canary
-user switch back to stable. The value is a 32-bit integer, so it stays valid
-until 2100.
+Every build outranks every earlier build, whichever channel it came from: a
+canary pushed after a stable still installs, and a stable released after a canary
+still installs. A canary user can therefore switch back as soon as the next
+stable is built, not the next day. The value stays inside Android's 32-bit code
+until 2084; the only collision is two builds that start in the same second.
 
 The updater only offers a release whose `versionCode` is strictly greater than
 the installed one. A missing bump means "up to date" forever, no matter what was
@@ -114,9 +114,9 @@ builds, which have no updater.
 
 Canary updates arrive on every push, not once a day. Because both channels ship
 the same package, installing a canary replaces the stable app (data, key and
-runtime are kept), and the next daily stable installs over it. Only a build
-signed with the same release key can do that; the signature check on install is
-what stops anything else.
+runtime are kept), and the next stable built after it installs over it. Only a
+build signed with the same release key can do that; the signature check on
+install is what stops anything else.
 
 The workflow is `.github/workflows/canary-build.yml`. It runs on every push to
 `main` that touches code (docs-only pushes are skipped), names the build
