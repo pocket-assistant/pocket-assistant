@@ -14,4 +14,5 @@ cp "$SRC/adb/adb" "$DEST/libadb.so"
 chmod 755 "$DEST/libadb.so"
 for lib in "$SRC/adb"/*.so; do cp "$lib" "$DEST/"; done
 
-"$(dirname "$0")/verify_adb.sh" "$DEST"
+# The script is committed without an exec bit; bash is always available.
+bash "$(dirname "$0")/verify_adb.sh" "$DEST"
