@@ -16,18 +16,24 @@ abstract interface class SecretStore {
 }
 
 class KeystoreSecrets implements SecretStore {
-  KeystoreSecrets([FlutterSecureStorage? storage]) : _storage = storage ?? const FlutterSecureStorage();
+  KeystoreSecrets([FlutterSecureStorage? storage])
+    : _storage = storage ?? const FlutterSecureStorage();
 
   final FlutterSecureStorage _storage;
 
-  @override
-  Future<String?> read(String key) => _storage.read(key: key);
+  // A wedged Keystore must fail the setting, not hang the app.
+  static const _timeout = Duration(seconds: 5);
 
   @override
-  Future<void> write(String key, String value) => _storage.write(key: key, value: value);
+  Future<String?> read(String key) => _storage.read(key: key).timeout(_timeout);
 
   @override
-  Future<void> delete(String key) => _storage.delete(key: key);
+  Future<void> write(String key, String value) =>
+      _storage.write(key: key, value: value).timeout(_timeout);
+
+  @override
+  Future<void> delete(String key) =>
+      _storage.delete(key: key).timeout(_timeout);
 }
 
 /// The Nango credential, held by the app and used only from the app.
@@ -40,9 +46,11 @@ class ConnectorSettings extends ChangeNotifier {
     SecretStore? secrets,
     NangoApi Function(String baseUrl, String apiKey)? clientFactory,
     this.validator,
-  })  : _directory = dataDir,
-        _secrets = secrets ?? KeystoreSecrets(),
-        _clientFactory = clientFactory ?? ((baseUrl, apiKey) => NangoClient(baseUrl: baseUrl, apiKey: apiKey));
+  }) : _directory = dataDir,
+       _secrets = secrets ?? KeystoreSecrets(),
+       _clientFactory =
+           clientFactory ??
+           ((baseUrl, apiKey) => NangoClient(baseUrl: baseUrl, apiKey: apiKey));
 
   static const defaultBaseUrl = 'https://api.nango.dev';
   static const _keyName = 'nango.apiKey';
@@ -119,8 +127,10 @@ class ConnectorSettings extends ChangeNotifier {
   static void _requireSafeUrl(String url) {
     final uri = Uri.tryParse(url);
     final host = uri?.host ?? '';
-    final loopback = host == '127.0.0.1' || host == '::1' || host == 'localhost';
-    final safe = uri != null &&
+    final loopback =
+        host == '127.0.0.1' || host == '::1' || host == 'localhost';
+    final safe =
+        uri != null &&
         uri.hasAuthority &&
         uri.userInfo.isEmpty &&
         (uri.scheme == 'https' || (uri.scheme == 'http' && loopback));
@@ -154,7 +164,9 @@ class ConnectorSettings extends ChangeNotifier {
 
     await _secrets.write(_keyName, trimmedKey);
     baseUrl = trimmedUrl;
-    keyLast4 = trimmedKey.length <= 4 ? trimmedKey : trimmedKey.substring(trimmedKey.length - 4);
+    keyLast4 = trimmedKey.length <= 4
+        ? trimmedKey
+        : trimmedKey.substring(trimmedKey.length - 4);
     hasKey = true;
     _save();
     notifyListeners();
@@ -207,11 +219,13 @@ class ConnectorSettings extends ChangeNotifier {
 
   void _save() {
     _directory.createSync(recursive: true);
-    _file.writeAsStringSync(jsonEncode({
-      'baseUrl': baseUrl,
-      'installId': installId,
-      'gitAccess': gitAccess,
-      if (keyLast4 != null) 'keyLast4': keyLast4,
-    }));
+    _file.writeAsStringSync(
+      jsonEncode({
+        'baseUrl': baseUrl,
+        'installId': installId,
+        'gitAccess': gitAccess,
+        if (keyLast4 != null) 'keyLast4': keyLast4,
+      }),
+    );
   }
 }

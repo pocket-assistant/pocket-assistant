@@ -72,6 +72,7 @@ Widget tests inject `settingsOverride` and a harness; they do not touch path_pro
 - On device: Settings → About → Runtime → Install. It wipes the partial rootfs first, so retries are safe.
 - Proactivity needs calendar permission (Proactivity screen) and a weather city to know the day. Without either it still runs from time and memory; it never invents an event.
 - The version shown in Settings comes from `lib/app_version.dart` (`APP_VERSION` dart-define, default in that file); bump it with `pubspec.yaml`.
+- `android:allowBackup="false"`: the provider key lives in the Keystore and is not backed up. Restoring the encrypted preferences without that key wedges `flutter_secure_storage` on some devices, so secure reads/writes carry a 5 s timeout and startup cannot hang on them.
 - `runtime/pins.json` claims checksums are verified at install time; today they are only verified at fetch time. Don't rely on the app re-checking.
 - No codegen, migrations, or backend. Never commit runtime binaries.
 - CI fetches and bundles the runtime, then asserts the APK payload. Keep that order: fetch/bundle → analyze → test → build.

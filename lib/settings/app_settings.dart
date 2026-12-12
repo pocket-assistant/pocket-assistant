@@ -45,20 +45,36 @@ const providerCatalog = <ProviderOption>[
     baseUrl: 'https://opencode.ai/inference/openai/v1',
     note: 'OpenAI-compatible · model list fetched live',
   ),
-  ProviderOption(id: 'anthropic', label: 'Anthropic', models: ['claude-sonnet-4-5']),
+  ProviderOption(
+    id: 'anthropic',
+    label: 'Anthropic',
+    models: ['claude-sonnet-4-5'],
+  ),
   ProviderOption(id: 'openai', label: 'OpenAI', models: ['gpt-5.4']),
   ProviderOption(id: 'google', label: 'Google', models: ['gemini-3-pro']),
-  ProviderOption(id: 'openrouter', label: 'OpenRouter', models: ['openrouter/auto']),
-  ProviderOption(id: 'radius', label: 'Radius', models: ['radius/auto'], note: 'Pi\'s own gateway'),
+  ProviderOption(
+    id: 'openrouter',
+    label: 'OpenRouter',
+    models: ['openrouter/auto'],
+  ),
+  ProviderOption(
+    id: 'radius',
+    label: 'Radius',
+    models: ['radius/auto'],
+    note: 'Pi\'s own gateway',
+  ),
 ];
 
 /// The chosen provider, the fetched model list, and the key — which never appears
 /// in this file's JSON. Only its presence is recorded here.
 class AppSettings extends ChangeNotifier {
-  AppSettings({required Directory dataDir, FlutterSecureStorage? storage, ModelCatalog? catalog})
-      : _directory = dataDir,
-        _storage = storage ?? const FlutterSecureStorage(),
-        _catalog = catalog ?? ModelCatalog();
+  AppSettings({
+    required Directory dataDir,
+    FlutterSecureStorage? storage,
+    ModelCatalog? catalog,
+  }) : _directory = dataDir,
+       _storage = storage ?? const FlutterSecureStorage(),
+       _catalog = catalog ?? ModelCatalog();
 
   static const _keyName = 'provider.apiKey';
   static const _fileName = 'provider.json';
@@ -78,8 +94,10 @@ class AppSettings extends ChangeNotifier {
 
   Directory get dataDir => _directory;
 
-  ProviderOption get provider => providerCatalog
-      .firstWhere((p) => p.id == providerId, orElse: () => providerCatalog.first);
+  ProviderOption get provider => providerCatalog.firstWhere(
+    (p) => p.id == providerId,
+    orElse: () => providerCatalog.first,
+  );
 
   File get _file => File('${_directory.path}/$_fileName');
 
@@ -117,7 +135,10 @@ class AppSettings extends ChangeNotifier {
     // request. If this provider can fetch, an empty cache means no model yet.
     if (provider.canFetchModels && models.isEmpty) model = '';
     try {
-      hasKey = (await _storage.read(key: _keyName))?.isNotEmpty ?? false;
+      final stored = await _storage
+          .read(key: _keyName)
+          .timeout(const Duration(seconds: 5));
+      hasKey = stored?.isNotEmpty ?? false;
     } catch (_) {
       hasKey = false;
     }
@@ -152,10 +173,12 @@ class AppSettings extends ChangeNotifier {
   Future<void> setKey(String key) async {
     final trimmed = key.trim();
     if (trimmed.isEmpty) {
-      await _storage.delete(key: _keyName);
+      await _storage.delete(key: _keyName).timeout(_keystoreTimeout);
       hasKey = false;
     } else {
-      await _storage.write(key: _keyName, value: trimmed);
+      await _storage
+          .write(key: _keyName, value: trimmed)
+          .timeout(_keystoreTimeout);
       hasKey = true;
     }
     notifyListeners();
@@ -164,7 +187,10 @@ class AppSettings extends ChangeNotifier {
     if (hasKey && provider.canFetchModels) await refreshModels();
   }
 
-  Future<String?> readKey() => _storage.read(key: _keyName);
+  static const _keystoreTimeout = Duration(seconds: 5);
+
+  Future<String?> readKey() =>
+      _storage.read(key: _keyName).timeout(_keystoreTimeout);
 
   /// Runtime installation lives outside this file, but it decides whether Chat
   /// can start Pi. Screens call this so Chat re-resolves without an app restart.
@@ -194,13 +220,16 @@ class AppSettings extends ChangeNotifier {
 
   Future<void> _save() async {
     _directory.createSync(recursive: true);
-    _file.writeAsStringSync(jsonEncode({
-      'providerId': providerId,
-      'model': model,
-      'releaseChannel': releaseChannel.name,
-      if (baseUrl != null) 'baseUrl': baseUrl,
-      if (modelsFetchedAt != null) 'modelsFetchedAt': modelsFetchedAt!.toIso8601String(),
-      'models': models.map((m) => m.toJson()).toList(),
-    }));
+    _file.writeAsStringSync(
+      jsonEncode({
+        'providerId': providerId,
+        'model': model,
+        'releaseChannel': releaseChannel.name,
+        if (baseUrl != null) 'baseUrl': baseUrl,
+        if (modelsFetchedAt != null)
+          'modelsFetchedAt': modelsFetchedAt!.toIso8601String(),
+        'models': models.map((m) => m.toJson()).toList(),
+      }),
+    );
   }
 }

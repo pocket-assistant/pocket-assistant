@@ -75,14 +75,17 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
   Future<void> _load() async {
     Directory directory;
     try {
-      directory = await getApplicationSupportDirectory();
+      directory = await getApplicationSupportDirectory().timeout(
+        const Duration(seconds: 10),
+      );
     } catch (e) {
       // Falling back to systemTemp looks healthy but silently loses every setting
       // and the transcript on the next launch. Say so instead.
       debugPrint('storage unavailable: $e');
       if (mounted) {
-        setState(() => _storageError =
-            'Pocket Assistant cannot open its storage, so settings and chat cannot be saved.');
+        setState(
+          () => _storageError = 'Pocket Assistant cannot open its storage, so settings and chat cannot be saved.',
+        );
       }
       return;
     }
@@ -126,17 +129,25 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
 
   /// One GitHub release body per installed version, shown after the shell is
   /// laid out so it cannot delay startup.
-  Future<void> _showChangelog(Directory directory, ReleaseChannel channel) async {
-    final notes = await ReleaseNotesStore(dataDir: directory, channel: channel).takeUnseen();
+  Future<void> _showChangelog(
+    Directory directory,
+    ReleaseChannel channel,
+  ) async {
+    final notes = await ReleaseNotesStore(
+      dataDir: directory,
+      channel: channel,
+    ).takeUnseen();
     if (notes == null || !mounted) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final context = _navigatorKey.currentContext;
       if (context == null) return;
-      unawaited(showDialog<void>(
-        context: context,
-        builder: (_) => ChangelogDialog(notes: notes),
-      ));
+      unawaited(
+        showDialog<void>(
+          context: context,
+          builder: (_) => ChangelogDialog(notes: notes),
+        ),
+      );
     });
   }
 
@@ -151,13 +162,13 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
       home: _storageError != null
           ? _StorageError(message: _storageError!, onRetry: _load)
           : settings == null
-              ? const Scaffold(backgroundColor: Pd.canvas, body: SizedBox.shrink())
-              : Shell(
-                  settings: settings,
-                  connectors: _connectors,
-                  memory: _memory,
-                  skills: _skills,
-                ),
+          ? const Scaffold(backgroundColor: Pd.canvas, body: SizedBox.shrink())
+          : Shell(
+              settings: settings,
+              connectors: _connectors,
+              memory: _memory,
+              skills: _skills,
+            ),
     );
     final updater = _updater;
     return updater == null ? app : UpdateScope(updater: updater, child: app);
@@ -183,12 +194,20 @@ class _StorageError extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.sd_card_alert_outlined, size: 32, color: Pd.stuckAmber),
+                const Icon(
+                  Icons.sd_card_alert_outlined,
+                  size: 32,
+                  color: Pd.stuckAmber,
+                ),
                 const SizedBox(height: 14),
                 Text(
                   message,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 13, height: 1.45, color: Pd.ink),
+                  style: const TextStyle(
+                    fontSize: 13,
+                    height: 1.45,
+                    color: Pd.ink,
+                  ),
                 ),
                 const SizedBox(height: 16),
                 FilledButton(
@@ -248,9 +267,11 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       skills: widget.skills,
       isChatBusy: () => _chatKey.currentState?.busy ?? false,
     );
-    unawaited(_proactive.load().then((_) {
-      if (mounted) unawaited(_proactive.maybeRun());
-    }));
+    unawaited(
+      _proactive.load().then((_) {
+        if (mounted) unawaited(_proactive.maybeRun());
+      }),
+    );
     // A slow foreground tick catches a calendar item that comes into range
     // while the app is open. Closed-app runs are the next release.
     _timer = Timer.periodic(
