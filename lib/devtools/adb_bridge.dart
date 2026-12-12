@@ -44,6 +44,11 @@ class AdbBridge {
 
   Future<AdbVersion> devices() => _run(const ['devices', '-l']);
 
+  /// Advertised `_adb-tls-connect` services, used to find the connect port
+  /// after pairing without making the user copy it from Settings.
+  Future<AdbVersion> mdnsServices() =>
+      _run(const ['mdns', 'services'], timeout: const Duration(seconds: 15));
+
   Future<AdbVersion> _run(
     List<String> arguments, {
     Duration timeout = const Duration(seconds: 20),

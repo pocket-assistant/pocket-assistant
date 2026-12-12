@@ -20,6 +20,7 @@ class MainActivity : FlutterActivity() {
     /// only an activity can show a runtime permission prompt.
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        DevToolsChannel(this).register(flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pocketassistant/permissions")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
