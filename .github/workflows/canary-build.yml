@@ -111,6 +111,11 @@ jobs:
           "$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | \
             grep -q '96f38faa81f8d7f9e08f5a9df8e002e8c3e8929436a06e4c4545b98d16fc9be3'
 
+      # shortcut: a side-by-side .debug build for diagnosing release-only startup;
+      # drop this step and its upload once the release app opens on the S26.
+      - name: Build debug APK
+        run: flutter build apk --debug --target-platform android-arm64
+
       - name: Publish canary
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -123,5 +128,6 @@ jobs:
           else
             gh release edit canary -R pocket-assistant/pocket-assistant --notes "$notes"
           fi
+          cp build/app/outputs/flutter-apk/app-debug.apk /tmp/pocket-assistant-debug.apk
           gh release upload canary -R pocket-assistant/pocket-assistant \
-            dist/pocket-assistant.apk dist/version.json --clobber
+            dist/pocket-assistant.apk dist/version.json /tmp/pocket-assistant-debug.apk --clobber
