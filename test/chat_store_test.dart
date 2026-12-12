@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pocketassistant/agent/attachment.dart';
 import 'package:pocketassistant/agent/chat_store.dart';
 import 'package:pocketassistant/agent/conversation.dart';
 
@@ -19,6 +20,43 @@ void main() {
     expect(loaded.first.text, 'hello');
     expect(loaded.last.role, Role.chief);
     expect(loaded.last.text, '**hi**');
+    directory.deleteSync(recursive: true);
+  });
+
+  test('attachments in a transcript survive a save and a load', () {
+    final directory = Directory.systemTemp.createTempSync('pocket-store-');
+    const attachment = Attachment(
+      name: 'shot.png',
+      localPath: '/data/shot.png',
+      guestPath: '/workspace/.pocket/attachments/1-shot.png',
+      kind: AttachmentKind.image,
+      bytes: 42,
+    );
+    ChatStore(directory).save([
+      ChatMessage(role: Role.you, text: '', attachments: const [attachment]),
+    ]);
+
+    final loaded = ChatStore(directory).load();
+
+    expect(loaded, hasLength(1));
+    expect(loaded.single.text, isEmpty);
+    expect(loaded.single.attachments, hasLength(1));
+    expect(loaded.single.attachments.single.guestPath, attachment.guestPath);
+    expect(loaded.single.attachments.single.kind, AttachmentKind.image);
+    directory.deleteSync(recursive: true);
+  });
+
+  test('a transcript written before attachments existed still loads', () {
+    final directory = Directory.systemTemp.createTempSync('pocket-store-');
+    File('${directory.path}/chat.json').writeAsStringSync(
+      '[{"role":"you","text":"hello"},{"role":"chief","text":"hi"}]',
+    );
+
+    final loaded = ChatStore(directory).load();
+
+    expect(loaded, hasLength(2));
+    expect(loaded.first.text, 'hello');
+    expect(loaded.first.attachments, isEmpty);
     directory.deleteSync(recursive: true);
   });
 

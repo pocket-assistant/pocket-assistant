@@ -1,12 +1,16 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 
 import '../agent/agent_harness.dart';
+import '../agent/attachment.dart';
+import '../agent/attachment_intake.dart';
 import '../agent/background.dart';
 import '../agent/chat_store.dart';
+import '../agent/composer_picker.dart';
 import '../agent/conversation.dart';
 import '../agent/harness_factory.dart';
 import '../agent/notifications.dart';
@@ -31,6 +35,7 @@ class ChatScreen extends StatefulWidget {
     this.memory,
     this.skills,
     this.dayStore,
+    this.picker,
     super.key,
   });
 
@@ -42,6 +47,10 @@ class ChatScreen extends StatefulWidget {
 
   /// Injected by tests; the app uses the fake harness until the runtime ships.
   final AgentHarness? harness;
+
+  /// Injected by tests so a composer test never opens a camera or the system
+  /// file browser. The app builds a [DeviceComposerPicker] on first use.
+  final ComposerPicker? picker;
 
   @override
   State<ChatScreen> createState() => ChatScreenState();
@@ -61,6 +70,11 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _restored = false;
   bool _mcpDirty = false;
   bool _mcpSyncing = false;
+
+  /// Files chosen for the next turn. They are sent with it and then gone.
+  final List<Attachment> _pending = [];
+  ComposerPicker? _picker;
+  bool _attaching = false;
 
   @override
   void initState() {
@@ -244,6 +258,87 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     await _send();
   }
 
+  /// Built once: the picker holds a plugin instance and an intake directory.
+  ComposerPicker get _composerPicker => _picker ??= widget.picker ??
+      DeviceComposerPicker(
+        intake: AttachmentIntake(
+          // Must be the workspace the guest mounts at /workspace, or Pi cannot
+          // open what was attached.
+          workspace: Directory('${widget.settings.dataDir.path}/workspace'),
+        ),
+      );
+
+  void _openAttachmentSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Pd.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(Pd.radiusSheet)),
+      ),
+      builder: (sheet) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 10),
+            _SheetAction(
+              key: const Key('attach-camera'),
+              icon: Icons.photo_camera_outlined,
+              label: 'Take photo',
+              onTap: () {
+                Navigator.of(sheet).pop();
+                unawaited(_attachOne(_composerPicker.takePhoto));
+              },
+            ),
+            _SheetAction(
+              key: const Key('attach-library'),
+              icon: Icons.photo_library_outlined,
+              label: 'Photo library',
+              onTap: () {
+                Navigator.of(sheet).pop();
+                unawaited(_attachOne(_composerPicker.pickPhoto));
+              },
+            ),
+            _SheetAction(
+              key: const Key('attach-files'),
+              icon: Icons.attach_file,
+              label: 'Choose file',
+              onTap: () {
+                Navigator.of(sheet).pop();
+                unawaited(_attachAll(_composerPicker.pickFiles));
+              },
+            ),
+            const SizedBox(height: 10),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _attachOne(Future<Attachment?> Function() pick) => _attachAll(() async {
+        final one = await pick();
+        return one == null ? const <Attachment>[] : <Attachment>[one];
+      });
+
+  Future<void> _attachAll(Future<List<Attachment>> Function() pick) async {
+    if (_attaching) return;
+    _attaching = true;
+    try {
+      final picked = await pick();
+      if (!mounted || picked.isEmpty) return;
+      setState(() => _pending.addAll(picked));
+    } catch (_) {
+      // A cancelled pick is normal; a failed copy is one snackbar, not a crash.
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('That file could not be attached.')),
+        );
+      }
+    } finally {
+      _attaching = false;
+    }
+  }
+
   Future<void> _send() async {
     // Facts the agent remembered last turn are in the inbox; the next process
     // must read the regenerated AGENTS.md. _resolveIfChanged restarts only when
@@ -272,8 +367,10 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final conversation = _conversation;
     if (conversation == null) return;
     final text = _input.text;
-    if (text.trim().isEmpty) return;
+    final attachments = List<Attachment>.of(_pending);
+    if (text.trim().isEmpty && attachments.isEmpty) return;
     _input.clear();
+    setState(_pending.clear);
     _busySince = DateTime.now();
     _ticker?.cancel();
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -290,7 +387,7 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (mcp != null && await mcp.refreshIfNeeded()) {
         await conversation.restart();
       }
-      final turn = conversation.send(text);
+      final turn = conversation.send(text, attachments: attachments);
       // The user's line is in the transcript now; keep it even if the process dies.
       _store?.save(conversation.messages);
       await turn;
@@ -380,7 +477,14 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
               child: Text(_harnessNote!, style: const TextStyle(fontSize: 10, color: Pd.faint)),
             ),
-          _Composer(controller: _input, onSend: _send, busy: conversation.busy),
+          _Composer(
+            controller: _input,
+            onSend: _send,
+            busy: conversation.busy,
+            attachments: _pending,
+            onRemove: (attachment) => setState(() => _pending.remove(attachment)),
+            onAttach: _openAttachmentSheet,
+          ),
         ],
       ),
     );
@@ -522,10 +626,85 @@ class _Bubble extends StatelessWidget {
           ),
           border: mine ? null : Border.all(color: Pd.hairline),
         ),
-        child: GptMarkdown(
-          message.text,
-          style: const TextStyle(fontSize: 14, height: 20 / 14, color: Pd.ink),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (message.attachments.isNotEmpty) ...[
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final attachment in message.attachments)
+                    _BubbleAttachment(attachment: attachment),
+                ],
+              ),
+              if (message.text.trim().isNotEmpty) const SizedBox(height: 8),
+            ],
+            // A turn can be attachments only; drawing an empty markdown block
+            // under them would leave a stray gap.
+            if (message.text.trim().isNotEmpty || message.attachments.isEmpty)
+              GptMarkdown(
+                message.text,
+                style: const TextStyle(fontSize: 14, height: 20 / 14, color: Pd.ink),
+              ),
+          ],
         ),
+      ),
+    );
+  }
+}
+
+/// What a sent file looks like in the transcript: no x, no border, just the
+/// picture or the file name the user chose.
+class _BubbleAttachment extends StatelessWidget {
+  const _BubbleAttachment({required this.attachment});
+
+  final Attachment attachment;
+
+  @override
+  Widget build(BuildContext context) {
+    if (attachment.isImage) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: Image.file(
+          File(attachment.localPath),
+          width: 120,
+          height: 120,
+          fit: BoxFit.cover,
+          errorBuilder: (context, error, stack) => Container(
+            width: 120,
+            height: 120,
+            color: Pd.surfaceTint,
+            child: const Center(
+              child: Icon(Icons.broken_image_outlined, size: 22, color: Pd.faint),
+            ),
+          ),
+        ),
+      );
+    }
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 200),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: Pd.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Pd.hairline),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.insert_drive_file_outlined, size: 16, color: Pd.muted),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              attachment.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12.5, color: Pd.ink),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -570,66 +749,214 @@ class _StatusLine extends StatelessWidget {
 }
 
 class _Composer extends StatelessWidget {
-  const _Composer({required this.controller, required this.onSend, required this.busy});
+  const _Composer({
+    required this.controller,
+    required this.onSend,
+    required this.busy,
+    required this.attachments,
+    required this.onRemove,
+    required this.onAttach,
+  });
 
   final TextEditingController controller;
   final Future<void> Function() onSend;
   final bool busy;
+  final List<Attachment> attachments;
+  final void Function(Attachment attachment) onRemove;
+  final VoidCallback onAttach;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        color: Pd.surface,
-        borderRadius: BorderRadius.circular(28),
-        border: Border.all(color: Pd.hairline),
-        boxShadow: const [
-          BoxShadow(color: Color(0x1A1C1712), blurRadius: 5, offset: Offset(0, 2)),
-        ],
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: const BoxDecoration(color: Pd.accentSoft, shape: BoxShape.circle),
-            child: SvgPicture.asset('assets/figma/plus.svg', width: 20, height: 20),
+    // The field is the only thing that decides whether Send is live, and it
+    // changes without the screen rebuilding, so watch it directly.
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: controller,
+      builder: (context, value, _) {
+        final canSend =
+            !busy && (value.text.trim().isNotEmpty || attachments.isNotEmpty);
+        return Container(
+          margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: Pd.surface,
+            borderRadius: BorderRadius.circular(28),
+            border: Border.all(color: Pd.hairline),
+            boxShadow: const [
+              BoxShadow(color: Color(0x1A1C1712), blurRadius: 5, offset: Offset(0, 2)),
+            ],
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: TextField(
-              controller: controller,
-              textInputAction: TextInputAction.send,
-              onSubmitted: (_) => onSend(),
-              decoration: const InputDecoration(
-                isCollapsed: true,
-                border: InputBorder.none,
-                hintText: 'Ask anything, or say what to build',
-                hintStyle: TextStyle(fontSize: 14, color: Pd.muted),
-              ),
-              style: const TextStyle(fontSize: 14, color: Pd.ink),
-            ),
-          ),
-          const SizedBox(width: 8),
-          GestureDetector(
-            key: const Key('chat-send'),
-            onTap: busy ? null : onSend,
-            child: Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                color: busy ? Pd.hairline : Pd.accent,
-                shape: BoxShape.circle,
-                boxShadow: const [
-                  BoxShadow(color: Color(0x291C1712), blurRadius: 5, offset: Offset(0, 2)),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (attachments.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final attachment in attachments)
+                        _AttachmentChip(
+                          attachment: attachment,
+                          onRemove: busy ? null : () => onRemove(attachment),
+                        ),
+                    ],
+                  ),
+                ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  GestureDetector(
+                    key: const Key('chat-attach'),
+                    onTap: busy ? null : onAttach,
+                    child: Container(
+                      width: 36,
+                      height: 36,
+                      decoration: const BoxDecoration(
+                        color: Pd.accentSoft,
+                        shape: BoxShape.circle,
+                      ),
+                      child: SvgPicture.asset('assets/figma/plus.svg', width: 20, height: 20),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ConstrainedBox(
+                      // Six lines is about as tall as the thread can spare; past
+                      // that the field scrolls instead of eating the screen.
+                      constraints: const BoxConstraints(maxHeight: 132),
+                      child: TextField(
+                        controller: controller,
+                        minLines: 1,
+                        maxLines: 6,
+                        keyboardType: TextInputType.multiline,
+                        // Return inserts a line break; the button is the only send.
+                        textInputAction: TextInputAction.newline,
+                        decoration: const InputDecoration(
+                          isCollapsed: true,
+                          border: InputBorder.none,
+                          hintText: 'Ask anything, or say what to build',
+                          hintStyle: TextStyle(fontSize: 14, color: Pd.muted),
+                        ),
+                        style: const TextStyle(fontSize: 14, height: 20 / 14, color: Pd.ink),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  GestureDetector(
+                    key: const Key('chat-send'),
+                    onTap: canSend ? onSend : null,
+                    child: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: canSend ? Pd.accent : Pd.hairline,
+                        shape: BoxShape.circle,
+                        boxShadow: const [
+                          BoxShadow(color: Color(0x291C1712), blurRadius: 5, offset: Offset(0, 2)),
+                        ],
+                      ),
+                      child: SvgPicture.asset('assets/figma/send.svg', width: 20, height: 20),
+                    ),
+                  ),
                 ],
               ),
-              child: SvgPicture.asset('assets/figma/send.svg', width: 20, height: 20),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// One pending file: a thumbnail for an image, an icon for anything else, and
+/// an x that only exists while the turn is still the user's to edit.
+class _AttachmentChip extends StatelessWidget {
+  const _AttachmentChip({required this.attachment, required this.onRemove});
+
+  final Attachment attachment;
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 64,
+      height: 64,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Container(
+            width: 64,
+            height: 64,
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: Pd.surfaceTint,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Pd.hairline),
+            ),
+            child: attachment.isImage
+                ? Image.file(
+                    File(attachment.localPath),
+                    fit: BoxFit.cover,
+                    errorBuilder: (context, error, stack) => const Center(
+                      child: Icon(Icons.broken_image_outlined, size: 20, color: Pd.faint),
+                    ),
+                  )
+                : const Center(
+                    child: Icon(Icons.insert_drive_file_outlined, size: 22, color: Pd.muted),
+                  ),
+          ),
+          Positioned(
+            top: -6,
+            right: -6,
+            child: GestureDetector(
+              key: Key('attachment-remove-${attachment.name}'),
+              onTap: onRemove,
+              child: Container(
+                width: 20,
+                height: 20,
+                decoration: const BoxDecoration(color: Pd.ink, shape: BoxShape.circle),
+                child: const Icon(Icons.close, size: 12, color: Pd.surface),
+              ),
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// One row of the attachment sheet. A plain ListTile cannot carry the key the
+/// tests look for without leaking into the theme, so this is the whole row.
+class _SheetAction extends StatelessWidget {
+  const _SheetAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    super.key,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        child: Row(
+          children: [
+            Icon(icon, size: 20, color: Pd.muted),
+            const SizedBox(width: 14),
+            Text(
+              label,
+              style: const TextStyle(fontSize: 15, color: Pd.ink),
+            ),
+          ],
+        ),
       ),
     );
   }

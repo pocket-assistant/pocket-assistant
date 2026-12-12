@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'attachment.dart';
 import 'conversation.dart';
 
 /// The visible transcript, stored beside provider.json so an app update or a
@@ -26,9 +27,18 @@ class ChatStore {
       return raw.whereType<Map>().map((entry) {
         final role = entry['role'] == 'you' ? Role.you : Role.chief;
         final text = entry['text'];
+        final attachments = entry['attachments'];
         return ChatMessage(
           role: role,
           text: text is String ? text : '',
+          // Transcripts written before attachments existed have no key; they
+          // must keep loading exactly as they did.
+          attachments: attachments is List
+              ? attachments
+                  .map(Attachment.fromJson)
+                  .whereType<Attachment>()
+                  .toList()
+              : const [],
         );
       }).toList();
     } catch (_) {
@@ -45,7 +55,14 @@ class ChatStore {
           : messages;
       final encoded = jsonEncode([
         for (final message in kept)
-          {'role': message.role == Role.you ? 'you' : 'chief', 'text': message.text},
+          {
+            'role': message.role == Role.you ? 'you' : 'chief',
+            'text': message.text,
+            if (message.attachments.isNotEmpty)
+              'attachments': [
+                for (final attachment in message.attachments) attachment.toJson(),
+              ],
+          },
       ]);
       final temp = File('${_file.path}.tmp');
       temp.writeAsStringSync(encoded);

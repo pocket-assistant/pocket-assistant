@@ -3,14 +3,25 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'agent_harness.dart';
+import 'attachment.dart';
 
 enum Role { you, chief }
 
 class ChatMessage {
-  ChatMessage({required this.role, required this.text, this.streaming = false});
+  ChatMessage({
+    required this.role,
+    required this.text,
+    this.attachments = const [],
+    this.streaming = false,
+  });
 
   final Role role;
   String text;
+
+  /// Files the user attached to this turn. Always empty for Chief: the agent
+  /// answers in text, and the transcript shows what was sent, not what came back.
+  final List<Attachment> attachments;
+
   bool streaming;
 }
 
@@ -55,13 +66,17 @@ class Conversation extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> send(String text) async {
+  Future<void> send(String text, {List<Attachment> attachments = const []}) async {
     final trimmed = text.trim();
-    if (trimmed.isEmpty || _busy) return;
+    // An attachment on its own is a complete turn: the agent can open the file
+    // and the transcript still has something to show.
+    if ((trimmed.isEmpty && attachments.isEmpty) || _busy) return;
 
     _busy = true;
     _error = null;
-    _messages.add(ChatMessage(role: Role.you, text: trimmed));
+    _messages.add(
+      ChatMessage(role: Role.you, text: trimmed, attachments: attachments),
+    );
     final reply = ChatMessage(role: Role.chief, text: '', streaming: true);
     _messages.add(reply);
     _reply = reply;
@@ -70,7 +85,7 @@ class Conversation extends ChangeNotifier {
     final completer = Completer<void>();
     _turn = completer;
     try {
-      _sub = _harness.send(trimmed).listen(
+      _sub = _harness.send(promptForTurn(trimmed, attachments)).listen(
         (event) {
           switch (event) {
             case AgentStatusChanged(label: final label):

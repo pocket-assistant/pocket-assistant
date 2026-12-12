@@ -1,7 +1,7 @@
 name: pocketassistant
 description: "Pocket Assistant"
 publish_to: 'none'
-version: 0.10.0+38
+version: 0.11.0+39
 
 environment:
   sdk: ^3.13.2
@@ -12,9 +12,11 @@ dependencies:
   crypto: ^3.0.8
   flutter:
     sdk: flutter
+  file_picker: ^10.1.9
   flutter_secure_storage: ^11.2.0
   flutter_svg: ^2.5.1
   gpt_markdown: ^1.4.1
+  image_picker: ^1.1.2
   json_schema_builder: ^0.1.7
   path_provider: ^2.1.6
   url_launcher: ^6.3.3
