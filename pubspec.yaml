@@ -26,6 +26,14 @@ dev_dependencies:
     sdk: flutter
   flutter_lints: ^6.0.0
 
+# path_provider_android 2.3.x reaches the files dir through package:jni in a
+# synchronous FFI call. On some devices that lookup hangs a release build before
+# the first frame (flutter/flutter#184750), which reads as a blank screen. Stay
+# on the method-channel implementation; drop this when the JNI path is verified
+# on the S26.
+dependency_overrides:
+  path_provider_android: 2.2.23
+
 flutter:
   uses-material-design: true
   assets:
