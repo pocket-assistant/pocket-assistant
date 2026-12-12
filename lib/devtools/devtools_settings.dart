@@ -21,6 +21,14 @@ class DevToolsSettings extends ChangeNotifier {
 
   bool enabled = false;
   String address = '';
+
+  /// Expose the loopback adb server on the phone's tailnet IPv4. Needs
+  /// [enabled]: Developer Tools owns that server and kills it when off.
+  bool share = false;
+  String host = '';
+
+  /// Set once the user types a host; detection never overwrites it.
+  bool hostManual = false;
   int revision = 0;
 
   File get _file => File('${_directory.path}/$_fileName');
@@ -32,6 +40,9 @@ class DevToolsSettings extends ChangeNotifier {
       if (decoded is Map) {
         enabled = decoded['enabled'] == true;
         address = (decoded['address'] as String?) ?? '';
+        share = decoded['share'] == true;
+        host = (decoded['host'] as String?) ?? '';
+        hostManual = decoded['hostManual'] == true;
       }
     } catch (e) {
       debugPrint('devtools: could not load: $e');
@@ -53,11 +64,34 @@ class DevToolsSettings extends ChangeNotifier {
     await _save();
   }
 
+  Future<void> setShare(bool value) async {
+    if (share == value) return;
+    share = value;
+    notifyListeners();
+    await _save();
+  }
+
+  /// Detection passes `manual: false`; a typed address wins for good.
+  Future<void> setHost(String value, {bool manual = true}) async {
+    if (!manual && hostManual) return;
+    if (host == value && (!manual || hostManual)) return;
+    host = value;
+    if (manual) hostManual = true;
+    notifyListeners();
+    await _save();
+  }
+
   Future<void> _save() async {
     try {
       _directory.createSync(recursive: true);
       _file.writeAsStringSync(
-        jsonEncode({'enabled': enabled, 'address': address}),
+        jsonEncode({
+          'enabled': enabled,
+          'address': address,
+          'share': share,
+          'host': host,
+          'hostManual': hostManual,
+        }),
       );
     } catch (e) {
       debugPrint('devtools: could not save: $e');

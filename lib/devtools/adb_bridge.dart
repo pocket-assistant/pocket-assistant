@@ -34,6 +34,10 @@ class AdbBridge {
 
   final RuntimeLayout layout;
 
+  /// The loopback port this build's adb server listens on. The relay forwards
+  /// to the same port, so the two must agree.
+  static int get serverPort => kDebugMode ? 5039 : 5038;
+
   Future<AdbVersion> version() => _run(const ['version']);
 
   /// Pairs with the phone's Wireless debugging dialog. [code] is one-time and
@@ -126,7 +130,9 @@ class AdbBridge {
       'LD_LIBRARY_PATH': layout.nativeLibraryDir,
       'HOME': home.path,
       'PATH': '/system/bin:/system/xbin',
-      'ANDROID_ADB_SERVER_PORT': kDebugMode ? '5039' : '5038',
+      'ANDROID_ADB_SERVER_PORT': '$serverPort',
+      // The phone's server is spawned by this app's own client, same build, so
+      // a mismatch cannot kill it. The LA client sets the flag for itself.
     };
   }
 

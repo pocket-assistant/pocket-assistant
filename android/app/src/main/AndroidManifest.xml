@@ -1,5 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Android 17 gates inbound local-network sockets; the relay accepts adb on the tailnet IP only. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK"/>
     <!-- RuntimeChannel reads the active network's DNS servers so the guest
          resolver can be written with the ones the phone is actually using. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
