@@ -80,9 +80,14 @@ android {
     buildTypes {
         debug {
             // A debug build must install beside the release-signed app and have
-            // its own data, key and runtime.
+            // its own data, key and runtime. When the release key is available
+            // (local builds, the canary runner) sign with it so successive
+            // developer builds can update each other.
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            if (keystorePropertiesFile.exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
         release {
             // R8 strips classes that the engine and plugin registration reach by

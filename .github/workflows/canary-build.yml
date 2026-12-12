@@ -110,6 +110,18 @@ jobs:
           "$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | \
             grep -q '96f38faa81f8d7f9e08f5a9df8e002e8c3e8929436a06e4c4545b98d16fc9be3'
 
+      # Developer Tools spike: bundle adb only after the release APK is built, so
+      # the stable app stays clean and only the side-by-side .debug build carries
+      # the developer bridge.
+      - name: Fetch adb payload
+        run: bash ./tool/fetch_adb.sh /tmp/adb-rt
+
+      - name: Bundle adb into the debug APK
+        run: bash ./tool/bundle_adb.sh /tmp/adb-rt
+
+      - name: Build debug APK
+        run: flutter build apk --debug --target-platform android-arm64
+
       - name: Publish canary
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -122,5 +134,6 @@ jobs:
           else
             gh release edit canary -R pocket-assistant/pocket-assistant --notes "$notes"
           fi
+          cp build/app/outputs/flutter-apk/app-debug.apk /tmp/pocket-assistant-debug.apk
           gh release upload canary -R pocket-assistant/pocket-assistant \
-            dist/pocket-assistant.apk dist/version.json --clobber
+            dist/pocket-assistant.apk dist/version.json /tmp/pocket-assistant-debug.apk --clobber

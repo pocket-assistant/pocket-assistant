@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../agent/harness_factory.dart';
+import '../devtools/adb_bridge.dart';
 import '../app_version.dart';
 import '../settings/app_settings.dart';
 import '../settings/model_catalog.dart';
@@ -35,6 +37,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (mounted) setState(() => _runtimeReady = ready);
   }
 
+  /// Spike only: proves the host-side adb client executes and links on this
+  /// device. No device command, key or connection is involved yet.
+  Future<void> _testAdb(BuildContext context) async {
+    try {
+      final layout = await currentRuntimeLayout();
+      if (!layout.hasAdb) {
+        if (!context.mounted) return;
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('This build has no adb payload.')),
+        );
+        return;
+      }
+      final version = await AdbBridge(layout).version();
+      if (!context.mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('adb version'),
+          content: SingleChildScrollView(child: SelectableText(version.report)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialog).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text('adb failed: $e')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = widget.settings;
@@ -54,52 +90,80 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
                   children: [
                     const _SectionLabel('Provider'),
-                    _Card(children: [
-                      _Row(
-                        label: 'Provider',
-                        value: settings.provider.label,
-                        onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => ProvidersScreen(settings: settings),
-                        )),
-                      ),
-                      _Row(
-                        label: 'Model',
-                        value: settings.model.isEmpty
-                            ? (settings.provider.canFetchModels ? 'fetch models' : 'not set')
-                            : settings.model,
-                        accent: settings.model.isEmpty,
-                        onTap: () => _pickModel(context),
-                      ),
-                      _Row(
-                        label: 'API key',
-                        value: settings.hasKey ? 'in Keystore' : 'not set',
-                        accent: !settings.hasKey,
-                        onTap: () => _enterKey(context),
-                      ),
-                    ]),
+                    _Card(
+                      children: [
+                        _Row(
+                          label: 'Provider',
+                          value: settings.provider.label,
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  ProvidersScreen(settings: settings),
+                            ),
+                          ),
+                        ),
+                        _Row(
+                          label: 'Model',
+                          value: settings.model.isEmpty
+                              ? (settings.provider.canFetchModels
+                                    ? 'fetch models'
+                                    : 'not set')
+                              : settings.model,
+                          accent: settings.model.isEmpty,
+                          onTap: () => _pickModel(context),
+                        ),
+                        _Row(
+                          label: 'API key',
+                          value: settings.hasKey ? 'in Keystore' : 'not set',
+                          accent: !settings.hasKey,
+                          onTap: () => _enterKey(context),
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: 20),
                     const _SectionLabel('About'),
-                    _Card(children: [
-                      const _Row(label: 'Version', value: appVersion),
-                      // A debug build has no updater; do not show a dead switch.
-                      if (updater != null)
+                    _Card(
+                      children: [
+                        const _Row(label: 'Version', value: appVersion),
+                        // A debug build has no updater; do not show a dead switch.
+                        if (updater != null)
+                          _Row(
+                            label: 'Update channel',
+                            value: settings.releaseChannel.label,
+                            onTap: () => _pickChannel(context, settings),
+                          ),
                         _Row(
-                          label: 'Update channel',
-                          value: settings.releaseChannel.label,
-                          onTap: () => _pickChannel(context, settings),
+                          label: 'Updates',
+                          value: _updateLabel(updater),
+                          accent: updater?.release != null,
+                          onTap: updater == null
+                              ? null
+                              : () => _checkUpdates(context, updater),
                         ),
-                      _Row(
-                        label: 'Updates',
-                        value: _updateLabel(updater),
-                        accent: updater?.release != null,
-                        onTap: updater == null ? null : () => _checkUpdates(context, updater),
+                        _Row(
+                          label: 'Runtime',
+                          value: _runtimeReady == null
+                              ? 'checking…'
+                              : (_runtimeReady!
+                                    ? 'installed'
+                                    : 'not installed'),
+                          onTap: () => _installRuntime(context),
+                        ),
+                      ],
+                    ),
+                    if (kDebugMode) ...[
+                      const SizedBox(height: 20),
+                      const _SectionLabel('Developer'),
+                      _Card(
+                        children: [
+                          _Row(
+                            label: 'ADB bridge',
+                            value: 'run adb version',
+                            onTap: () => _testAdb(context),
+                          ),
+                        ],
                       ),
-                      _Row(
-                        label: 'Runtime',
-                        value: _runtimeReady == null ? 'checking…' : (_runtimeReady! ? 'installed' : 'not installed'),
-                        onTap: () => _installRuntime(context),
-                      ),
-                    ]),
+                    ],
                   ],
                 ),
               ),
@@ -156,7 +220,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final release = updater.release;
     return switch (updater.stage) {
       UpdateStage.checking => 'checking…',
-      UpdateStage.downloading => 'downloading ${(updater.progress * 100).round()}%',
+      UpdateStage.downloading =>
+        'downloading ${(updater.progress * 100).round()}%',
       UpdateStage.downloaded =>
         release == null ? 'automatic' : '${release.versionName} ready',
       UpdateStage.available =>
@@ -182,7 +247,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          reachable ? 'Pocket Assistant is up to date.' : 'Could not reach GitHub.',
+          reachable
+              ? 'Pocket Assistant is up to date.'
+              : 'Could not reach GitHub.',
         ),
       ),
     );
@@ -199,7 +266,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
         backgroundColor: Pd.surface,
         content: Row(
           children: [
-            SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+            SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
             SizedBox(width: 14),
             Text('Installing the runtime…', style: TextStyle(fontSize: 13)),
           ],
@@ -211,7 +282,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await _probeRuntime();
       widget.settings.runtimeChanged();
       if (context.mounted) Navigator.of(context).pop();
-      messenger.showSnackBar(const SnackBar(content: Text('Runtime installed.')));
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Runtime installed.')),
+      );
     } catch (e) {
       if (context.mounted) Navigator.of(context).pop();
       messenger.showSnackBar(SnackBar(content: Text('Runtime failed: $e')));
@@ -220,7 +293,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _pickModel(BuildContext context) async {
     final settings = widget.settings;
-    if (!settings.provider.canFetchModels && settings.provider.models.isEmpty) return;
+    if (!settings.provider.canFetchModels && settings.provider.models.isEmpty) {
+      return;
+    }
 
     await showModalBottomSheet<void>(
       context: context,
@@ -233,10 +308,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             listenable: settings,
             builder: (context) {
               final fetches = settings.provider.canFetchModels;
-              final list = fetches ? settings.models : [
-                for (final id in settings.provider.models)
-                  ModelInfo(id: id, name: id),
-              ];
+              final list = fetches
+                  ? settings.models
+                  : [
+                      for (final id in settings.provider.models)
+                        ModelInfo(id: id, name: id),
+                    ];
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -248,16 +325,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(settings.provider.label,
-                                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+                              Text(
+                                settings.provider.label,
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
                               const SizedBox(height: 2),
                               Text(
                                 settings.modelsFetchedAt == null
-                                    ? (settings.lastFetchError ?? (fetches ? 'not fetched yet' : 'built in'))
+                                    ? (settings.lastFetchError ??
+                                          (fetches
+                                              ? 'not fetched yet'
+                                              : 'built in'))
                                     : '${list.length} models · fetched just now',
                                 style: TextStyle(
                                   fontSize: 11,
-                                  color: settings.lastFetchError == null ? Pd.muted : Pd.stuckAmber,
+                                  color: settings.lastFetchError == null
+                                      ? Pd.muted
+                                      : Pd.stuckAmber,
                                 ),
                               ),
                             ],
@@ -282,7 +369,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     ? 'No models yet. Tap Refresh — the key is already stored.'
                                     : 'No models built in for this provider.',
                                 textAlign: TextAlign.center,
-                                style: const TextStyle(fontSize: 12.5, color: Pd.muted),
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  color: Pd.muted,
+                                ),
                               ),
                             ),
                           )
@@ -291,19 +381,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             itemBuilder: (context, i) {
                               final m = list[i];
                               return ListTile(
-                                title: Text(m.name, style: const TextStyle(fontSize: 13.5)),
+                                title: Text(
+                                  m.name,
+                                  style: const TextStyle(fontSize: 13.5),
+                                ),
                                 subtitle: m.description == null
                                     ? null
-                                    : Text(m.description!,
+                                    : Text(
+                                        m.description!,
                                         maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(fontSize: 11, color: Pd.muted)),
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          color: Pd.muted,
+                                        ),
+                                      ),
                                 trailing: m.id == settings.model
                                     ? const Icon(Icons.check, color: Pd.accent)
                                     : null,
                                 onTap: () async {
                                   await settings.selectModel(m.id);
-                                  if (context.mounted) Navigator.of(context).pop();
+                                  if (context.mounted) {
+                                    Navigator.of(context).pop();
+                                  }
                                 },
                               );
                             },
@@ -325,7 +425,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: Pd.surface,
-        title: const Text('API key', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w500)),
+        title: const Text(
+          'API key',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w500),
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -345,7 +448,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: Pd.accent),
             onPressed: () => Navigator.of(context).pop(controller.text),
@@ -377,8 +483,17 @@ class _Header extends StatelessWidget {
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w500)),
-              Text(subtitle, style: const TextStyle(fontSize: 11.5, color: Pd.muted)),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              Text(
+                subtitle,
+                style: const TextStyle(fontSize: 11.5, color: Pd.muted),
+              ),
             ],
           ),
         ],
@@ -394,12 +509,17 @@ class _SectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(left: 4, bottom: 8),
-        child: Text(
-          text.toUpperCase(),
-          style: const TextStyle(fontSize: 9.5, letterSpacing: 0.9, color: Pd.faint, fontWeight: FontWeight.w500),
-        ),
-      );
+    padding: const EdgeInsets.only(left: 4, bottom: 8),
+    child: Text(
+      text.toUpperCase(),
+      style: const TextStyle(
+        fontSize: 9.5,
+        letterSpacing: 0.9,
+        color: Pd.faint,
+        fontWeight: FontWeight.w500,
+      ),
+    ),
+  );
 }
 
 class _Card extends StatelessWidget {
@@ -418,7 +538,13 @@ class _Card extends StatelessWidget {
       child: Column(
         children: [
           for (var i = 0; i < children.length; i++) ...[
-            if (i > 0) const Divider(height: 1, indent: 14, endIndent: 14, color: Pd.hairline),
+            if (i > 0)
+              const Divider(
+                height: 1,
+                indent: 14,
+                endIndent: 14,
+                color: Pd.hairline,
+              ),
             children[i],
           ],
         ],
@@ -428,7 +554,12 @@ class _Card extends StatelessWidget {
 }
 
 class _Row extends StatelessWidget {
-  const _Row({required this.label, required this.value, this.onTap, this.accent = false});
+  const _Row({
+    required this.label,
+    required this.value,
+    this.onTap,
+    this.accent = false,
+  });
 
   final String label;
   final String value;
@@ -446,7 +577,10 @@ class _Row extends StatelessWidget {
             Expanded(child: Text(label, style: const TextStyle(fontSize: 13))),
             Text(
               value,
-              style: TextStyle(fontSize: 12, color: accent ? Pd.stuckAmber : Pd.muted),
+              style: TextStyle(
+                fontSize: 12,
+                color: accent ? Pd.stuckAmber : Pd.muted,
+              ),
             ),
             const SizedBox(width: 6),
             const Icon(Icons.chevron_right, size: 18, color: Pd.faint),
@@ -460,14 +594,18 @@ class _Row extends StatelessWidget {
 /// Minimal ListenableBuilder stand-in kept local so the screen has no extra
 /// dependency and no state management beyond ChangeNotifier.
 class ListenableBuilder extends StatelessWidget {
-  const ListenableBuilder({required this.listenable, required this.builder, super.key});
+  const ListenableBuilder({
+    required this.listenable,
+    required this.builder,
+    super.key,
+  });
 
   final Listenable listenable;
   final Widget Function(BuildContext) builder;
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
-        animation: listenable,
-        builder: (context, _) => builder(context),
-      );
+    animation: listenable,
+    builder: (context, _) => builder(context),
+  );
 }

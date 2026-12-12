@@ -65,12 +65,18 @@ class RuntimeLayout {
   String get talloc => '$nativeLibraryDir/libtalloc.so';
   String get shmem => '$nativeLibraryDir/libandroid-shmem.so';
 
+  /// The host-side adb client shipped for Developer Tools. It is optional: a
+  /// build without the payload simply has no developer bridge.
+  String get adb => '$nativeLibraryDir/libadb.so';
+
   String get tmpDir => '${dataDir.path}/tmp';
   String get rootfs => '${dataDir.path}/rootfs';
+
   /// Persistent agent workspace, outside the disposable rootfs. Bind-mounted
   /// into the guest at /workspace so updates and runtime reinstalls keep files.
   String get workspace => '${dataDir.path}/workspace';
   String get sessions => '$workspace/.pi/sessions';
+
   /// The guest mount point the workspace bind covers.
   String get guestWorkspace => '$rootfs/workspace';
   String get pi => '$rootfs/usr/local/bin/pi';
@@ -84,6 +90,8 @@ class RuntimeLayout {
   /// proot's DT_NEEDED lists libandroid-shmem.so. Without it the linker stops
   /// before proot runs, so a missing copy is a missing runtime, not a warning.
   bool get hasShmem => File(shmem).existsSync();
+
+  bool get hasAdb => File(adb).existsSync();
   bool get hasRootfs => File(rootfsShell).existsSync();
   bool get hasPi => File(pi).existsSync();
 
