@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../agent/harness_factory.dart';
 import '../devtools/developer_adb_screen.dart';
+import '../devtools/devtools_controller.dart';
 import '../app_version.dart';
 import '../settings/app_settings.dart';
 import '../settings/model_catalog.dart';
@@ -15,9 +16,10 @@ import 'providers_screen.dart';
 /// App chrome, not agent-driven. The Provider section lives here because it is
 /// the setting that decides whether anything works at all.
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({required this.settings, super.key});
+  const SettingsScreen({required this.settings, this.devtools, super.key});
 
   final AppSettings settings;
+  final DevToolsController? devtools;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -117,21 +119,46 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ],
                     ),
-                    if (kDebugMode) ...[
+                    if (kDebugMode && widget.devtools != null) ...[
                       const SizedBox(height: 20),
                       const _SectionLabel('Developer'),
-                      _Card(
-                        children: [
-                          _Row(
-                            label: 'ADB bridge',
-                            value: 'pair / connect',
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => const DeveloperAdbScreen(),
+                      ListenableBuilder(
+                        listenable: widget.devtools!,
+                        builder: (context) {
+                          final devtools = widget.devtools!;
+                          return _Card(
+                            children: [
+                              SwitchListTile(
+                                value: devtools.settings.enabled,
+                                onChanged: devtools.busy
+                                    ? null
+                                    : devtools.setEnabled,
+                                title: const Text(
+                                  'Developer tools',
+                                  style: TextStyle(fontSize: 15),
+                                ),
+                                subtitle: Text(
+                                  devtools.status,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Pd.muted,
+                                  ),
+                                ),
+                                contentPadding: EdgeInsets.zero,
                               ),
-                            ),
-                          ),
-                        ],
+                              _Row(
+                                label: 'ADB bridge',
+                                value: 'pair / connect',
+                                onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) =>
+                                        DeveloperAdbScreen(devtools: devtools),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          );
+                        },
                       ),
                     ],
                   ],

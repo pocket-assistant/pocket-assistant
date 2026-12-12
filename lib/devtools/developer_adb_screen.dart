@@ -4,11 +4,14 @@ import 'package:flutter/services.dart';
 import '../agent/harness_factory.dart';
 import '../theme/tokens.dart';
 import 'adb_bridge.dart';
+import 'devtools_controller.dart';
 
 /// Spike-only screen: pair with Wireless debugging and prove a connection.
 /// Nothing here is in the release app, and no Pi tool can call it yet.
 class DeveloperAdbScreen extends StatefulWidget {
-  const DeveloperAdbScreen({super.key});
+  const DeveloperAdbScreen({required this.devtools, super.key});
+
+  final DevToolsController devtools;
 
   @override
   State<DeveloperAdbScreen> createState() => _DeveloperAdbScreenState();
@@ -39,7 +42,9 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
     }
   }
 
-  Future<void> _run(Future<AdbVersion> Function(AdbBridge) action) async {
+  Future<AdbVersion?> _run(
+    Future<AdbVersion> Function(AdbBridge) action,
+  ) async {
     setState(() {
       _busy = true;
       _output = 'Running…';
@@ -48,14 +53,24 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
       final layout = await currentRuntimeLayout();
       if (!layout.hasAdb) {
         if (mounted) setState(() => _output = 'This build has no adb payload.');
-        return;
+        return null;
       }
       final result = await action(AdbBridge(layout));
       if (mounted) setState(() => _output = result.report);
+      return result;
     } catch (e) {
       if (mounted) setState(() => _output = 'Failed: $e');
+      return null;
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _connect() async {
+    final address = _connectAddress.text.trim();
+    final result = await _run((b) => b.connect(address));
+    if (result != null && adbConnected(result)) {
+      await widget.devtools.markConnected(address);
     }
   }
 
@@ -83,7 +98,7 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
       String? address;
       for (var attempt = 0; attempt < 5 && address == null; attempt++) {
         final mdns = await bridge.mdnsServices();
-        address = _findConnect(mdns.stdout);
+        address = findConnectAddress(mdns.stdout);
         if (address == null) {
           await Future<void>.delayed(const Duration(seconds: 1));
         }
@@ -100,10 +115,11 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
       final found = address;
       if (mounted) setState(() => _connectAddress.text = found);
       final connected = await bridge.connect(found);
-      if (connected.exitCode != 0) {
+      if (!adbConnected(connected)) {
         if (mounted) setState(() => _output = connected.report);
         return;
       }
+      await widget.devtools.markConnected(found);
       final devices = await bridge.devices();
       if (mounted) setState(() => _output = devices.report);
     } catch (e) {
@@ -111,15 +127,6 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-  }
-
-  String? _findConnect(String output) {
-    for (final line in output.split('\n')) {
-      if (!line.contains('_adb-tls-connect._tcp')) continue;
-      final match = RegExp(r'(\d{1,3}(?:\.\d{1,3}){3}:\d+)').firstMatch(line);
-      if (match != null) return match.group(1);
-    }
-    return null;
   }
 
   @override
@@ -167,9 +174,7 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
             spacing: 8,
             children: [
               FilledButton.tonal(
-                onPressed: _busy
-                    ? null
-                    : () => _run((b) => b.connect(_connectAddress.text.trim())),
+                onPressed: _busy ? null : _connect,
                 child: const Text('Connect'),
               ),
               OutlinedButton(

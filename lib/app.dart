@@ -15,6 +15,8 @@ import 'screens/home_screen.dart';
 import 'screens/tasks_screen.dart';
 import 'connectors/connector_settings.dart';
 import 'connectors/github_access.dart';
+import 'devtools/devtools_controller.dart';
+import 'devtools/devtools_settings.dart';
 import 'settings/app_settings.dart';
 import 'skills/skill_store.dart';
 import 'theme/tokens.dart';
@@ -43,6 +45,7 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
   MemoryStore? _memory;
   SkillStore? _skills;
   Updater? _updater;
+  DevToolsController? _devtools;
   bool _observing = false;
   String? _storageError;
   final _navigatorKey = GlobalKey<NavigatorState>();
@@ -62,13 +65,17 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _updater?.check();
+    if (state == AppLifecycleState.resumed) {
+      _updater?.check();
+      unawaited(_devtools?.ensureConnected() ?? Future<void>.value());
+    }
   }
 
   @override
   void dispose() {
     if (_observing) WidgetsBinding.instance.removeObserver(this);
     _updater?.dispose();
+    _devtools?.dispose();
     super.dispose();
   }
 
@@ -107,6 +114,10 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
     await memory.load();
     final skills = SkillStore(dataDir: directory);
     await skills.load();
+    final devtools = DevToolsController(
+      settings: DevToolsSettings(dataDir: directory),
+    );
+    await devtools.load();
     if (mounted) {
       debugPrint('startup: shell');
       setState(() {
@@ -114,6 +125,7 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
         _connectors = connectors;
         _memory = memory;
         _skills = skills;
+        _devtools = devtools;
       });
       // The binaries are harmless without the opt-in; pre-installing them in the
       // background is what makes the switch instant later.
@@ -176,6 +188,7 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
               connectors: _connectors,
               memory: _memory,
               skills: _skills,
+              devtools: _devtools,
             ),
     );
     final updater = _updater;
@@ -239,6 +252,7 @@ class Shell extends StatefulWidget {
     required this.connectors,
     this.memory,
     this.skills,
+    this.devtools,
     super.key,
   });
 
@@ -246,6 +260,7 @@ class Shell extends StatefulWidget {
   final ConnectorSettings? connectors;
   final MemoryStore? memory;
   final SkillStore? skills;
+  final DevToolsController? devtools;
 
   @override
   State<Shell> createState() => _ShellState();
@@ -375,6 +390,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         connectors: widget.connectors,
         memory: widget.memory,
         skills: widget.skills,
+        devtools: widget.devtools,
         proactive: _proactive,
         home: _home,
       ),

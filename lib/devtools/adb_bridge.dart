@@ -49,6 +49,10 @@ class AdbBridge {
   Future<AdbVersion> mdnsServices() =>
       _run(const ['mdns', 'services'], timeout: const Duration(seconds: 15));
 
+  /// Stops the app's adb server and its connections. The key stays on disk.
+  Future<AdbVersion> killServer() =>
+      _run(const ['kill-server'], timeout: const Duration(seconds: 10));
+
   Future<AdbVersion> _run(
     List<String> arguments, {
     Duration timeout = const Duration(seconds: 20),

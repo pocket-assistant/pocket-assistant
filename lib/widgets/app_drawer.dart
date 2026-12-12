@@ -4,6 +4,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../a2ui/home_controller.dart';
 import '../app_version.dart';
 import '../connectors/connector_settings.dart';
+import '../devtools/devtools_controller.dart';
 import '../memory/memory_store.dart';
 import '../proactive/proactive_controller.dart';
 import '../screens/connectors_screen.dart';
@@ -23,6 +24,7 @@ class AppDrawer extends StatelessWidget {
     this.connectors,
     this.memory,
     this.skills,
+    this.devtools,
     this.proactive,
     this.home,
     super.key,
@@ -32,6 +34,7 @@ class AppDrawer extends StatelessWidget {
   final ConnectorSettings? connectors;
   final MemoryStore? memory;
   final SkillStore? skills;
+  final DevToolsController? devtools;
   final ProactiveController? proactive;
   final HomeController? home;
 
@@ -118,9 +121,9 @@ class AppDrawer extends StatelessWidget {
     final connectors = this.connectors;
     navigator.pop();
     if (connectors == null) return;
-    navigator.push(MaterialPageRoute(
-      builder: (_) => ConnectorsScreen(settings: connectors),
-    ));
+    navigator.push(
+      MaterialPageRoute(builder: (_) => ConnectorsScreen(settings: connectors)),
+    );
   }
 
   void _openMemory(BuildContext context) {
@@ -128,7 +131,9 @@ class AppDrawer extends StatelessWidget {
     final memory = this.memory;
     navigator.pop();
     if (memory == null) return;
-    navigator.push(MaterialPageRoute(builder: (_) => MemoryScreen(memory: memory)));
+    navigator.push(
+      MaterialPageRoute(builder: (_) => MemoryScreen(memory: memory)),
+    );
   }
 
   void _openSkills(BuildContext context) {
@@ -136,15 +141,19 @@ class AppDrawer extends StatelessWidget {
     final skills = this.skills;
     navigator.pop();
     if (skills == null) return;
-    navigator.push(MaterialPageRoute(builder: (_) => SkillsScreen(skills: skills)));
+    navigator.push(
+      MaterialPageRoute(builder: (_) => SkillsScreen(skills: skills)),
+    );
   }
 
   void _openSettings(BuildContext context) {
     final navigator = Navigator.of(context);
     navigator.pop();
-    navigator.push(MaterialPageRoute(
-      builder: (_) => SettingsScreen(settings: settings),
-    ));
+    navigator.push(
+      MaterialPageRoute(
+        builder: (_) => SettingsScreen(settings: settings, devtools: devtools),
+      ),
+    );
   }
 
   void _openProactive(BuildContext context) {
@@ -153,9 +162,11 @@ class AppDrawer extends StatelessWidget {
     final home = this.home;
     navigator.pop();
     if (proactive == null || home == null) return;
-    navigator.push(MaterialPageRoute(
-      builder: (_) => ProactiveScreen(controller: proactive, home: home),
-    ));
+    navigator.push(
+      MaterialPageRoute(
+        builder: (_) => ProactiveScreen(controller: proactive, home: home),
+      ),
+    );
   }
 }
 
@@ -174,11 +185,19 @@ class _Header extends StatelessWidget {
             color: const Color(0xFFD9C4B4),
             border: Border.all(color: Colors.white, width: 2),
             boxShadow: const [
-              BoxShadow(color: Color(0x1F1C1712), blurRadius: 10, offset: Offset(0, 2)),
+              BoxShadow(
+                color: Color(0x1F1C1712),
+                blurRadius: 10,
+                offset: Offset(0, 2),
+              ),
             ],
           ),
           child: ClipOval(
-            child: SvgPicture.asset('assets/figma/avatar.svg', width: 48, height: 48),
+            child: SvgPicture.asset(
+              'assets/figma/avatar.svg',
+              width: 48,
+              height: 48,
+            ),
           ),
         ),
         const SizedBox(width: 12),
@@ -190,18 +209,21 @@ class _Header extends StatelessWidget {
               children: [
                 Text(
                   'Chief',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w500, color: Pd.ink),
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w500,
+                    color: Pd.ink,
+                  ),
                 ),
                 SizedBox(width: 6),
-                SizedBox(
-                  width: 7,
-                  height: 7,
-                  child: _LiveDot(),
-                ),
+                SizedBox(width: 7, height: 7, child: _LiveDot()),
               ],
             ),
             SizedBox(height: 2),
-            Text('on this phone', style: TextStyle(fontSize: 12, color: Pd.muted)),
+            Text(
+              'on this phone',
+              style: TextStyle(fontSize: 12, color: Pd.muted),
+            ),
           ],
         ),
       ],
