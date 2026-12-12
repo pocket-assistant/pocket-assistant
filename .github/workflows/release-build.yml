@@ -10,6 +10,9 @@ on:
       tag:
         description: Existing release tag, for example v0.7.0
         required: true
+      code:
+        description: Version code override (empty uses YYMMDD*1000)
+        required: false
 
 permissions:
   contents: write
@@ -78,8 +81,13 @@ jobs:
           # canary is above this stable, and the next day's stable is above every
           # canary from this day. Android cannot downgrade a version code, so a
           # canary user switching back waits for the next daily stable. Fits in
-          # the 32-bit version code until 2100.
-          code=$((10#$(date -u +%y%m%d) * 1000))
+          # the 32-bit version code until 2100. The code input is a hotfix
+          # override; leave it empty for a daily release.
+          if [ -n "${{ inputs.code }}" ]; then
+            code="${{ inputs.code }}"
+          else
+            code=$((10#$(date -u +%y%m%d) * 1000))
+          fi
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "code=$code" >> "$GITHUB_OUTPUT"
 

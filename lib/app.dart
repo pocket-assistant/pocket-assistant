@@ -170,17 +170,7 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
       home: _storageError != null
           ? _StorageError(message: _storageError!, onRetry: _load)
           : settings == null
-          // shortcut: diagnostic colour. Green means the Shell never built;
-          // a red launch window means main never ran. Revert with the fix.
-          ? const Scaffold(
-              backgroundColor: Color(0xFF0B6E4F),
-              body: Center(
-                child: Text(
-                  'Loading settings…',
-                  style: TextStyle(color: Color(0xFFFFFFFF), fontSize: 16),
-                ),
-              ),
-            )
+          ? const Scaffold(backgroundColor: Pd.canvas, body: SizedBox.shrink())
           : Shell(
               settings: settings,
               connectors: _connectors,
