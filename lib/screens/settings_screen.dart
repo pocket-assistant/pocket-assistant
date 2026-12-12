@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../agent/harness_factory.dart';
-import '../devtools/adb_bridge.dart';
+import '../devtools/developer_adb_screen.dart';
 import '../app_version.dart';
 import '../settings/app_settings.dart';
 import '../settings/model_catalog.dart';
@@ -35,40 +35,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _probeRuntime() async {
     final ready = await runtimeInstalled();
     if (mounted) setState(() => _runtimeReady = ready);
-  }
-
-  /// Spike only: proves the host-side adb client executes and links on this
-  /// device. No device command, key or connection is involved yet.
-  Future<void> _testAdb(BuildContext context) async {
-    try {
-      final layout = await currentRuntimeLayout();
-      if (!layout.hasAdb) {
-        if (!context.mounted) return;
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content: Text('This build has no adb payload.')),
-        );
-        return;
-      }
-      final version = await AdbBridge(layout).version();
-      if (!context.mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (dialog) => AlertDialog(
-          title: const Text('adb version'),
-          content: SingleChildScrollView(child: SelectableText(version.report)),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialog).pop(),
-              child: const Text('Close'),
-            ),
-          ],
-        ),
-      );
-    } catch (e) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(SnackBar(content: Text('adb failed: $e')));
-    }
   }
 
   @override
@@ -158,8 +124,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         children: [
                           _Row(
                             label: 'ADB bridge',
-                            value: 'run adb version',
-                            onTap: () => _testAdb(context),
+                            value: 'pair / connect',
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const DeveloperAdbScreen(),
+                              ),
+                            ),
                           ),
                         ],
                       ),

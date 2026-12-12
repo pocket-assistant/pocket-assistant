@@ -3,7 +3,7 @@ import 'dart:io';
 
 import '../runtime/runtime_layout.dart';
 
-/// What `adb version` said, or why it did not run.
+/// What an adb command said, or why it did not run.
 class AdbVersion {
   const AdbVersion({
     required this.exitCode,
@@ -26,19 +26,33 @@ class AdbVersion {
 ///
 /// This is the host side: the client's key lives in app-private storage, not in
 /// the guest, so a tool call can never read the credential that authorizes the
-/// phone. Developer Tools is the only caller; nothing here touches the network
-/// until a device command is added.
+/// phone. Developer Tools is the only caller.
 class AdbBridge {
   AdbBridge(this.layout);
 
   final RuntimeLayout layout;
 
-  Future<AdbVersion> version() async {
+  Future<AdbVersion> version() => _run(const ['version']);
+
+  /// Pairs with the phone's Wireless debugging dialog. [code] is one-time and
+  /// is deliberately not logged, stored or echoed back.
+  Future<AdbVersion> pair(String address, String code) =>
+      _run(['pair', address, code], timeout: const Duration(seconds: 60));
+
+  Future<AdbVersion> connect(String address) =>
+      _run(['connect', address], timeout: const Duration(seconds: 30));
+
+  Future<AdbVersion> devices() => _run(const ['devices', '-l']);
+
+  Future<AdbVersion> _run(
+    List<String> arguments, {
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
     final home = Directory('${layout.dataDir.path}/adb-home')
       ..createSync(recursive: true);
     final result = await Process.run(
       layout.adb,
-      const ['version'],
+      arguments,
       environment: {
         // adb is dynamically linked against the Termux libraries that ship as
         // jniLibs; nativeLibraryDir is where Android extracts them.
@@ -48,7 +62,7 @@ class AdbBridge {
       },
       stdoutEncoding: utf8,
       stderrEncoding: utf8,
-    ).timeout(const Duration(seconds: 20));
+    ).timeout(timeout);
     return AdbVersion(
       exitCode: result.exitCode,
       stdout: '${result.stdout}',
