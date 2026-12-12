@@ -16,6 +16,7 @@ import '../agent/harness_factory.dart';
 import '../agent/notifications.dart';
 import '../connectors/agent_mcp.dart';
 import '../connectors/connector_settings.dart';
+import '../devtools/devtools_controller.dart';
 import '../memory/memory_store.dart';
 import '../proactive/day_context.dart';
 import '../proactive/proactive_store.dart';
@@ -34,6 +35,7 @@ class ChatScreen extends StatefulWidget {
     this.harness,
     this.memory,
     this.skills,
+    this.devtools,
     this.dayStore,
     this.picker,
     super.key,
@@ -43,6 +45,7 @@ class ChatScreen extends StatefulWidget {
   final ConnectorSettings? connectors;
   final MemoryStore? memory;
   final SkillStore? skills;
+  final DevToolsController? devtools;
   final ProactiveStore? dayStore;
 
   /// Injected by tests; the app uses the fake harness until the runtime ships.
@@ -82,6 +85,7 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     widget.settings.addListener(_onSettingsChanged);
     widget.connectors?.addListener(_onConnectorsChanged);
+    widget.devtools?.addListener(_onDevToolsChanged);
     _start();
   }
 
@@ -90,7 +94,10 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     super.didUpdateWidget(oldWidget);
     final settingsChanged = !identical(oldWidget.settings, widget.settings);
     final harnessChanged = !identical(oldWidget.harness, widget.harness);
-    final connectorsChanged = !identical(oldWidget.connectors, widget.connectors);
+    final connectorsChanged = !identical(
+      oldWidget.connectors,
+      widget.connectors,
+    );
     if (settingsChanged) {
       oldWidget.settings.removeListener(_onSettingsChanged);
       widget.settings.addListener(_onSettingsChanged);
@@ -100,6 +107,11 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       widget.connectors?.addListener(_onConnectorsChanged);
       _mcpDirty = true;
       unawaited(_syncMcp());
+    }
+    if (!identical(oldWidget.devtools, widget.devtools)) {
+      oldWidget.devtools?.removeListener(_onDevToolsChanged);
+      widget.devtools?.addListener(_onDevToolsChanged);
+      _resolvedSignature = null;
     }
     if (!identical(oldWidget.picker, widget.picker)) _picker = widget.picker;
     if (harnessChanged) {
@@ -125,6 +137,8 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   void _onSettingsChanged() => _resolveIfChanged();
 
+  void _onDevToolsChanged() => _resolveIfChanged();
+
   void _onConnectorsChanged() {
     _mcpDirty = true;
     unawaited(_syncMcp());
@@ -148,7 +162,8 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     return '${settings.providerId}|${settings.model}|${settings.hasKey}|$ready'
         '|${widget.memory?.revision ?? 0}|${widget.skills?.revision ?? 0}'
         '|$gitAccess'
-        '|${gitAccess ? (widget.connectors?.gitRevision ?? 0) : 0}';
+        '|${gitAccess ? (widget.connectors?.gitRevision ?? 0) : 0}'
+        '|${widget.devtools?.settings.revision ?? 0}';
   }
 
   Future<void> _start({int? token, String? signature}) async {
@@ -178,6 +193,7 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       memory: widget.memory,
       skills: widget.skills,
       connectors: widget.connectors,
+      devtools: widget.devtools?.settings.enabled ?? false,
     );
     if (!mounted || resolution != _resolveToken) {
       await choice.harness.dispose();
@@ -251,8 +267,11 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     // _send saves once when the turn starts and once when it settles.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
-        _scroll.animateTo(_scroll.position.maxScrollExtent,
-            duration: const Duration(milliseconds: 180), curve: Curves.easeOut);
+        _scroll.animateTo(
+          _scroll.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+        );
       }
     });
   }
@@ -274,7 +293,8 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   /// Built once: the picker holds a plugin instance and an intake directory.
-  ComposerPicker get _composerPicker => _picker ??= widget.picker ??
+  ComposerPicker get _composerPicker => _picker ??=
+      widget.picker ??
       DeviceComposerPicker(
         intake: AttachmentIntake(
           // Must be the workspace the guest mounts at /workspace, or Pi cannot
@@ -288,7 +308,9 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       context: context,
       backgroundColor: Pd.surface,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(Pd.radiusSheet)),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(Pd.radiusSheet),
+        ),
       ),
       builder: (sheet) => SafeArea(
         top: false,
@@ -330,7 +352,8 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _attachOne(Future<Attachment?> Function() pick) => _attachAll(() async {
+  Future<void> _attachOne(Future<Attachment?> Function() pick) =>
+      _attachAll(() async {
         final one = await pick();
         return one == null ? const <Attachment>[] : <Attachment>[one];
       });
@@ -345,13 +368,15 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       final error = _composerPicker.lastError;
       if (picked.isEmpty) {
         if (error != null) {
-          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-            SnackBar(content: Text(error)),
-          );
+          ScaffoldMessenger.maybeOf(context)
+              ?.showSnackBar(SnackBar(content: Text(error)));
         }
         return;
       }
-      var total = _pending.fold<int>(0, (sum, attachment) => sum + attachment.bytes);
+      var total = _pending.fold<int>(
+        0,
+        (sum, attachment) => sum + attachment.bytes,
+      );
       final accepted = <Attachment>[];
       for (final attachment in picked) {
         if (_pending.length + accepted.length >= AttachmentIntake.maxCount ||
@@ -370,7 +395,11 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       if (accepted.isEmpty) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text(error ?? 'Attach up to 10 files and 50 MB per message.')),
+          SnackBar(
+            content: Text(
+              error ?? 'Attach up to 10 files and 50 MB per message.',
+            ),
+          ),
         );
         return;
       }
@@ -379,7 +408,8 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
           SnackBar(
             content: Text(
-              error ?? 'Some files were skipped; 10 files and 50 MB per message.',
+              error ??
+                  'Some files were skipped; 10 files and 50 MB per message.',
             ),
           ),
         );
@@ -475,6 +505,7 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (conversation != null) _store?.save(conversation.messages);
     widget.settings.removeListener(_onSettingsChanged);
     widget.connectors?.removeListener(_onConnectorsChanged);
+    widget.devtools?.removeListener(_onDevToolsChanged);
     WidgetsBinding.instance.removeObserver(this);
     _conversation?.removeListener(_onChanged);
     _conversation?.dispose();
@@ -527,10 +558,16 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 : ListView.builder(
                     controller: _scroll,
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                    itemCount: messages.length + (conversation.status == null ? 0 : 1),
+                    itemCount:
+                        messages.length + (conversation.status == null ? 0 : 1),
                     itemBuilder: (context, i) {
-                      if (i < messages.length) return _Bubble(message: messages[i]);
-                      return _StatusLine(label: conversation.status!, since: _busySince);
+                      if (i < messages.length) {
+                        return _Bubble(message: messages[i]);
+                      }
+                      return _StatusLine(
+                        label: conversation.status!,
+                        since: _busySince,
+                      );
                     },
                   ),
           ),
@@ -539,14 +576,18 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           if (_harnessNote != null && !_harnessNote!.startsWith('pi ·'))
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
-              child: Text(_harnessNote!, style: const TextStyle(fontSize: 10, color: Pd.faint)),
+              child: Text(
+                _harnessNote!,
+                style: const TextStyle(fontSize: 10, color: Pd.faint),
+              ),
             ),
           _Composer(
             controller: _input,
             onSend: _send,
             busy: conversation.busy || _attaching,
             attachments: _pending,
-            onRemove: (attachment) => setState(() => _pending.remove(attachment)),
+            onRemove: (attachment) =>
+                setState(() => _pending.remove(attachment)),
             onAttach: _openAttachmentSheet,
           ),
         ],
@@ -572,7 +613,11 @@ class _ErrorNote extends StatelessWidget {
           Expanded(
             child: Text(
               message,
-              style: const TextStyle(fontSize: 11.5, height: 1.35, color: Pd.stuckAmber),
+              style: const TextStyle(
+                fontSize: 11.5,
+                height: 1.35,
+                color: Pd.stuckAmber,
+              ),
             ),
           ),
         ],
@@ -605,7 +650,11 @@ class _ChatHeader extends StatelessWidget {
                 borderRadius: BorderRadius.circular(20),
                 onTap: () => Scaffold.of(context).openDrawer(),
                 child: Center(
-                  child: SvgPicture.asset('assets/figma/menu.svg', width: 24, height: 24),
+                  child: SvgPicture.asset(
+                    'assets/figma/menu.svg',
+                    width: 24,
+                    height: 24,
+                  ),
                 ),
               ),
             ),
@@ -627,7 +676,11 @@ class _ChatHeader extends StatelessWidget {
                 borderRadius: BorderRadius.circular(20),
                 onTap: () => Scaffold.of(context).openDrawer(),
                 child: Center(
-                  child: SvgPicture.asset('assets/figma/menu.svg', width: 24, height: 24),
+                  child: SvgPicture.asset(
+                    'assets/figma/menu.svg',
+                    width: 24,
+                    height: 24,
+                  ),
                 ),
               ),
             ),
@@ -645,11 +698,19 @@ class _ChatHeader extends StatelessWidget {
                   color: const Color(0xFFD9C4B4),
                   border: Border.all(color: Colors.white, width: 2),
                   boxShadow: const [
-                    BoxShadow(color: Color(0x1F1C1712), blurRadius: 10, offset: Offset(0, 2)),
+                    BoxShadow(
+                      color: Color(0x1F1C1712),
+                      blurRadius: 10,
+                      offset: Offset(0, 2),
+                    ),
                   ],
                 ),
                 child: ClipOval(
-                  child: SvgPicture.asset('assets/figma/avatar.svg', width: 68, height: 68),
+                  child: SvgPicture.asset(
+                    'assets/figma/avatar.svg',
+                    width: 68,
+                    height: 68,
+                  ),
                 ),
               ),
             ),
@@ -710,7 +771,11 @@ class _Bubble extends StatelessWidget {
             if (message.text.trim().isNotEmpty || message.attachments.isEmpty)
               GptMarkdown(
                 message.text,
-                style: const TextStyle(fontSize: 14, height: 20 / 14, color: Pd.ink),
+                style: const TextStyle(
+                  fontSize: 14,
+                  height: 20 / 14,
+                  color: Pd.ink,
+                ),
               ),
           ],
         ),
@@ -742,7 +807,11 @@ class _BubbleAttachment extends StatelessWidget {
             height: 120,
             color: Pd.surfaceTint,
             child: const Center(
-              child: Icon(Icons.broken_image_outlined, size: 22, color: Pd.faint),
+              child: Icon(
+                Icons.broken_image_outlined,
+                size: 22,
+                color: Pd.faint,
+              ),
             ),
           ),
         ),
@@ -759,7 +828,11 @@ class _BubbleAttachment extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.insert_drive_file_outlined, size: 16, color: Pd.muted),
+          const Icon(
+            Icons.insert_drive_file_outlined,
+            size: 16,
+            color: Pd.muted,
+          ),
           const SizedBox(width: 6),
           Flexible(
             child: Text(
@@ -801,11 +874,17 @@ class _StatusLine extends StatelessWidget {
           Text(
             label,
             style: const TextStyle(
-                fontSize: 15.5, fontWeight: FontWeight.w500, color: Pd.muted),
+              fontSize: 15.5,
+              fontWeight: FontWeight.w500,
+              color: Pd.muted,
+            ),
           ),
           if (elapsed != null) ...[
             const SizedBox(width: 9),
-            Text(elapsed, style: const TextStyle(fontSize: 12, color: Pd.faint)),
+            Text(
+              elapsed,
+              style: const TextStyle(fontSize: 12, color: Pd.faint),
+            ),
           ],
         ],
       ),
@@ -847,7 +926,11 @@ class _Composer extends StatelessWidget {
             borderRadius: BorderRadius.circular(28),
             border: Border.all(color: Pd.hairline),
             boxShadow: const [
-              BoxShadow(color: Color(0x1A1C1712), blurRadius: 5, offset: Offset(0, 2)),
+              BoxShadow(
+                color: Color(0x1A1C1712),
+                blurRadius: 5,
+                offset: Offset(0, 2),
+              ),
             ],
           ),
           child: Column(
@@ -861,10 +944,13 @@ class _Composer extends StatelessWidget {
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     itemCount: attachments.length,
-                    separatorBuilder: (context, index) => const SizedBox(width: 8),
+                    separatorBuilder: (context, index) =>
+                        const SizedBox(width: 8),
                     itemBuilder: (context, index) => _AttachmentChip(
                       attachment: attachments[index],
-                      onRemove: busy ? null : () => onRemove(attachments[index]),
+                      onRemove: busy
+                          ? null
+                          : () => onRemove(attachments[index]),
                     ),
                   ),
                 ),
@@ -878,13 +964,17 @@ class _Composer extends StatelessWidget {
                       key: const Key('chat-attach'),
                       onTap: busy ? null : onAttach,
                       child: Container(
-                      width: 36,
-                      height: 36,
-                      decoration: const BoxDecoration(
-                        color: Pd.accentSoft,
-                        shape: BoxShape.circle,
-                      ),
-                        child: SvgPicture.asset('assets/figma/plus.svg', width: 20, height: 20),
+                        width: 36,
+                        height: 36,
+                        decoration: const BoxDecoration(
+                          color: Pd.accentSoft,
+                          shape: BoxShape.circle,
+                        ),
+                        child: SvgPicture.asset(
+                          'assets/figma/plus.svg',
+                          width: 20,
+                          height: 20,
+                        ),
                       ),
                     ),
                   ),
@@ -907,7 +997,11 @@ class _Composer extends StatelessWidget {
                           hintText: 'Ask anything, or say what to build',
                           hintStyle: TextStyle(fontSize: 14, color: Pd.muted),
                         ),
-                        style: const TextStyle(fontSize: 14, height: 20 / 14, color: Pd.ink),
+                        style: const TextStyle(
+                          fontSize: 14,
+                          height: 20 / 14,
+                          color: Pd.ink,
+                        ),
                       ),
                     ),
                   ),
@@ -919,16 +1013,24 @@ class _Composer extends StatelessWidget {
                       key: const Key('chat-send'),
                       onTap: canSend ? onSend : null,
                       child: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: canSend ? Pd.accent : Pd.hairline,
-                        shape: BoxShape.circle,
-                        boxShadow: const [
-                          BoxShadow(color: Color(0x291C1712), blurRadius: 5, offset: Offset(0, 2)),
-                        ],
-                      ),
-                        child: SvgPicture.asset('assets/figma/send.svg', width: 20, height: 20),
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: canSend ? Pd.accent : Pd.hairline,
+                          shape: BoxShape.circle,
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x291C1712),
+                              blurRadius: 5,
+                              offset: Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: SvgPicture.asset(
+                          'assets/figma/send.svg',
+                          width: 20,
+                          height: 20,
+                        ),
                       ),
                     ),
                   ),
@@ -964,22 +1066,30 @@ class _AttachmentChip extends StatelessWidget {
               width: 64,
               height: 64,
               clipBehavior: Clip.antiAlias,
-            decoration: BoxDecoration(
-              color: Pd.surfaceTint,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Pd.hairline),
-            ),
+              decoration: BoxDecoration(
+                color: Pd.surfaceTint,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Pd.hairline),
+              ),
               child: attachment.isImage
                   ? Image.file(
                       File(attachment.localPath),
                       cacheWidth: 128,
                       fit: BoxFit.cover,
                       errorBuilder: (context, error, stack) => const Center(
-                        child: Icon(Icons.broken_image_outlined, size: 20, color: Pd.faint),
+                        child: Icon(
+                          Icons.broken_image_outlined,
+                          size: 20,
+                          color: Pd.faint,
+                        ),
                       ),
                     )
                   : const Center(
-                      child: Icon(Icons.insert_drive_file_outlined, size: 22, color: Pd.muted),
+                      child: Icon(
+                        Icons.insert_drive_file_outlined,
+                        size: 22,
+                        color: Pd.muted,
+                      ),
                     ),
             ),
           ),
@@ -992,7 +1102,10 @@ class _AttachmentChip extends StatelessWidget {
               child: Container(
                 width: 20,
                 height: 20,
-                decoration: const BoxDecoration(color: Pd.ink, shape: BoxShape.circle),
+                decoration: const BoxDecoration(
+                  color: Pd.ink,
+                  shape: BoxShape.circle,
+                ),
                 child: const Icon(Icons.close, size: 12, color: Pd.surface),
               ),
             ),
@@ -1027,10 +1140,7 @@ class _SheetAction extends StatelessWidget {
           children: [
             Icon(icon, size: 20, color: Pd.muted),
             const SizedBox(width: 14),
-            Text(
-              label,
-              style: const TextStyle(fontSize: 15, color: Pd.ink),
-            ),
+            Text(label, style: const TextStyle(fontSize: 15, color: Pd.ink)),
           ],
         ),
       ),

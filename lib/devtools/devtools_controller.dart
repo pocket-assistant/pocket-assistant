@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../agent/harness_factory.dart';
 import 'adb_bridge.dart';
+import 'devtools_proxy.dart';
 import 'devtools_settings.dart';
 
 /// The first `_adb-tls-connect` address in `adb mdns services` output.
@@ -34,22 +35,51 @@ class DevToolsController extends ChangeNotifier {
   bool busy = false;
   Future<void>? _connecting;
   DateTime? _lastAttempt;
+  DevToolsProxy? _proxy;
 
   Future<void> load() async {
     await settings.load();
-    if (settings.enabled) unawaited(ensureConnected());
+    if (settings.enabled) {
+      await _startProxy();
+      unawaited(ensureConnected());
+    }
   }
 
   Future<void> setEnabled(bool value) async {
     if (settings.enabled == value) return;
+    // Start the proxy before the revision bump restarts Pi: the extension must
+    // not load without a config file to call.
+    if (value) await _startProxy();
     await settings.setEnabled(value);
     if (!value) {
       status = 'Off';
       notifyListeners();
+      await _stopProxy();
       unawaited(_killServer());
       return;
     }
     await ensureConnected();
+  }
+
+  Future<void> _startProxy() async {
+    if (_proxy != null) return;
+    try {
+      final layout = await currentRuntimeLayout();
+      if (!layout.hasAdb) {
+        debugPrint('devtools: no adb payload, tools unavailable');
+        return;
+      }
+      final proxy = DevToolsProxy(bridge: AdbBridge(layout), layout: layout);
+      await proxy.start();
+      _proxy = proxy;
+    } catch (e) {
+      debugPrint('devtools: proxy start failed: $e');
+    }
+  }
+
+  Future<void> _stopProxy() async {
+    await _proxy?.stop();
+    _proxy = null;
   }
 
   Future<void> _killServer() async {
@@ -132,9 +162,18 @@ class DevToolsController extends ChangeNotifier {
 
   Future<void> markConnected(String address) async {
     // A manual pair/connect is the opt-in: keep the connection warm from now on.
-    if (!settings.enabled) await settings.setEnabled(true);
+    if (!settings.enabled) {
+      await _startProxy();
+      await settings.setEnabled(true);
+    }
     await settings.setAddress(address);
     status = 'Connected';
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    unawaited(_stopProxy());
+    super.dispose();
   }
 }

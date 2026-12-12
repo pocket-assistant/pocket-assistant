@@ -53,6 +53,70 @@ class AdbBridge {
   Future<AdbVersion> killServer() =>
       _run(const ['kill-server'], timeout: const Duration(seconds: 10));
 
+  /// Read-only device calls. Nothing here takes a free-form shell string.
+  Future<AdbVersion> getProp() =>
+      _run(const ['shell', 'getprop'], timeout: const Duration(seconds: 20));
+
+  Future<AdbVersion> battery() => _run(const [
+    'shell',
+    'dumpsys',
+    'battery',
+  ], timeout: const Duration(seconds: 20));
+
+  Future<AdbVersion> logcat({int lines = 200, String? tag}) {
+    final args = ['logcat', '-d', '-t', '$lines'];
+    if (tag != null && tag.isNotEmpty) args.addAll(['-s', tag]);
+    return _run(args, timeout: const Duration(seconds: 30));
+  }
+
+  Future<AdbVersion> dumpsys(String service) =>
+      _run(['shell', 'dumpsys', service], timeout: const Duration(seconds: 30));
+
+  Future<AdbVersion> packages({bool thirdParty = false}) => _run([
+    'shell',
+    'pm',
+    'list',
+    'packages',
+    if (thirdParty) '-3',
+  ], timeout: const Duration(seconds: 30));
+
+  Future<AdbVersion> window() => _run(const [
+    'shell',
+    'dumpsys',
+    'window',
+  ], timeout: const Duration(seconds: 30));
+
+  /// Captures the screen as PNG bytes. exec-out avoids a temporary file on the
+  /// phone.
+  Future<List<int>> screenshot() async {
+    final home = Directory('${layout.dataDir.path}/adb-home')
+      ..createSync(recursive: true);
+    final process = await Process.start(
+      layout.adb,
+      const ['exec-out', 'screencap', '-p'],
+      environment: {
+        'LD_LIBRARY_PATH': layout.nativeLibraryDir,
+        'HOME': home.path,
+        'PATH': '/system/bin:/system/xbin',
+      },
+    ).timeout(const Duration(seconds: 30));
+    final bytes = <int>[];
+    await for (final chunk in process.stdout) {
+      bytes.addAll(chunk);
+    }
+    final code = await process.exitCode;
+    if (code != 0) {
+      final error = await utf8.decodeStream(process.stderr);
+      throw ProcessException(
+        'adb',
+        const ['exec-out', 'screencap', '-p'],
+        error.trim().isEmpty ? 'screencap failed' : error.trim(),
+        code,
+      );
+    }
+    return bytes;
+  }
+
   Future<AdbVersion> _run(
     List<String> arguments, {
     Duration timeout = const Duration(seconds: 20),

@@ -431,6 +431,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                             connectors: widget.connectors,
                             memory: widget.memory,
                             skills: widget.skills,
+                            devtools: widget.devtools,
                             dayStore: _proactive.store,
                           ),
                           TasksScreen(settings: widget.settings),

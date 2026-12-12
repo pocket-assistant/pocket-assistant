@@ -85,8 +85,12 @@ class MissingKeyHarness implements AgentHarness {
 List<String> buildPiArgs(
   AppSettings settings, {
   bool memoryTool = false,
+  bool devtools = false,
   String sessionId = 'pocket',
 }) {
+  final deviceTools = devtools
+      ? ',device_info,device_logcat,device_dumpsys,device_screenshot,device_packages,device_activity'
+      : '';
   final args = <String>[
     '--mode', 'rpc',
     '--session-dir', '/workspace/.pi/sessions',
@@ -94,7 +98,7 @@ List<String> buildPiArgs(
     // --tools is an allowlist. An extension tool that is not named here is
     // registered but disabled, so remember only appears when memory is on.
     '--tools',
-    'read,bash,edit,write,grep,find,ls,codemode,render_home,read_day,preview_home,read_docs${memoryTool ? ',remember,recall' : ''}',
+    'read,bash,edit,write,grep,find,ls,codemode,render_home,read_day,preview_home,read_docs${memoryTool ? ',remember,recall' : ''}$deviceTools',
     '--provider', settings.providerId,
   ];
   if (settings.model.isNotEmpty) args.addAll(['--model', settings.model]);
@@ -111,24 +115,36 @@ Future<HarnessChoice> buildHarness(
   MemoryStore? memory,
   SkillStore? skills,
   ConnectorSettings? connectors,
+  bool devtools = false,
   String sessionId = 'pocket',
 }) async {
   // Credentials come before the runtime: launching Pi without a key only turns
   // a Settings omission into a process that fails later, less clearly.
   final envName = _keyEnvironment[settings.providerId];
   if (!settings.hasKey || envName == null) {
-    return const HarnessChoice(MissingKeyHarness(), real: false, reason: missingKeyMessage);
+    return const HarnessChoice(
+      MissingKeyHarness(),
+      real: false,
+      reason: missingKeyMessage,
+    );
   }
 
   if (settings.model.isEmpty) {
-    return HarnessChoice(FakeHarness(), real: false, reason: 'no model chosen yet');
+    return HarnessChoice(
+      FakeHarness(),
+      real: false,
+      reason: 'no model chosen yet',
+    );
   }
 
   CredentialProxy? proxy;
   try {
     final directory = await getApplicationSupportDirectory();
     final nativeLibs = await const RuntimeChannel().nativeLibraryDir();
-    final layout = RuntimeLayout(dataDir: directory, nativeLibraryDir: nativeLibs);
+    final layout = RuntimeLayout(
+      dataDir: directory,
+      nativeLibraryDir: nativeLibs,
+    );
 
     if (!layout.isReady) {
       return HarnessChoice(
@@ -139,7 +155,8 @@ Future<HarnessChoice> buildHarness(
     }
 
     // The Home extension is written even when memory or skills are absent.
-    PiContextWriter(layout).write(memory: memory, skills: skills);
+    PiContextWriter(layout)
+        .write(memory: memory, skills: skills, devtools: devtools);
     // The guest gets the same handbook that is hosted on GitHub Pages; the
     // read_docs tool reads it without depending on guest DNS.
     try {
@@ -154,7 +171,9 @@ Future<HarnessChoice> buildHarness(
     // The git/gh proxy must be listening before Pi starts: the generated
     // .gitconfig and GH_HOST point at its ports.
     GitHubProxy? git;
-    if (connectors != null && connectors.gitAccess && GitHubAccess.installed(layout)) {
+    if (connectors != null &&
+        connectors.gitAccess &&
+        GitHubAccess.installed(layout)) {
       git = await GitHubProxy.forConnectors(connectors, layout);
       if (git == null) GitHubProxy.clear(layout);
     } else {
@@ -174,7 +193,6 @@ Future<HarnessChoice> buildHarness(
     // reinstall of the rootfs cannot silently fall back to declared tools.
     config.ensureCodemodeOnly();
 
-
     final environment = Map<String, String>.from(runtime.environment);
     if (upstream != null && envName != null && key != null && key.isNotEmpty) {
       // One proxy for Chat and the proactive run. A second one would rewrite
@@ -187,12 +205,14 @@ Future<HarnessChoice> buildHarness(
       );
     }
     if (key != null) {
-      environment.addAll(providerEnvironment(
-        providerId: settings.providerId,
-        key: key,
-        proxied: proxy != null,
-        placeholder: proxy?.placeholder ?? '',
-      ));
+      environment.addAll(
+        providerEnvironment(
+          providerId: settings.providerId,
+          key: key,
+          proxied: proxy != null,
+          placeholder: proxy?.placeholder ?? '',
+        ),
+      );
     }
     if (git != null) environment.addAll(git.environment);
 
@@ -203,6 +223,7 @@ Future<HarnessChoice> buildHarness(
         ...buildPiArgs(
           settings,
           memoryTool: memory?.rememberAcrossChats ?? false,
+          devtools: devtools,
           sessionId: sessionId,
         ),
       ]),
@@ -216,13 +237,18 @@ Future<HarnessChoice> buildHarness(
     return HarnessChoice(
       managed,
       real: true,
-      reason: 'pi · ${settings.providerId} · ${settings.model}'
+      reason:
+          'pi · ${settings.providerId} · ${settings.model}'
           '${proxy == null ? "" : " · key held by the app"}'
           '${git == null ? "" : " · git via app proxy"}',
     );
   } catch (e) {
     // The shared proxy belongs to the app, not this harness; leave it alive.
-    return HarnessChoice(FakeHarness(), real: false, reason: 'runtime unavailable: $e');
+    return HarnessChoice(
+      FakeHarness(),
+      real: false,
+      reason: 'runtime unavailable: $e',
+    );
   }
 }
 
@@ -249,7 +275,10 @@ class _GitHubHarness implements AgentHarness {
 Future<void> installRuntimeIfNeeded(void Function(String) onProgress) async {
   final directory = await getApplicationSupportDirectory();
   final nativeLibs = await const RuntimeChannel().nativeLibraryDir();
-  final layout = RuntimeLayout(dataDir: directory, nativeLibraryDir: nativeLibs);
+  final layout = RuntimeLayout(
+    dataDir: directory,
+    nativeLibraryDir: nativeLibs,
+  );
   await RuntimeInstaller(layout: layout, onProgress: onProgress).install();
 }
 
@@ -264,7 +293,10 @@ Future<bool> runtimeInstalled() async {
   try {
     final directory = await getApplicationSupportDirectory();
     final nativeLibs = await const RuntimeChannel().nativeLibraryDir();
-    return RuntimeLayout(dataDir: directory, nativeLibraryDir: nativeLibs).isReady;
+    return RuntimeLayout(
+      dataDir: directory,
+      nativeLibraryDir: nativeLibs,
+    ).isReady;
   } catch (_) {
     return false;
   }
@@ -278,7 +310,10 @@ Future<AgentMcp?> buildMcp(ConnectorSettings connectors) async {
   try {
     final directory = await getApplicationSupportDirectory();
     final nativeLibs = await const RuntimeChannel().nativeLibraryDir();
-    final layout = RuntimeLayout(dataDir: directory, nativeLibraryDir: nativeLibs);
+    final layout = RuntimeLayout(
+      dataDir: directory,
+      nativeLibraryDir: nativeLibs,
+    );
     return AgentMcp(settings: connectors, layout: layout);
   } catch (e) {
     debugPrint('agent mcp: unavailable: $e');

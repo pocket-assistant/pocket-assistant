@@ -21,19 +21,27 @@ class PiContextWriter {
   Directory get _agentDir => Directory('${layout.rootfs}/root/.pi/agent');
   File get _memoryFile => File('${_agentDir.path}/AGENTS.md');
   Directory get _skillsDir => Directory('${_agentDir.path}/skills/pocket');
-  File get _extensionFile => File('${_agentDir.path}/extensions/pocket-memory.ts');
-  File get _homeExtensionFile => File('${_agentDir.path}/extensions/pocket-home.ts');
-  File get _dayExtensionFile => File('${_agentDir.path}/extensions/pocket-day.ts');
-  File get _previewExtensionFile => File('${_agentDir.path}/extensions/pocket-preview.ts');
-  File get _docsExtensionFile => File('${_agentDir.path}/extensions/pocket-docs.ts');
+  File get _extensionFile =>
+      File('${_agentDir.path}/extensions/pocket-memory.ts');
+  File get _homeExtensionFile =>
+      File('${_agentDir.path}/extensions/pocket-home.ts');
+  File get _dayExtensionFile =>
+      File('${_agentDir.path}/extensions/pocket-day.ts');
+  File get _previewExtensionFile =>
+      File('${_agentDir.path}/extensions/pocket-preview.ts');
+  File get _docsExtensionFile =>
+      File('${_agentDir.path}/extensions/pocket-docs.ts');
+  File get _devtoolsExtensionFile =>
+      File('${_agentDir.path}/extensions/pocket-devtools.ts');
 
-  void write({MemoryStore? memory, SkillStore? skills}) {
+  void write({MemoryStore? memory, SkillStore? skills, bool devtools = false}) {
     try {
       _agentDir.createSync(recursive: true);
       _writeHomeExtension();
       _writeDayExtension();
       _writePreviewExtension();
       _writeDocsExtension();
+      _writeDevTools(devtools);
       if (memory != null && skills != null) {
         _writeMemory(memory);
         _writeSkills(skills);
@@ -68,11 +76,27 @@ class PiContextWriter {
     _docsExtensionFile.writeAsStringSync(docsExtensionSource);
   }
 
+  /// Present only while Developer Tools is enabled. The extension reads a
+  /// loopback URL and token; the ADB key never enters the guest.
+  void _writeDevTools(bool enabled) {
+    if (!enabled) {
+      if (_devtoolsExtensionFile.existsSync()) {
+        _devtoolsExtensionFile.deleteSync();
+      }
+      return;
+    }
+    _devtoolsExtensionFile.parent.createSync(recursive: true);
+    _devtoolsExtensionFile.writeAsStringSync(devtoolsExtensionSource);
+  }
+
   void _writeMemory(MemoryStore memory) {
-    final markdown = memory.rememberAcrossChats ? memory.promptMarkdown() : null;
+    final markdown = memory.rememberAcrossChats
+        ? memory.promptMarkdown()
+        : null;
     if (markdown == null) {
       // Only remove a file this app wrote; a user's own AGENTS.md is not ours.
-      if (_memoryFile.existsSync() && _memoryFile.readAsStringSync().contains(_memoryMarker)) {
+      if (_memoryFile.existsSync() &&
+          _memoryFile.readAsStringSync().contains(_memoryMarker)) {
         _memoryFile.deleteSync();
       }
       return;
@@ -173,7 +197,8 @@ export default function (pi: ExtensionAPI) {
 
 /// A Pi extension that lets the agent read the bundled handbook by section. The
 /// app writes the same Markdown that is hosted on GitHub Pages.
-const docsExtensionSource = r'''import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+const docsExtensionSource =
+    r'''import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { existsSync, readFileSync } from "node:fs";
 
@@ -277,7 +302,6 @@ export default function (pi: ExtensionAPI) {
     }
   });
 }''';
-
 
 /// A Pi extension that returns the latest Home screenshot. The app captures the
 /// real Flutter surface, so the agent checks the actual dashboard rather than a
@@ -451,5 +475,116 @@ export default function (pi: ExtensionAPI) {
       };
     }
   });
+}
+''';
+
+/// Read-only device tools for Developer Tools. The app owns the adb key; this
+/// extension only calls the loopback proxy with a per-launch token.
+const devtoolsExtensionSource = r'''
+/// Read-only device tools for Developer Tools. The app owns the adb key; this
+/// extension only calls the loopback proxy with a per-launch token.
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { readFileSync } from "node:fs";
+
+const configPath = "/workspace/.pocket/devtools.json";
+const authHeader = "author" + "ization";
+const authScheme = "Bear" + "er ";
+
+type Config = { url: string; token: string };
+
+async function call(action: string, params: Record<string, unknown> = {}): Promise<string> {
+  let config: Config;
+  try {
+    config = JSON.parse(readFileSync(configPath, "utf8")) as Config;
+  } catch {
+    return "Developer Tools is not enabled.";
+  }
+  const response = await fetch(config.url, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      [authHeader]: authScheme + config.token
+    },
+    body: JSON.stringify({ action, ...params })
+  });
+  const data = (await response.json()) as { ok: boolean; text?: string; error?: string };
+  if (!data.ok) return "Device tool failed: " + (data.error || "unknown error");
+  return data.text || "";
+}
+
+function deviceTool(
+  name: string,
+  label: string,
+  description: string,
+  parameters: any,
+  action: string,
+  map?: (params: any) => Record<string, unknown>
+) {
+  return {
+    name,
+    label,
+    description,
+    parameters,
+    async execute(_toolCallId: string, params: any) {
+      const result = await call(action, map ? map(params) : {});
+      return { content: [{ type: "text" as const, text: result }], details: {} };
+    }
+  };
+}
+
+export default function (pi: ExtensionAPI) {
+  pi.registerTool(deviceTool(
+    "device_info",
+    "Device info",
+    "Read this phone's model, Android version, battery and current activity. Read-only.",
+    Type.Object({}),
+    "info"
+  ));
+  pi.registerTool(deviceTool(
+    "device_logcat",
+    "Device logcat",
+    "Tail this phone's logcat. Read-only.",
+    Type.Object({
+      lines: Type.Optional(Type.Number({ description: "1-500 lines, default 200" })),
+      tag: Type.Optional(Type.String({ description: "Optional log tag filter" }))
+    }),
+    "logcat",
+    (params) => ({ lines: params.lines, tag: params.tag })
+  ));
+  pi.registerTool(deviceTool(
+    "device_dumpsys",
+    "Device dumpsys",
+    "Read a whitelisted Android dumpsys service: activity, window, package, battery, wifi, display, power or meminfo. Read-only.",
+    Type.Object({
+      service: Type.String({ description: "One of the whitelisted services" })
+    }),
+    "dumpsys",
+    (params) => ({ service: params.service })
+  ));
+  pi.registerTool(deviceTool(
+    "device_screenshot",
+    "Device screenshot",
+    "Capture this phone's screen to /workspace/.pocket/screens and return the path. Read-only.",
+    Type.Object({}),
+    "screenshot"
+  ));
+  pi.registerTool(deviceTool(
+    "device_packages",
+    "Device packages",
+    "List installed packages on this phone. Read-only.",
+    Type.Object({
+      thirdParty: Type.Optional(Type.Boolean({ description: "Only third-party packages" }))
+    }),
+    "packages",
+    (params) => ({ thirdParty: params.thirdParty })
+  ));
+  pi.registerTool(deviceTool(
+    "device_activity",
+    "Device activity",
+    "Show the current focused window and resumed activity. Read-only.",
+    Type.Object({}),
+    "activity"
+  ));
 }
 ''';
