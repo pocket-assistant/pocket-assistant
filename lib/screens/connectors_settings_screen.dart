@@ -98,20 +98,39 @@ class _ConnectorsSettingsScreenState extends State<ConnectorsSettingsScreen> {
                       children: [
                         _row('API key', Text(masked, style: const TextStyle(fontSize: 12, color: Pd.muted))),
                         const Divider(height: 1, indent: 14, endIndent: 14, color: Pd.hairline),
-                        _row('New key', TextField(
-                          controller: _key,
-                          obscureText: true,
-                          autocorrect: false,
-                          enableSuggestions: false,
-                          textAlign: TextAlign.right,
-                          style: const TextStyle(fontSize: 12.5, color: Pd.ink),
-                          decoration: const InputDecoration(
-                            isCollapsed: true,
-                            border: InputBorder.none,
-                            hintText: 'leave blank to keep',
-                            hintStyle: TextStyle(fontSize: 12, color: Pd.faint),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 2, 14, 14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('New key', style: TextStyle(fontSize: 13)),
+                              const SizedBox(height: 8),
+                              TextField(
+                                controller: _key,
+                                obscureText: true,
+                                autocorrect: false,
+                                enableSuggestions: false,
+                                style: const TextStyle(fontSize: 12.5, color: Pd.ink),
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  filled: true,
+                                  fillColor: Pd.surfaceTint,
+                                  hintText: 'leave blank to keep the current key',
+                                  hintStyle: const TextStyle(fontSize: 12, color: Pd.faint),
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                    borderSide: const BorderSide(color: Pd.hairline),
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                    borderSide: const BorderSide(color: Pd.hairline),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                        )),
+                        ),
                       ],
                     ),
                   ),

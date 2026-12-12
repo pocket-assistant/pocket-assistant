@@ -10,6 +10,10 @@ import '../theme/tokens.dart';
 /// Connecting is two Nango calls: make sure an integration exists for the provider,
 /// then mint a connect session and open the hosted link. The app never sees the
 /// provider's credentials at any point.
+/// Nango's order is not alphabetical; people read this list as an A-Z index.
+int _byName(NangoCatalogProvider a, NangoCatalogProvider b) =>
+    a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase());
+
 class CatalogScreen extends StatefulWidget {
   const CatalogScreen({required this.settings, super.key});
 
@@ -52,7 +56,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
     }
     setState(() { _error = null; });
     try {
-      final providers = await client.catalog(search: _search.text.trim(), limit: 60);
+      final providers = await client.catalog(search: _search.text.trim(), limit: 60)
+        ..sort(_byName);
       if (mounted) {
         setState(() {
           _providers = providers;
@@ -81,7 +86,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
       final providers = await client.catalog(search: _search.text.trim(), limit: 60, page: next);
       if (mounted) {
         setState(() {
-          _providers = [...?_providers, ...providers];
+          _providers = [...?_providers, ...providers]..sort(_byName);
           _page = next;
           _hasMore = providers.length == 60;
         });
@@ -210,7 +215,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                   children: [
                     Expanded(
                       child: Text(
-                        '${providers.where((p) => p.connectsAsIs).length} work without setup',
+                        '${providers.where((p) => p.connectsAsIs).length} of these work without setup',
                         style: const TextStyle(fontSize: 11, color: Pd.muted),
                       ),
                     ),

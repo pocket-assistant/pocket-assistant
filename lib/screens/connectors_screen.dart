@@ -571,7 +571,8 @@ class _ConnectorRow extends StatelessWidget {
               children: [
                 Text(label, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
                 const SizedBox(height: 2),
-                Text(connection.id, style: const TextStyle(fontSize: 11, color: Pd.muted)),
+                Text(connection.subtitle,
+                    style: const TextStyle(fontSize: 11, color: Pd.muted)),
               ],
             ),
           ),

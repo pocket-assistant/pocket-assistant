@@ -277,7 +277,8 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
                     style: TextStyle(fontSize: 12, color: Pd.muted),
                   ),
                   const SelectableText(
-                    'ADB_REJECT_KILL_SERVER=1 adb -H 127.0.0.1 -P 15037 devices -l',
+                    'ADB_REJECT_KILL_SERVER=1 \\'
+                    'adb -H 127.0.0.1 -P 15037 devices -l',
                     style: _mono,
                   ),
                   const SizedBox(height: 8),

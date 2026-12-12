@@ -150,7 +150,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               ),
                               _Row(
                                 label: 'ADB bridge',
-                                value: 'pair / connect',
+                                value: devtools.settings.share
+                                    ? 'shared on Tailscale'
+                                    : 'pair / connect',
                                 onTap: () => Navigator.of(context).push(
                                   MaterialPageRoute(
                                     builder: (_) =>
@@ -574,15 +576,22 @@ class _Row extends StatelessWidget {
         child: Row(
           children: [
             Expanded(child: Text(label, style: const TextStyle(fontSize: 13))),
-            Text(
-              value,
-              style: TextStyle(
-                fontSize: 12,
-                color: accent ? Pd.stuckAmber : Pd.muted,
+            Flexible(
+              child: Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: accent ? Pd.stuckAmber : Pd.muted,
+                ),
               ),
             ),
-            const SizedBox(width: 6),
-            const Icon(Icons.chevron_right, size: 18, color: Pd.faint),
+            if (onTap != null) ...[
+              const SizedBox(width: 6),
+              const Icon(Icons.chevron_right, size: 18, color: Pd.faint),
+            ],
           ],
         ),
       ),

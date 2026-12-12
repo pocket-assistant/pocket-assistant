@@ -28,6 +28,20 @@ class NangoConnection {
 
   /// What the Connectors screen shows: the integration, not the raw id.
   String get integration => providerConfigKey;
+
+  /// The second line of a connector row. The connection id is a UUID, so only
+  /// use it when Nango gave us nothing readable.
+  String get subtitle {
+    for (final key in const [
+      'end_user_display_name',
+      'end_user_email',
+      'end_user_id',
+    ]) {
+      final value = tags[key];
+      if (value != null && value.isNotEmpty) return value;
+    }
+    return 'connected';
+  }
 }
 
 /// One entry in Nango's catalog: the provider, not an integration yet.

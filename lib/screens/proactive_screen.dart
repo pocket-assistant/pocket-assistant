@@ -83,7 +83,6 @@ class _ProactiveScreenState extends State<ProactiveScreen> with WidgetsBindingOb
                       _Card(children: [
                         SwitchListTile(
                           contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-                          activeThumbColor: Pd.accent,
                           title: const Text('Update Home through the day',
                               style: TextStyle(fontSize: 15, color: Pd.ink)),
                           subtitle: Text(
@@ -185,7 +184,7 @@ class _ProactiveScreenState extends State<ProactiveScreen> with WidgetsBindingOb
                         ListTile(
                           contentPadding: const EdgeInsets.symmetric(horizontal: 14),
                           title: Text(
-                            controller.running ? 'working…' : (controller.status ?? 'no run yet'),
+                            controller.running ? 'working…' : (controller.status ?? 'No run yet'),
                             style: const TextStyle(fontSize: 13, color: Pd.ink),
                           ),
                           subtitle: Text(

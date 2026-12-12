@@ -146,6 +146,9 @@ class AppSettings extends ChangeNotifier {
   }
 
   Future<void> selectProvider(ProviderOption option) async {
+    // Tapping the provider that is already selected is a no-op: resetting here
+    // would silently wipe the chosen model and break Chat.
+    if (option.id == providerId) return;
     providerId = option.id;
     baseUrl = option.baseUrl;
     model = option.models.isNotEmpty ? option.models.first : '';

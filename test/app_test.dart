@@ -50,10 +50,12 @@ void main() {
 
     expect(find.text('Memory'), findsOneWidget);
     expect(find.text('Skills'), findsOneWidget);
-    expect(find.text('Schedules'), findsOneWidget);
+    expect(find.text('Proactivity'), findsOneWidget);
     expect(find.text('Connectors'), findsOneWidget);
     expect(find.text('Settings'), findsOneWidget);
-    expect(find.text('About'), findsOneWidget);
+    // Dead entries ("not built yet") are not in the drawer.
+    expect(find.text('Schedules'), findsNothing);
+    expect(find.text('About'), findsNothing);
   });
 
   testWidgets('chat does not overflow when the keyboard opens', (tester) async {

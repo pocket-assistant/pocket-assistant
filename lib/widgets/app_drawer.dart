@@ -16,8 +16,8 @@ import '../settings/app_settings.dart';
 import '../skills/skill_store.dart';
 import '../theme/tokens.dart';
 
-/// The drawer behind the hamburger on every tab. Memory, Skills, Schedules and
-/// Connectors are the agent's surface; Settings and About are the app's.
+/// The drawer behind the hamburger on every tab. Memory, Skills, Proactivity
+/// and Connectors are the agent's surface; Settings is the app's.
 class AppDrawer extends StatelessWidget {
   const AppDrawer({
     required this.settings,
@@ -75,11 +75,6 @@ class AppDrawer extends StatelessWidget {
               onTap: () => _openProactive(context),
             ),
             _Item(
-              icon: Icons.schedule_outlined,
-              label: 'Schedules',
-              onTap: () => _soon(context, 'Schedules'),
-            ),
-            _Item(
               icon: Icons.power_outlined,
               label: 'Connectors',
               onTap: () => _openConnectors(context),
@@ -90,11 +85,6 @@ class AppDrawer extends StatelessWidget {
               icon: Icons.settings_outlined,
               label: 'Settings',
               onTap: () => _openSettings(context),
-            ),
-            _Item(
-              icon: Icons.info_outline,
-              label: 'About',
-              onTap: () => _soon(context, 'About'),
             ),
             const Spacer(),
             Padding(
@@ -108,12 +98,6 @@ class AppDrawer extends StatelessWidget {
         ),
       ),
     );
-  }
-
-  void _soon(BuildContext context, String label) {
-    final messenger = ScaffoldMessenger.of(context);
-    Navigator.of(context).pop();
-    messenger.showSnackBar(SnackBar(content: Text('$label is not built yet')));
   }
 
   void _openConnectors(BuildContext context) {
