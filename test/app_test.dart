@@ -27,6 +27,20 @@ void main() {
     expect(find.text('Nothing needs you'), findsNothing);
   });
 
+  testWidgets('the drawer still opens from the left edge', (tester) async {
+    tester.view.physicalSize = const Size(384, 832);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(PocketAssistantApp(settingsOverride: settings()));
+    await tester.pumpAndSettle();
+
+    await tester.dragFrom(const Offset(2, 300), const Offset(280, 0));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Memory'), findsOneWidget);
+  });
+
   testWidgets('the hamburger opens the real drawer', (tester) async {
     await tester.pumpWidget(PocketAssistantApp(settingsOverride: settings()));
     await tester.pumpAndSettle();
@@ -56,6 +70,22 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a horizontal swipe on the page or the bar moves one tab', (tester) async {
+    await tester.pumpWidget(PocketAssistantApp(settingsOverride: settings()));
+    await tester.pumpAndSettle();
+
+    int? index() => tester.widget<IndexedStack>(find.byType(IndexedStack)).index;
+
+    expect(index(), 0);
+    await tester.fling(find.byType(IndexedStack), const Offset(-320, 0), 900);
+    await tester.pumpAndSettle();
+    expect(index(), 1);
+
+    await tester.fling(find.text('Chat'), const Offset(-320, 0), 900);
+    await tester.pumpAndSettle();
+    expect(index(), 2);
   });
 
   testWidgets('switching tabs shows the chat and tasks empty states', (tester) async {

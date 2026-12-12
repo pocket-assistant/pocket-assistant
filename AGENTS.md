@@ -22,7 +22,7 @@ Elsewhere: install Flutter 3.47.2 stable and SDK platform 37. The SDK package is
 ## Commands
 - `flutter pub get`
 - `flutter analyze --fatal-infos` — CI gate; infos are fatal.
-- `flutter test` — 151 tests; no device or runtime needed.
+- `flutter test` — 153 tests; no device or runtime needed.
 - Single file: `flutter test test/rpc_harness_test.dart`
 - Single test: `flutter test --plain-name "two consecutive turns"`
 - `flutter build apk --debug`
@@ -60,7 +60,7 @@ Do not remove these, they were each a device failure:
 - Home reloads when its tab is selected and shows a composing state while a proactive run is in flight, so a Chat-written board is visible on return.
 - Built-in design skills (`home-layout`, `home-design`, `home-question`) are `Skill.system`: always written, no switch in the Skills UI. `lib/update/release_notes.dart` fetches the GitHub release body once per installed version and `changelog_dialog.dart` shows it after launch.
 - `lib/runtime/provider_proxy.dart` owns one loopback credential proxy for the whole app. Chat and the proactive run share it; no harness starts or stops it, so a short-lived run cannot leave the other process pointing at a dead port. A provider/key change starts a new proxy and rewrites the route.
-- Screens: Home is the agent-composed A2UI surface with the Pocket catalog; Chat is one session with a status line and a final answer, no tool cards; Tasks; Proactivity; Settings/Providers. `ScreenMenu` is the shared top bar, and Chat adds the Chief identity in its centre. Home actions route through `Shell._onHomeAction` into `ChatScreenState.ask`; `dismiss_home` clears and snoozes.
+- Screens: Home is the agent-composed A2UI surface with the Pocket catalog; Chat is one session with a status line and a final answer, no tool cards; Tasks; Proactivity; Settings/Providers. `ScreenMenu` is the shared top bar, and Chat adds the Chief identity in its centre. The bottom bar marks the current tab with an orange oval; a horizontal swipe on the page or the bar moves one tab (`Shell._select`/`_swipeEnd`), and the IndexedStack keeps all three alive. Home actions route through `Shell._onHomeAction` into `ChatScreenState.ask`; `dismiss_home` clears and snoozes.
 
 ## Tests
 Widget tests inject `settingsOverride` and a harness; they do not touch path_provider or secure storage. Follow that pattern or you will hit MissingPluginException. Runtime tests use temp directories and do not need a device.

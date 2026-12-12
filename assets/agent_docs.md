@@ -2373,7 +2373,7 @@ the runtime calls `runtimeChanged()` for the same reason.
 
 ## Tests
 
-The suite is 151 tests and needs no device, no runtime and no network. That is
+The suite is 153 tests and needs no device, no runtime and no network. That is
 the point: the device path is tested on a phone, and the app logic is tested
 here.
 

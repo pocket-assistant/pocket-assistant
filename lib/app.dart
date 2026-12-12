@@ -331,7 +331,33 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     });
   }
 
-  void _openChat() => setState(() => _index = 1);
+  void _openChat() => _select(1);
+
+  double _dragDx = 0;
+
+  void _select(int index) {
+    final next = index.clamp(0, 2).toInt();
+    if (next == _index) return;
+    setState(() => _index = next);
+    // The agent may have written a new board while Chat was open.
+    if (next == 0) unawaited(_home.load());
+  }
+
+  /// A flick, or a long drag, moves one tab. The distance check keeps a slow
+  /// swipe working when the finger stops before it lifts.
+  void _swipeEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    final int delta;
+    if (velocity.abs() > 200) {
+      delta = velocity < 0 ? 1 : -1;
+    } else if (_dragDx.abs() > 80) {
+      delta = _dragDx < 0 ? 1 : -1;
+    } else {
+      delta = 0;
+    }
+    _dragDx = 0;
+    if (delta != 0) _select(_index + delta);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -360,36 +386,36 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
               child: Column(
                 children: [
                   Expanded(
-                    child: IndexedStack(
-                      index: _index,
-                      children: [
-                        HomeScreen(
-                          home: _home,
-                          proactive: _proactive,
-                          onAction: _onHomeAction,
-                          onAsk: _openChat,
-                        ),
-                        ChatScreen(
-                          key: _chatKey,
-                          settings: widget.settings,
-                          connectors: widget.connectors,
-                          memory: widget.memory,
-                          skills: widget.skills,
-                          dayStore: _proactive.store,
-                        ),
-                        TasksScreen(settings: widget.settings),
-                      ],
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onHorizontalDragStart: (_) => _dragDx = 0,
+                      onHorizontalDragUpdate: (details) =>
+                          _dragDx += details.delta.dx,
+                      onHorizontalDragEnd: _swipeEnd,
+                      child: IndexedStack(
+                        index: _index,
+                        children: [
+                          HomeScreen(
+                            home: _home,
+                            proactive: _proactive,
+                            onAction: _onHomeAction,
+                            onAsk: _openChat,
+                          ),
+                          ChatScreen(
+                            key: _chatKey,
+                            settings: widget.settings,
+                            connectors: widget.connectors,
+                            memory: widget.memory,
+                            skills: widget.skills,
+                            dayStore: _proactive.store,
+                          ),
+                          TasksScreen(settings: widget.settings),
+                        ],
+                      ),
                     ),
                   ),
                   const UpdateBanner(),
-                  BottomBar(
-                    index: _index,
-                    onChanged: (i) {
-                      setState(() => _index = i);
-                      // The agent may have written a new board while Chat was open.
-                      if (i == 0) unawaited(_home.load());
-                    },
-                  ),
+                  BottomBar(index: _index, onChanged: _select),
                 ],
               ),
             ),
