@@ -96,6 +96,19 @@ A local debug build is the normal loop. The signed release build is a manual
 workflow, not something a checkout does by accident; see
 [Releases and updates](releases.md).
 
+### Debug builds
+
+A debug build carries `applicationIdSuffix = ".debug"` and the label
+"Pocket Assistant Debug". Its version name ends in `-debug`, it skips the
+GitHub updater (a release APK has a different package and signature), and it
+has its own data directory, runtime and provider key. It can be installed
+beside the release app:
+
+```sh
+flutter build apk --debug --target-platform android-arm64
+adb install -r build/app/outputs/flutter-apk/app-debug.apk
+```
+
 ## The runtime payload is the trap
 
 The agent does not live in the APK's Dart code. It lives in PRoot, a glibc
@@ -277,6 +290,30 @@ PocketAssistantApp
 | `ProactiveController` | Owns the signal check and the separate `pocket-proactive` harness; runs on launch, resume, every 15 minutes and **Run now** |
 | Drawer | The user's authority. The app chrome and the agent's stores are separate |
 
+### Attachments
+
+Chat has a multi-line composer (up to six lines). Return inserts a newline; the
+send button is the only send path. The plus button opens a sheet with **Take
+photo**, **Photo library** and **Choose file**.
+
+- `ComposerPicker` is the seam over `image_picker` and `file_picker`; widget
+  tests inject a fake, so no test opens a camera.
+- `AttachmentIntake` copies each pick into
+  `workspace/.pocket/attachments/`, the host side of the `/workspace` bind
+  mount. Pi cannot read a picker's cache path, and the OS can purge it.
+- Names are basenamed and sanitised; a microsecond stamp plus a collision loop
+  keeps two picks with the same name apart.
+- Limits are 25 MB per file, 10 files per message and 50 MB per message. The
+  copy is asynchronous; a rejected file is deleted instead of left as an orphan.
+- The prompt keeps the user's words first, then lists
+  `Attached files (open them with the read tool):` and one guest path per file.
+  It deliberately avoids `@path`: Pi may inline a referenced file, and a large
+  image would poison the context.
+- `ChatMessage` and `chat.json` carry the attachments; transcripts written
+  before the feature still load. Images show a thumbnail, other files a name.
+- Android declares the camera intent in `<queries>`; iOS has camera and photo
+  library usage descriptions. No microphone permission is requested.
+
 Provider and connector processes are app-owned, not screen-owned:
 
 | Proxy | Lifetime | What the guest sees |
@@ -345,7 +382,7 @@ the runtime calls `runtimeChanged()` for the same reason.
 
 ## Tests
 
-The suite is 135 tests and needs no device, no runtime and no network. That is
+The suite is 151 tests and needs no device, no runtime and no network. That is
 the point: the device path is tested on a phone, and the app logic is tested
 here.
 
@@ -446,6 +483,7 @@ The release path is separate and manual:
 
 | Workflow | Trigger | What it does |
 |---|---|---|
+| `.github/workflows/canary-build.yml` | Push to `main` (code paths) or manual | Builds the same signed APK as `<version>-canary.<run>`, publishes the rolling `canary` prerelease, and replaces its two assets |
 | `.github/workflows/release-build.yml` | `workflow_dispatch` with an existing tag | Fetches and bundles the runtime, restores the signing key from repository secrets, builds an arm64 release APK, writes `version.json` and the fixed-name APK, verifies the signature, uploads both to the release |
 | `.github/workflows/release-assets.yml` | `workflow_dispatch` with an APK URL | The older alternative: downloads an already-built APK and attaches the same two assets |
 

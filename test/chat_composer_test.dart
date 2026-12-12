@@ -31,6 +31,9 @@ class _FakePicker implements ComposerPicker {
 
   @override
   Future<List<Attachment>> pickFiles() async => files;
+
+  @override
+  String? get lastError => null;
 }
 
 class _RecordingHarness implements AgentHarness {
@@ -58,7 +61,7 @@ Widget _chat({AgentHarness? harness, ComposerPicker? picker}) => MaterialApp(
             dataDir: Directory.systemTemp.createTempSync('pocket-composer-'),
           ),
           harness: harness ?? _RecordingHarness(),
-          picker: picker ?? _FakePicker(files: const [_attachment]),
+          picker: picker ?? _FakePicker(single: _attachment, files: const [_attachment]),
         ),
       ),
     );
@@ -118,7 +121,12 @@ void main() {
     await tester.tap(find.byKey(const Key('attach-files')));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('attachment-remove-notes.pdf')), findsOneWidget);
+    expect(
+      find.byKey(const Key(
+        'attachment-remove-/workspace/.pocket/attachments/1-notes.pdf',
+      )),
+      findsOneWidget,
+    );
 
     // An attachment on its own is a complete turn.
     await tester.tap(find.byKey(const Key('chat-send')));
@@ -126,7 +134,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(harness.prompts, hasLength(1));
-    expect(harness.prompts.single, contains('@/workspace/.pocket/attachments/1-notes.pdf'));
+    expect(harness.prompts.single, contains('/workspace/.pocket/attachments/1-notes.pdf'));
+    expect(harness.prompts.single, contains('Attached files'));
   });
 
   testWidgets('removing a chip means it is never sent', (tester) async {
@@ -139,10 +148,13 @@ void main() {
     await tester.tap(find.byKey(const Key('attach-files')));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const Key('attachment-remove-notes.pdf')));
+    final removeKey = const Key(
+      'attachment-remove-/workspace/.pocket/attachments/1-notes.pdf',
+    );
+    await tester.tap(find.byKey(removeKey));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('attachment-remove-notes.pdf')), findsNothing);
+    expect(find.byKey(removeKey), findsNothing);
 
     await tester.tap(find.byKey(const Key('chat-send')));
     await tester.pumpAndSettle();

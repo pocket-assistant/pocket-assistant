@@ -46,7 +46,12 @@ class Attachment {
     final name = raw['name'];
     final localPath = raw['localPath'];
     final guestPath = raw['guestPath'];
-    if (name is! String || localPath is! String || guestPath is! String) {
+    if (name is! String ||
+        localPath is! String ||
+        guestPath is! String ||
+        name.isEmpty ||
+        localPath.isEmpty ||
+        guestPath.isEmpty) {
       return null;
     }
     final bytes = raw['bytes'];
@@ -72,6 +77,15 @@ class Attachment {
 /// user's own words stay first and unmodified; paths follow on their own lines.
 String promptForTurn(String text, List<Attachment> attachments) {
   final body = text.trim();
-  final refs = [for (final attachment in attachments) '@${attachment.guestPath}'];
-  return [if (body.isNotEmpty) body, ...refs].join('\n\n');
+  if (attachments.isEmpty) return body;
+  // Do not use @path here: Pi may inline the referenced file, and an image can
+  // be tens of megabytes. A path plus an instruction lets the read tool decide.
+  final refs = [
+    for (final attachment in attachments) '- ${attachment.guestPath}',
+  ];
+  return [
+    if (body.isNotEmpty) body,
+    'Attached files (open them with the read tool):',
+    ...refs,
+  ].join('\n');
 }

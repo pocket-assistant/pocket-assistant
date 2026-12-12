@@ -22,7 +22,7 @@ Elsewhere: install Flutter 3.47.2 stable and SDK platform 37. The SDK package is
 ## Commands
 - `flutter pub get`
 - `flutter analyze --fatal-infos` — CI gate; infos are fatal.
-- `flutter test` — 135 tests; no device or runtime needed.
+- `flutter test` — 151 tests; no device or runtime needed.
 - Single file: `flutter test test/rpc_harness_test.dart`
 - Single test: `flutter test --plain-name "two consecutive turns"`
 - `flutter build apk --debug`
@@ -67,9 +67,11 @@ Widget tests inject `settingsOverride` and a harness; they do not touch path_pro
 
 ## Gotchas
 - `minSdk = 37`: only Android 17 devices install. The Galaxy S26 Ultra is the test device.
+- Debug builds use `applicationId app.pocketassistant.debug`, label "Pocket Assistant Debug", versionName `-debug`, and skip the updater. They install beside the release app and have separate data, runtime and key.
+- Release channels: stable reads GitHub `releases/latest/download`; canary reads the rolling `canary` prerelease at `releases/download/canary`. `ReleaseChannel` owns the URLs, `AppSettings.releaseChannel` persists the choice, Settings shows the switch only when an updater exists. `canary-build.yml` publishes canary on every code push to `main`; `release-build.yml` publishes stable on dispatch. Version codes are date-based (`YYMMDD*1000`, canary fills the 999 above) so the two channels order correctly.
 - On device: Settings → About → Runtime → Install. It wipes the partial rootfs first, so retries are safe.
 - Proactivity needs calendar permission (Proactivity screen) and a weather city to know the day. Without either it still runs from time and memory; it never invents an event.
-- The version shown in Settings is hardcoded in `settings_screen.dart`; bump it with `pubspec.yaml`.
+- The version shown in Settings comes from `lib/app_version.dart` (`APP_VERSION` dart-define, default in that file); bump it with `pubspec.yaml`.
 - `runtime/pins.json` claims checksums are verified at install time; today they are only verified at fetch time. Don't rely on the app re-checking.
 - No codegen, migrations, or backend. Never commit runtime binaries.
 - CI fetches and bundles the runtime, then asserts the APK payload. Keep that order: fetch/bundle → analyze → test → build.

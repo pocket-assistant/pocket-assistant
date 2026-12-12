@@ -56,6 +56,7 @@ void main() {
     expect(find.text('Nothing said yet'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField), 'hello');
+    await tester.pump();
     await tester.tap(find.byKey(const Key('chat-send')));
     await tester.pump();
 
@@ -72,11 +73,13 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byType(TextField), 'one');
+    await tester.pump();
     await tester.tap(find.byKey(const Key('chat-send')));
     await tester.pump();
     expect(find.text('Working…'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField), 'two');
+    await tester.pump();
     await tester.tap(find.byKey(const Key('chat-send')));
     await tester.pump();
     expect(find.text('two', findRichText: true), findsOneWidget);
@@ -101,6 +104,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byType(TextField), 'hello');
+    await tester.pump();
     await tester.tap(find.byKey(const Key('chat-send')));
     await tester.pumpAndSettle();
 

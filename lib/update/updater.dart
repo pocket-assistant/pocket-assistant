@@ -6,14 +6,9 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'release_channel.dart';
 import 'release_info.dart';
 import 'update_platform.dart' as platform;
-
-/// Built here, never read from version.json, so the download host is fixed.
-const releaseBaseUrl =
-    'https://github.com/pocket-assistant/pocket-assistant/releases/latest/download';
-const versionManifestUrl = '$releaseBaseUrl/version.json';
-const releaseApkUrl = '$releaseBaseUrl/pocket-assistant.apk';
 
 enum UpdateStage { idle, checking, available, downloading, downloaded, installing }
 
@@ -27,10 +22,14 @@ class Updater extends ChangeNotifier {
     })? install,
     Future<void> Function()? openInstallSettings,
     Future<Directory> Function()? cacheDirectory,
-    this.versionUrl = versionManifestUrl,
-    this.apkUrl = releaseApkUrl,
+    ReleaseChannel channel = ReleaseChannel.stable,
+    String? manifestUrl,
+    String? downloadUrl,
     HttpClient? http,
-  })  : _installedVersionCode = installedVersionCode ?? platform.installedVersionCode,
+  })  : _channel = channel,
+        versionUrl = manifestUrl ?? channel.versionUrl,
+        apkUrl = downloadUrl ?? channel.apkUrl,
+        _installedVersionCode = installedVersionCode ?? platform.installedVersionCode,
         _install = install ?? platform.installApk,
         _openInstallSettings = openInstallSettings ?? platform.openInstallSettings,
         _cacheDirectory = cacheDirectory ?? getTemporaryDirectory,
@@ -45,8 +44,33 @@ class Updater extends ChangeNotifier {
   final Future<void> Function() _openInstallSettings;
   final Future<Directory> Function() _cacheDirectory;
   final HttpClient _http;
-  final String versionUrl;
-  final String apkUrl;
+  String versionUrl;
+  String apkUrl;
+  ReleaseChannel _channel;
+  bool _checkAgain = false;
+
+  ReleaseChannel get channel => _channel;
+
+  /// Switch channels in place. The next check reads the new URLs; a busy check
+  /// is followed by one more check rather than silently using the old channel.
+  void useChannel(ReleaseChannel channel) {
+    if (_channel == channel) return;
+    _channel = channel;
+    versionUrl = channel.versionUrl;
+    apkUrl = channel.apkUrl;
+    // A download cannot be cancelled; let it finish and check the new channel
+    // when the process is free again.
+    if (_busy || stage == UpdateStage.downloading || stage == UpdateStage.installing) {
+      _checkAgain = true;
+      return;
+    }
+    release = null;
+    error = null;
+    progress = 0;
+    stage = UpdateStage.idle;
+    _emit();
+    unawaited(check());
+  }
 
   static const _timeout = Duration(seconds: 10);
   static const _idleTimeout = Duration(seconds: 30);
@@ -63,7 +87,11 @@ class Updater extends ChangeNotifier {
   /// True when the newest published release is older than or equal to this one,
   /// or when the check itself failed.
   Future<bool> check() async {
-    if (_busy || stage == UpdateStage.downloading || stage == UpdateStage.installing) {
+    if (stage == UpdateStage.downloading || stage == UpdateStage.installing) {
+      return false;
+    }
+    if (_busy) {
+      _checkAgain = true;
       return false;
     }
     final previous = stage;
@@ -106,6 +134,10 @@ class Updater extends ChangeNotifier {
     } finally {
       _busy = false;
       _emit();
+      if (_checkAgain && stage != UpdateStage.downloading && stage != UpdateStage.installing) {
+        _checkAgain = false;
+        unawaited(check());
+      }
     }
   }
 

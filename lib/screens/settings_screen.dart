@@ -5,6 +5,7 @@ import '../app_version.dart';
 import '../settings/app_settings.dart';
 import '../settings/model_catalog.dart';
 import '../theme/tokens.dart';
+import '../update/release_channel.dart';
 import '../update/updater.dart';
 import '../widgets/update_banner.dart';
 import 'providers_screen.dart';
@@ -80,6 +81,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const _SectionLabel('About'),
                     _Card(children: [
                       const _Row(label: 'Version', value: appVersion),
+                      // A debug build has no updater; do not show a dead switch.
+                      if (updater != null)
+                        _Row(
+                          label: 'Update channel',
+                          value: settings.releaseChannel.label,
+                          onTap: () => _pickChannel(context, settings),
+                        ),
                       _Row(
                         label: 'Updates',
                         value: _updateLabel(updater),
@@ -100,6 +108,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _pickChannel(BuildContext context, AppSettings settings) async {
+    final channel = await showModalBottomSheet<ReleaseChannel>(
+      context: context,
+      backgroundColor: Pd.canvas,
+      builder: (sheet) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final option in ReleaseChannel.values)
+              ListTile(
+                title: Text(option.label, style: const TextStyle(fontSize: 15)),
+                subtitle: Text(
+                  option.detail,
+                  style: const TextStyle(fontSize: 12, color: Pd.muted),
+                ),
+                trailing: option == settings.releaseChannel
+                    ? const Icon(Icons.check, size: 18, color: Pd.accent)
+                    : null,
+                onTap: () => Navigator.of(sheet).pop(option),
+              ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 6, 16, 18),
+              child: Text(
+                'Canary follows main and updates on every push. Android will not '
+                'downgrade a version code, so switching back to Stable installs '
+                'the next daily stable release.',
+                style: TextStyle(fontSize: 11, height: 1.4, color: Pd.faint),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (channel == null || channel == settings.releaseChannel) return;
+    await settings.setReleaseChannel(channel);
+    if (!context.mounted) return;
+    UpdateScope.maybeOf(context)?.useChannel(channel);
   }
 
   String _updateLabel(Updater? updater) {

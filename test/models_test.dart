@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pocketassistant/settings/app_settings.dart';
 import 'package:pocketassistant/settings/model_catalog.dart';
+import 'package:pocketassistant/update/release_channel.dart';
 
 void main() {
   group('provider catalog', () {
@@ -59,6 +60,19 @@ void main() {
       expect(settings.providerId, 'opencode-go');
       expect(settings.model, isEmpty);
       expect(settings.models, isEmpty);
+    });
+
+    test('the release channel survives a reload', () async {
+      final dir = await Directory.systemTemp.createTemp('settings-channel');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final settings = AppSettings(dataDir: dir);
+      await settings.load();
+      expect(settings.releaseChannel, ReleaseChannel.stable);
+
+      await settings.setReleaseChannel(ReleaseChannel.canary);
+      final reloaded = AppSettings(dataDir: dir);
+      await reloaded.load();
+      expect(reloaded.releaseChannel, ReleaseChannel.canary);
     });
 
     test('selecting a provider sets its default and clears a stale list', () async {

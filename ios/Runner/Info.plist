@@ -63,8 +63,6 @@
 	<string>Take a photo to send to the agent in Chat.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Choose a photo to send to the agent in Chat.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Record audio for the agent when the camera opens with sound.</string>
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

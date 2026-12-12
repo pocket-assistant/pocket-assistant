@@ -1,7 +1,7 @@
 /// One published release, as described by the version.json attached to it.
 ///
-/// The APK URL is deliberately absent: it is built from the repository in
-/// [releaseApkUrl], so a tampered manifest cannot redirect the download.
+/// The APK URL is deliberately absent: it comes from the selected
+/// `ReleaseChannel`, so a tampered manifest cannot redirect the download.
 class ReleaseInfo {
   const ReleaseInfo({
     required this.versionCode,

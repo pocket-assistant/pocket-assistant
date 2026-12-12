@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../update/release_channel.dart';
 import 'model_catalog.dart';
 
 /// One entry in the provider list. Pi ships the ids; we decide which are surfaced.
@@ -73,6 +74,7 @@ class AppSettings extends ChangeNotifier {
   List<ModelInfo> models = const [];
   DateTime? modelsFetchedAt;
   String? lastFetchError;
+  ReleaseChannel releaseChannel = ReleaseChannel.stable;
 
   Directory get dataDir => _directory;
 
@@ -89,6 +91,7 @@ class AppSettings extends ChangeNotifier {
           providerId = (decoded['providerId'] as String?) ?? providerId;
           model = (decoded['model'] as String?) ?? model;
           baseUrl = decoded['baseUrl'] as String?;
+          releaseChannel = ReleaseChannel.fromName(decoded['releaseChannel']);
           final raw = decoded['models'];
           if (raw is List) {
             models = raw
@@ -135,6 +138,13 @@ class AppSettings extends ChangeNotifier {
 
   Future<void> selectModel(String value) async {
     model = value;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setReleaseChannel(ReleaseChannel value) async {
+    if (releaseChannel == value) return;
+    releaseChannel = value;
     notifyListeners();
     await _save();
   }
@@ -187,6 +197,7 @@ class AppSettings extends ChangeNotifier {
     _file.writeAsStringSync(jsonEncode({
       'providerId': providerId,
       'model': model,
+      'releaseChannel': releaseChannel.name,
       if (baseUrl != null) 'baseUrl': baseUrl,
       if (modelsFetchedAt != null) 'modelsFetchedAt': modelsFetchedAt!.toIso8601String(),
       'models': models.map((m) => m.toJson()).toList(),

@@ -78,6 +78,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            // A debug build must install beside the release-signed app and have
+            // its own data, key and runtime.
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
             signingConfig = if (keystorePropertiesFile.exists()) {
                 signingConfigs.getByName("release")

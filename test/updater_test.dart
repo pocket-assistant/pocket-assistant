@@ -62,8 +62,8 @@ void main() {
       install: install ?? ({required file, required sha256, required versionCode}) async => 'started',
       openInstallSettings: () async {},
       cacheDirectory: () async => cache,
-      versionUrl: 'http://127.0.0.1:${server.port}/version.json',
-      apkUrl: 'http://127.0.0.1:${server.port}/pocket-assistant.apk',
+      manifestUrl: 'http://127.0.0.1:${server.port}/version.json',
+      downloadUrl: 'http://127.0.0.1:${server.port}/pocket-assistant.apk',
     );
     addTearDown(updater.dispose);
     return updater;

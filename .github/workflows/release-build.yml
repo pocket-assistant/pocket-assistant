@@ -68,16 +68,33 @@ jobs:
           keyPassword=$KEY_PASSWORD
           EOF
 
-      - name: Build release APK
-        run: flutter build apk --release --target-platform android-arm64
-
-      - name: Make updater assets
+      - name: Version
+        id: version
         run: |
           set -euo pipefail
           version=$(sed -n 's/^version: //p' pubspec.yaml)
           name=${version%%+*}
-          code=${version##*+}
-          bash tool/release_assets.sh build/app/outputs/flutter-apk/app-release.apk "$name" "$code"
+          # YYMMDD*1000 leaves 999 codes a day for canary builds: the same day's
+          # canary is above this stable, and the next day's stable is above every
+          # canary from this day. Android cannot downgrade a version code, so a
+          # canary user switching back waits for the next daily stable. Fits in
+          # the 32-bit version code until 2100.
+          code=$((10#$(date -u +%y%m%d) * 1000))
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+      - name: Build release APK
+        run: |
+          flutter build apk --release --target-platform android-arm64 \
+            --build-number "${{ steps.version.outputs.code }}" \
+            --dart-define=APP_VERSION="${{ steps.version.outputs.name }}"
+
+      - name: Make updater assets
+        run: |
+          bash tool/release_assets.sh \
+            build/app/outputs/flutter-apk/app-release.apk \
+            "${{ steps.version.outputs.name }}" \
+            "${{ steps.version.outputs.code }}"
 
       - name: Verify signature
         run: |

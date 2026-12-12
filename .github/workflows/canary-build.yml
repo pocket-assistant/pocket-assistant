@@ -1,0 +1,127 @@
+name: Canary build
+
+# Every push to main becomes the rolling `canary` prerelease. Stable releases
+# use GitHub's `latest` and ignore prereleases, so this never changes the stable
+# channel. The two asset names are fixed, so the app's canary URLs never move.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'site/**'
+      - 'docs/**'
+      - '*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: canary
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.2
+          channel: stable
+          cache: true
+
+      - name: Dependencies
+        run: flutter pub get
+
+      - name: Runtime toolchain
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends patchelf binutils
+
+      - name: Cache fetched runtime
+        uses: actions/cache@v4
+        with:
+          path: /tmp/rt
+          key: runtime-${{ hashFiles('runtime/pins.json') }}-${{ runner.os }}
+
+      - name: Fetch runtime
+        run: bash ./tool/fetch_runtime.sh /tmp/rt
+
+      - name: Bundle runtime into the app
+        run: bash ./tool/bundle_runtime.sh /tmp/rt
+
+      - name: Restore signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          umask 077
+          cat > android/key.properties <<EOF
+          storeFile=$RUNNER_TEMP/release.jks
+          storePassword=$STORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+
+      - name: Canary version
+        id: version
+        run: |
+          set -euo pipefail
+          base=$(sed -n 's/^version: //p' pubspec.yaml)
+          name=${base%%+*}
+          day=$(date -u +%y%m%d)
+          # Stable is day*1000; canary fills the 999 codes above it, so a canary
+          # installs over the same day's stable and the next stable installs over
+          # any canary. 32-bit version code, valid until 2100.
+          # shortcut: more than 999 canary pushes in one UTC day repeats a code;
+          # the app would then see "up to date" until the next day.
+          code=$((10#$day * 1000 + (${{ github.run_number }} % 999) + 1))
+          echo "name=${name}-canary.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          echo "code=${code}" >> "$GITHUB_OUTPUT"
+
+      - name: Build canary APK
+        run: |
+          flutter build apk --release --target-platform android-arm64 \
+            --build-name "${{ steps.version.outputs.name }}" \
+            --build-number "${{ steps.version.outputs.code }}" \
+            --dart-define=APP_VERSION="${{ steps.version.outputs.name }}"
+
+      - name: Make updater assets
+        run: |
+          set -euo pipefail
+          bash tool/release_assets.sh \
+            build/app/outputs/flutter-apk/app-release.apk \
+            "${{ steps.version.outputs.name }}" \
+            "${{ steps.version.outputs.code }}"
+
+      - name: Verify signature
+        run: |
+          set -euo pipefail
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | \
+            grep -q '96f38faa81f8d7f9e08f5a9df8e002e8c3e8929436a06e4c4545b98d16fc9be3'
+
+      - name: Publish canary
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          notes="Rolling canary from main · ${GITHUB_SHA::7} · $(date -u +%FT%TZ)"
+          if ! gh release view canary -R pocket-assistant/pocket-assistant >/dev/null 2>&1; then
+            gh release create canary -R pocket-assistant/pocket-assistant \
+              --prerelease --title "Canary" --notes "$notes"
+          else
+            gh release edit canary -R pocket-assistant/pocket-assistant --notes "$notes"
+          fi
+          gh release upload canary -R pocket-assistant/pocket-assistant \
+            dist/pocket-assistant.apk dist/version.json --clobber

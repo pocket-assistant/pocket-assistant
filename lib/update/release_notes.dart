@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../app_version.dart';
+import 'release_channel.dart';
 
 class ReleaseNotes {
   const ReleaseNotes({
@@ -27,13 +28,14 @@ class ReleaseNotesStore {
   ReleaseNotesStore({
     required Directory dataDir,
     this.version = appVersion,
-    ReleaseNotesFetch? fetch,
-  })  : _directory = dataDir,
-        _fetch = fetch ?? _fetchFromGitHub;
+    this.channel = ReleaseChannel.stable,
+    this.fetch,
+  }) : _directory = dataDir;
 
   final Directory _directory;
   final String version;
-  final ReleaseNotesFetch _fetch;
+  final ReleaseChannel channel;
+  final ReleaseNotesFetch? fetch;
 
   File get _file => File('${_directory.path}/changelog.json');
 
@@ -51,7 +53,7 @@ class ReleaseNotesStore {
     }
     if (seen == version) return null;
 
-    final notes = await _fetch(version);
+    final notes = await (fetch ?? (value) => _fetchFromGitHub(value, channel))(version);
     if (notes == null) return null;
     try {
       _directory.createSync(recursive: true);
@@ -62,12 +64,13 @@ class ReleaseNotesStore {
     return notes;
   }
 
-  static Future<ReleaseNotes?> _fetchFromGitHub(String version) async {
+  static Future<ReleaseNotes?> _fetchFromGitHub(
+    String version,
+    ReleaseChannel channel,
+  ) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
-      final request = await client.getUrl(Uri.parse(
-        'https://api.github.com/repos/pocket-assistant/pocket-assistant/releases/tags/v$version',
-      ));
+      final request = await client.getUrl(Uri.parse(channel.notesUrl));
       request.headers
         ..set(HttpHeaders.acceptHeader, 'application/vnd.github+json')
         ..set(HttpHeaders.userAgentHeader, 'PocketAssistant/$version')

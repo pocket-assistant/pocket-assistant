@@ -45,22 +45,31 @@ version: 0.9.1+37
 `0.9.1` is `versionName`; `37` is `versionCode`. `android/app/build.gradle.kts`
 passes `flutter.versionName` and `flutter.versionCode` straight through.
 
-`lib/app_version.dart` holds a second copy:
+`lib/app_version.dart` holds the version the app shows and matches changelog
+notes against. It defaults to the value in `pubspec.yaml` and the release
+workflows override it:
 
 ```dart
-const String appVersion = '0.9.1';
+const String appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '0.11.0');
 ```
 
-That constant is what Settings → About → **Version** shows, and what the
-changelog looks up. `versionName` is what Android reports and what the update
-banner shows, taken from the release manifest rather than the build. Bump both
-together with the version code:
+Both workflows pass `--dart-define=APP_VERSION=<versionName>` so Settings →
+About → **Version** and the changelog marker match the APK that was built.
 
-| Change | `versionCode` | `versionName` / `appVersion` |
+`versionName` is what Android reports and what the update banner shows, taken
+from the release manifest rather than the build. Release builds compute
+`versionCode` on the runner, not from `pubspec.yaml`:
+
+| Build | `versionCode` | Example for 12 Dec 2026 |
 |---|---|---|
-| Any release | strictly increase | new name |
-| Docs or CI only | unchanged | unchanged |
-| A rebuild of the same version | unchanged | unchanged |
+| Daily stable | `YYMMDD * 1000` | `261212000` |
+| Canary | `YYMMDD * 1000 + run % 999 + 1` | `261212042` |
+
+The scheme leaves 999 codes a day for canary, so the same day's canary is above
+its stable and the next day's stable is above every canary from the day before.
+Android refuses to install a lower code; that ordering is what lets a canary
+user switch back to stable. The value is a 32-bit integer, so it stays valid
+until 2100.
 
 The updater only offers a release whose `versionCode` is strictly greater than
 the installed one. A missing bump means "up to date" forever, no matter what was
@@ -83,6 +92,35 @@ treated as untrusted: `ReleaseInfo.parse` requires a positive integer
 `versionCode`, a non-empty `versionName` of at most 32 characters, a 64-hex
 `sha256`, and a positive `size`. Anything else is a malformed manifest, and the
 check fails quietly.
+
+## Stable and canary
+
+Two channels share one package (`app.pocketassistant`) and one release key:
+
+| Channel | Source | How it is published |
+|---|---|---|
+| Stable | `releases/latest/download/…` | A normal GitHub release with `version.json` and `pocket-assistant.apk` |
+| Canary | `releases/download/canary/…` | A rolling prerelease tagged `canary`; its two assets are replaced on every push to `main` |
+
+`ReleaseChannel` in `lib/update/release_channel.dart` owns the three URLs
+(manifest, APK and release notes). GitHub's `latest` deliberately ignores
+prereleases, so the canary release never becomes the stable one, and the fixed
+tag means the canary URLs never move.
+
+Settings → About → **Update channel** switches between them. The choice is
+saved in `provider.json` and survives a restart; changing it points the updater
+at the other URLs and runs a check immediately. The switch is hidden in debug
+builds, which have no updater.
+
+Canary updates arrive on every push, not once a day. Because both channels ship
+the same package, installing a canary replaces the stable app (data, key and
+runtime are kept), and the next daily stable installs over it. Only a build
+signed with the same release key can do that; the signature check on install is
+what stops anything else.
+
+The workflow is `.github/workflows/canary-build.yml`. It runs on every push to
+`main` that touches code (docs-only pushes are skipped), names the build
+`<version>-canary.<run>`, and creates or updates the `canary` prerelease.
 
 ### The update flow
 
@@ -138,10 +176,11 @@ What it does, in order:
    `ANDROID_KEY_PASSWORD` — into `android/key.properties`. That file is
    gitignored; it is written to the runner's temp directory for the duration of
    the job and never committed.
-6. `flutter build apk --release --target-platform android-arm64`.
-7. Reads the version from `pubspec.yaml` (`name` before `+`, `code` after) and
-   runs `tool/release_assets.sh`, producing `dist/version.json` and
-   `dist/pocket-assistant.apk`.
+6. Reads the version name from `pubspec.yaml`, computes the date-based
+   version code, and runs `flutter build apk --release --target-platform
+   android-arm64` with `--build-number` and `--dart-define=APP_VERSION`.
+7. Runs `tool/release_assets.sh` with those same values, producing
+   `dist/version.json` and `dist/pocket-assistant.apk`.
 8. Verifies the APK with `apksigner`, comparing the signing certificate to the
    expected release certificate. A build signed with the wrong key fails here,
    before it can become an update.

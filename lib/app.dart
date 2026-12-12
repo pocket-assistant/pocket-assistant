@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:a2ui_core/a2ui_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -17,6 +18,7 @@ import 'connectors/github_access.dart';
 import 'settings/app_settings.dart';
 import 'skills/skill_store.dart';
 import 'theme/tokens.dart';
+import 'update/release_channel.dart';
 import 'update/release_notes.dart';
 import 'update/updater.dart';
 import 'widgets/app_drawer.dart';
@@ -41,6 +43,7 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
   MemoryStore? _memory;
   SkillStore? _skills;
   Updater? _updater;
+  bool _observing = false;
   String? _storageError;
   final _navigatorKey = GlobalKey<NavigatorState>();
 
@@ -51,11 +54,9 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
     if (override != null) {
       _settings = override;
     } else {
-      _load();
-      // A check per launch and per resume is cheap; the download is not started
-      // until the user taps Update.
-      _updater = Updater()..check();
+      _observing = true;
       WidgetsBinding.instance.addObserver(this);
+      _load();
     }
   }
 
@@ -66,10 +67,8 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
 
   @override
   void dispose() {
-    if (_updater != null) {
-      WidgetsBinding.instance.removeObserver(this);
-      _updater!.dispose();
-    }
+    if (_observing) WidgetsBinding.instance.removeObserver(this);
+    _updater?.dispose();
     super.dispose();
   }
 
@@ -104,6 +103,14 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
     final skills = SkillStore(dataDir: directory);
     await skills.load();
     if (mounted) {
+      // A check per launch and per resume is cheap; the download is not started
+      // until the user taps Update. The debug package has a different
+      // application id and signature, so a release APK would never install over
+      // it; do not offer one.
+      if (!kDebugMode) {
+        _updater?.dispose();
+        _updater = Updater(channel: settings.releaseChannel)..check();
+      }
       setState(() {
         _settings = settings;
         _connectors = connectors;
@@ -114,13 +121,13 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
       // background is what makes the switch instant later.
       unawaited(GitHubAccess.warm(connectors));
     }
-    unawaited(_showChangelog(directory));
+    unawaited(_showChangelog(directory, settings.releaseChannel));
   }
 
   /// One GitHub release body per installed version, shown after the shell is
   /// laid out so it cannot delay startup.
-  Future<void> _showChangelog(Directory directory) async {
-    final notes = await ReleaseNotesStore(dataDir: directory).takeUnseen();
+  Future<void> _showChangelog(Directory directory, ReleaseChannel channel) async {
+    final notes = await ReleaseNotesStore(dataDir: directory, channel: channel).takeUnseen();
     if (notes == null || !mounted) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;

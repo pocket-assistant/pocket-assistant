@@ -101,6 +101,7 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _mcpDirty = true;
       unawaited(_syncMcp());
     }
+    if (!identical(oldWidget.picker, widget.picker)) _picker = widget.picker;
     if (harnessChanged) {
       final old = _conversation;
       if (old != null) {
@@ -228,7 +229,17 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _restored = true;
       final store = ChatStore(widget.settings.dataDir);
       _store = store;
-      conversation.restore(store.load());
+      final stored = store.load();
+      conversation.restore(stored);
+      final keep = {
+        for (final message in stored)
+          for (final attachment in message.attachments) attachment.localPath,
+      };
+      unawaited(
+        AttachmentIntake(
+          workspace: Directory('${widget.settings.dataDir.path}/workspace'),
+        ).prune(keep: keep),
+      );
     }
     setState(() {});
   }
@@ -254,6 +265,10 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<void> ask(String prompt) async {
     final trimmed = prompt.trim();
     if (trimmed.isEmpty) return;
+    if (!mounted) return;
+    // A Home action must not pick up files the user staged for a different
+    // message.
+    setState(_pending.clear);
     _input.text = trimmed;
     await _send();
   }
@@ -323,10 +338,52 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<void> _attachAll(Future<List<Attachment>> Function() pick) async {
     if (_attaching) return;
     _attaching = true;
+    if (mounted) setState(() {});
     try {
       final picked = await pick();
-      if (!mounted || picked.isEmpty) return;
-      setState(() => _pending.addAll(picked));
+      if (!mounted) return;
+      final error = _composerPicker.lastError;
+      if (picked.isEmpty) {
+        if (error != null) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            SnackBar(content: Text(error)),
+          );
+        }
+        return;
+      }
+      var total = _pending.fold<int>(0, (sum, attachment) => sum + attachment.bytes);
+      final accepted = <Attachment>[];
+      for (final attachment in picked) {
+        if (_pending.length + accepted.length >= AttachmentIntake.maxCount ||
+            total + attachment.bytes > AttachmentIntake.maxTurnBytes) {
+          // The file is already copied; do not keep an orphan we refused.
+          try {
+            File(attachment.localPath).deleteSync();
+          } on FileSystemException {
+            // It was never accepted, so losing it is fine.
+          }
+          continue;
+        }
+        accepted.add(attachment);
+        total += attachment.bytes;
+      }
+      if (!mounted) return;
+      if (accepted.isEmpty) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(error ?? 'Attach up to 10 files and 50 MB per message.')),
+        );
+        return;
+      }
+      setState(() => _pending.addAll(accepted));
+      if (accepted.length < picked.length || error != null) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(
+              error ?? 'Some files were skipped; 10 files and 50 MB per message.',
+            ),
+          ),
+        );
+      }
     } catch (_) {
       // A cancelled pick is normal; a failed copy is one snackbar, not a crash.
       if (mounted) {
@@ -336,6 +393,7 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       }
     } finally {
       _attaching = false;
+      if (mounted) setState(() {});
     }
   }
 
@@ -365,12 +423,18 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     await _resolveIfChanged();
     if (!mounted) return;
     final conversation = _conversation;
-    if (conversation == null) return;
+    if (conversation == null || conversation.busy || _attaching) return;
     final text = _input.text;
     final attachments = List<Attachment>.of(_pending);
     if (text.trim().isEmpty && attachments.isEmpty) return;
     _input.clear();
-    setState(_pending.clear);
+    // Remove only what this turn sends; a pick that lands during the await
+    // stays staged for the next message.
+    setState(() {
+      for (final attachment in attachments) {
+        _pending.remove(attachment);
+      }
+    });
     _busySince = DateTime.now();
     _ticker?.cancel();
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -480,7 +544,7 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           _Composer(
             controller: _input,
             onSend: _send,
-            busy: conversation.busy,
+            busy: conversation.busy || _attaching,
             attachments: _pending,
             onRemove: (attachment) => setState(() => _pending.remove(attachment)),
             onAttach: _openAttachmentSheet,
@@ -671,6 +735,7 @@ class _BubbleAttachment extends StatelessWidget {
           File(attachment.localPath),
           width: 120,
           height: 120,
+          cacheWidth: 240,
           fit: BoxFit.cover,
           errorBuilder: (context, error, stack) => Container(
             width: 120,
@@ -790,34 +855,37 @@ class _Composer extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (attachments.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final attachment in attachments)
-                        _AttachmentChip(
-                          attachment: attachment,
-                          onRemove: busy ? null : () => onRemove(attachment),
-                        ),
-                    ],
+                SizedBox(
+                  height: 76,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    itemCount: attachments.length,
+                    separatorBuilder: (context, index) => const SizedBox(width: 8),
+                    itemBuilder: (context, index) => _AttachmentChip(
+                      attachment: attachments[index],
+                      onRemove: busy ? null : () => onRemove(attachments[index]),
+                    ),
                   ),
                 ),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  GestureDetector(
-                    key: const Key('chat-attach'),
-                    onTap: busy ? null : onAttach,
-                    child: Container(
+                  Semantics(
+                    button: true,
+                    label: 'Attach a file',
+                    child: GestureDetector(
+                      key: const Key('chat-attach'),
+                      onTap: busy ? null : onAttach,
+                      child: Container(
                       width: 36,
                       height: 36,
                       decoration: const BoxDecoration(
                         color: Pd.accentSoft,
                         shape: BoxShape.circle,
                       ),
-                      child: SvgPicture.asset('assets/figma/plus.svg', width: 20, height: 20),
+                        child: SvgPicture.asset('assets/figma/plus.svg', width: 20, height: 20),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -844,10 +912,13 @@ class _Composer extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  GestureDetector(
-                    key: const Key('chat-send'),
-                    onTap: canSend ? onSend : null,
-                    child: Container(
+                  Semantics(
+                    button: true,
+                    label: 'Send',
+                    child: GestureDetector(
+                      key: const Key('chat-send'),
+                      onTap: canSend ? onSend : null,
+                      child: Container(
                       width: 40,
                       height: 40,
                       decoration: BoxDecoration(
@@ -857,7 +928,8 @@ class _Composer extends StatelessWidget {
                           BoxShadow(color: Color(0x291C1712), blurRadius: 5, offset: Offset(0, 2)),
                         ],
                       ),
-                      child: SvgPicture.asset('assets/figma/send.svg', width: 20, height: 20),
+                        child: SvgPicture.asset('assets/figma/send.svg', width: 20, height: 20),
+                      ),
                     ),
                   ),
                 ],
@@ -881,37 +953,41 @@ class _AttachmentChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 64,
-      height: 64,
+      width: 72,
+      height: 72,
       child: Stack(
-        clipBehavior: Clip.none,
         children: [
-          Container(
-            width: 64,
-            height: 64,
-            clipBehavior: Clip.antiAlias,
+          Positioned(
+            left: 0,
+            top: 0,
+            child: Container(
+              width: 64,
+              height: 64,
+              clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(
               color: Pd.surfaceTint,
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: Pd.hairline),
             ),
-            child: attachment.isImage
-                ? Image.file(
-                    File(attachment.localPath),
-                    fit: BoxFit.cover,
-                    errorBuilder: (context, error, stack) => const Center(
-                      child: Icon(Icons.broken_image_outlined, size: 20, color: Pd.faint),
+              child: attachment.isImage
+                  ? Image.file(
+                      File(attachment.localPath),
+                      cacheWidth: 128,
+                      fit: BoxFit.cover,
+                      errorBuilder: (context, error, stack) => const Center(
+                        child: Icon(Icons.broken_image_outlined, size: 20, color: Pd.faint),
+                      ),
+                    )
+                  : const Center(
+                      child: Icon(Icons.insert_drive_file_outlined, size: 22, color: Pd.muted),
                     ),
-                  )
-                : const Center(
-                    child: Icon(Icons.insert_drive_file_outlined, size: 22, color: Pd.muted),
-                  ),
+            ),
           ),
           Positioned(
-            top: -6,
-            right: -6,
+            top: 0,
+            right: 0,
             child: GestureDetector(
-              key: Key('attachment-remove-${attachment.name}'),
+              key: Key('attachment-remove-${attachment.guestPath}'),
               onTap: onRemove,
               child: Container(
                 width: 20,

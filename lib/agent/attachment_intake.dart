@@ -21,6 +21,15 @@ class AttachmentIntake {
   /// silent multi-hundred-megabyte copy is worse than a refusal.
   static const maxBytes = 25 * 1024 * 1024;
 
+  /// Per-message budget across all attachments.
+  static const maxTurnBytes = 50 * 1024 * 1024;
+
+  /// More chips than this stop being a composer.
+  static const maxCount = 10;
+
+  /// Why the last [take] returned null, for the composer's snackbar.
+  String? lastError;
+
   static const _imageExtensions = {
     'jpg',
     'jpeg',
@@ -36,33 +45,71 @@ class AttachmentIntake {
 
   /// Copy [source] into the workspace, or return null when it is missing,
   /// empty, too large, or unreadable. The caller decides what to say.
-  Attachment? take(File source, {String? displayName}) {
+  Future<Attachment?> take(File source, {String? displayName}) async {
+    lastError = null;
     try {
-      if (!source.existsSync()) return null;
+      if (!source.existsSync()) {
+        lastError = 'That file could not be found.';
+        return null;
+      }
       final bytes = source.lengthSync();
-      if (bytes <= 0 || bytes > maxBytes) return null;
+      if (bytes <= 0) {
+        lastError = 'That file is empty.';
+        return null;
+      }
+      if (bytes > maxBytes) {
+        lastError = 'Files must be 25 MB or smaller.';
+        return null;
+      }
 
-      final original = (displayName == null || displayName.trim().isEmpty)
-          ? _basename(source.path)
-          : displayName.trim();
+      final original = _basename(
+        (displayName == null || displayName.trim().isEmpty)
+            ? source.path
+            : displayName.trim(),
+      );
       final safe = _sanitise(original);
       directory.createSync(recursive: true);
 
-      final stamp = DateTime.now().microsecondsSinceEpoch;
-      final name = '$stamp-$safe';
-      final copy = File('${directory.path}/$name');
-      source.copySync(copy.path);
+      var stamp = DateTime.now().microsecondsSinceEpoch;
+      var copy = File('${directory.path}/$stamp-$safe');
+      while (copy.existsSync()) {
+        stamp++;
+        copy = File('${directory.path}/$stamp-$safe');
+      }
+      // Off the UI thread: a 25 MB copy is visible if it blocks.
+      await source.copy(copy.path);
 
       return Attachment(
         name: original,
         localPath: copy.path,
-        guestPath: '$guestRoot/.pocket/attachments/$name',
+        guestPath: '$guestRoot/.pocket/attachments/${copy.uri.pathSegments.last}',
         kind: _kindOf(safe),
         bytes: bytes,
       );
     } catch (_) {
       // A failed copy is one missing attachment, not a broken composer.
+      lastError = 'That file could not be attached.';
       return null;
+    }
+  }
+
+  /// Deletes old files the current transcript no longer references. Files in
+  /// [keep] stay even if they are old, so an image in a kept bubble never
+  /// disappears; a day's grace protects a pick the transcript has not saved yet.
+  Future<void> prune({
+    required Set<String> keep,
+    Duration minAge = const Duration(days: 1),
+  }) async {
+    final dir = directory;
+    if (!dir.existsSync()) return;
+    final cutoff = DateTime.now().subtract(minAge);
+    for (final entity in dir.listSync()) {
+      if (entity is! File || keep.contains(entity.path)) continue;
+      try {
+        if (entity.statSync().modified.isBefore(cutoff)) entity.deleteSync();
+      } catch (_) {
+        // A file in use is one orphan to retry later.
+      }
     }
   }
 
