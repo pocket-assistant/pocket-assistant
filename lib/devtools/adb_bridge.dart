@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+
 import '../runtime/runtime_layout.dart';
 
 /// What an adb command said, or why it did not run.
@@ -89,17 +91,11 @@ class AdbBridge {
   /// Captures the screen as PNG bytes. exec-out avoids a temporary file on the
   /// phone.
   Future<List<int>> screenshot() async {
-    final home = Directory('${layout.dataDir.path}/adb-home')
-      ..createSync(recursive: true);
-    final process = await Process.start(
-      layout.adb,
-      const ['exec-out', 'screencap', '-p'],
-      environment: {
-        'LD_LIBRARY_PATH': layout.nativeLibraryDir,
-        'HOME': home.path,
-        'PATH': '/system/bin:/system/xbin',
-      },
-    ).timeout(const Duration(seconds: 30));
+    final process = await Process.start(layout.adb, const [
+      'exec-out',
+      'screencap',
+      '-p',
+    ], environment: _environment).timeout(const Duration(seconds: 30));
     final bytes = <int>[];
     await for (final chunk in process.stdout) {
       bytes.addAll(chunk);
@@ -117,22 +113,31 @@ class AdbBridge {
     return bytes;
   }
 
+  /// The debug and release packages share the phone's loopback, so both would
+  /// otherwise use one adb server on 5037. A debug app left installed then makes
+  /// the release app talk to the debug server, and pairing times out. Give each
+  /// build its own port.
+  Map<String, String> get _environment {
+    final home = Directory('${layout.dataDir.path}/adb-home')
+      ..createSync(recursive: true);
+    return {
+      // adb is dynamically linked against the Termux libraries that ship as
+      // jniLibs; nativeLibraryDir is where Android extracts them.
+      'LD_LIBRARY_PATH': layout.nativeLibraryDir,
+      'HOME': home.path,
+      'PATH': '/system/bin:/system/xbin',
+      'ANDROID_ADB_SERVER_PORT': kDebugMode ? '5039' : '5038',
+    };
+  }
+
   Future<AdbVersion> _run(
     List<String> arguments, {
     Duration timeout = const Duration(seconds: 20),
   }) async {
-    final home = Directory('${layout.dataDir.path}/adb-home')
-      ..createSync(recursive: true);
     final result = await Process.run(
       layout.adb,
       arguments,
-      environment: {
-        // adb is dynamically linked against the Termux libraries that ship as
-        // jniLibs; nativeLibraryDir is where Android extracts them.
-        'LD_LIBRARY_PATH': layout.nativeLibraryDir,
-        'HOME': home.path,
-        'PATH': '/system/bin:/system/xbin',
-      },
+      environment: _environment,
       stdoutEncoding: utf8,
       stderrEncoding: utf8,
     ).timeout(timeout);
