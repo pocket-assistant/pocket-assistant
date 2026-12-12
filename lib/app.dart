@@ -108,14 +108,6 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
     final skills = SkillStore(dataDir: directory);
     await skills.load();
     if (mounted) {
-      // A check per launch and per resume is cheap; the download is not started
-      // until the user taps Update. The debug package has a different
-      // application id and signature, so a release APK would never install over
-      // it; do not offer one.
-      if (!kDebugMode) {
-        _updater?.dispose();
-        _updater = Updater(channel: settings.releaseChannel)..check();
-      }
       debugPrint('startup: shell');
       setState(() {
         _settings = settings;
@@ -126,6 +118,19 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
       // The binaries are harmless without the opt-in; pre-installing them in the
       // background is what makes the switch instant later.
       unawaited(GitHubAccess.warm(connectors));
+      // Never let the updater stand between launch and the first frame. The
+      // debug package has a different application id and signature, so a
+      // release APK would never install over it; do not offer one there.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || kDebugMode) return;
+        try {
+          final updater = Updater(channel: settings.releaseChannel);
+          setState(() => _updater = updater);
+          unawaited(updater.check());
+        } catch (e) {
+          debugPrint('startup: updater failed: $e');
+        }
+      });
     }
     unawaited(_showChangelog(directory, settings.releaseChannel));
   }
@@ -165,7 +170,17 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
       home: _storageError != null
           ? _StorageError(message: _storageError!, onRetry: _load)
           : settings == null
-          ? const Scaffold(backgroundColor: Pd.canvas, body: SizedBox.shrink())
+          // shortcut: diagnostic colour. Green means the Shell never built;
+          // a red launch window means main never ran. Revert with the fix.
+          ? const Scaffold(
+              backgroundColor: Color(0xFF0B6E4F),
+              body: Center(
+                child: Text(
+                  'Loading settings…',
+                  style: TextStyle(color: Color(0xFFFFFFFF), fontSize: 16),
+                ),
+              ),
+            )
           : Shell(
               settings: settings,
               connectors: _connectors,
