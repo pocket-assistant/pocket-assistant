@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../agent/harness_factory.dart';
 import '../devtools/developer_adb_screen.dart';
 import '../devtools/devtools_controller.dart';
+import '../devtools/devtools_settings.dart';
 import '../app_version.dart';
 import '../settings/app_settings.dart';
 import '../settings/model_catalog.dart';
@@ -119,7 +120,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ],
                     ),
-                    if (kDebugMode && widget.devtools != null) ...[
+                    if ((devToolsBuild || kDebugMode) &&
+                        widget.devtools != null) ...[
                       const SizedBox(height: 20),
                       const _SectionLabel('Developer'),
                       ListenableBuilder(

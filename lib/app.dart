@@ -114,10 +114,13 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
     await memory.load();
     final skills = SkillStore(dataDir: directory);
     await skills.load();
-    final devtools = DevToolsController(
-      settings: DevToolsSettings(dataDir: directory),
-    );
-    await devtools.load();
+    DevToolsController? devtools;
+    if (devToolsBuild || kDebugMode) {
+      devtools = DevToolsController(
+        settings: DevToolsSettings(dataDir: directory),
+      );
+      await devtools.load();
+    }
     if (mounted) {
       debugPrint('startup: shell');
       setState(() {

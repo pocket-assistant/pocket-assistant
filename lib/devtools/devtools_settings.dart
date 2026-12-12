@@ -3,6 +3,13 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+/// Canary builds opt into Developer Tools until the release gate exists. The
+/// stable workflow does not set this, so a stable APK never creates the bridge.
+const bool devToolsBuild = bool.fromEnvironment(
+  'DEVTOOLS',
+  defaultValue: false,
+);
+
 /// App-owned Developer Tools state. No secret lives here: the ADB key is in
 /// adb-home and the pairing code is never stored.
 class DevToolsSettings extends ChangeNotifier {

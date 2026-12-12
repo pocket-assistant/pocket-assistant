@@ -120,7 +120,7 @@ install is what stops anything else.
 
 The workflow is `.github/workflows/canary-build.yml`. It runs on every push to
 `main` that touches code (docs-only pushes are skipped), names the build
-`<version>-canary.<run>`, and creates or updates the `canary` prerelease.
+`<version>+<run>`, and creates or updates the `canary` prerelease.
 
 ### The update flow
 

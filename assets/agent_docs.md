@@ -1800,7 +1800,7 @@ install is what stops anything else.
 
 The workflow is `.github/workflows/canary-build.yml`. It runs on every push to
 `main` that touches code (docs-only pushes are skipped), names the build
-`<version>-canary.<run>`, and creates or updates the `canary` prerelease.
+`<version>+<run>`, and creates or updates the `canary` prerelease.
 
 ### The update flow
 
@@ -2474,7 +2474,7 @@ The release path is separate and manual:
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `.github/workflows/canary-build.yml` | Push to `main` (code paths) or manual | Builds the same signed APK as `<version>-canary.<run>`, publishes the rolling `canary` prerelease, and replaces its two assets |
+| `.github/workflows/canary-build.yml` | Push to `main` (code paths) or manual | Builds the same signed APK as `<version>+<run>`, publishes the rolling `canary` prerelease, and replaces its two assets |
 | `.github/workflows/release-build.yml` | `workflow_dispatch` with an existing tag | Fetches and bundles the runtime, restores the signing key from repository secrets, builds an arm64 release APK, writes `version.json` and the fixed-name APK, verifies the signature, uploads both to the release |
 | `.github/workflows/release-assets.yml` | `workflow_dispatch` with an APK URL | The older alternative: downloads an already-built APK and attaches the same two assets |
 
