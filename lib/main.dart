@@ -2,4 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'app.dart';
 
-void main() => runApp(const PocketAssistantApp());
+void main() {
+  debugPrint('startup: main');
+  runApp(const PocketAssistantApp());
+}

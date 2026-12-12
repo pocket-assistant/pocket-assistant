@@ -85,6 +85,11 @@ android {
             versionNameSuffix = "-debug"
         }
         release {
+            // R8 strips classes that the engine and plugin registration reach by
+            // name; a stripped class is a blank first frame, not a build error.
+            // The Dart code is the app; the Java here is a thin shell.
+            isMinifyEnabled = false
+            isShrinkResources = false
             signingConfig = if (keystorePropertiesFile.exists()) {
                 signingConfigs.getByName("release")
             } else {

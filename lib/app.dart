@@ -73,6 +73,7 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
   }
 
   Future<void> _load() async {
+    debugPrint('startup: load');
     Directory directory;
     try {
       directory = await getApplicationSupportDirectory().timeout(
@@ -89,6 +90,7 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
       }
       return;
     }
+    debugPrint('startup: directory $directory');
     final connectors = ConnectorSettings(dataDir: directory);
     try {
       await connectors.load();
@@ -114,6 +116,7 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
         _updater?.dispose();
         _updater = Updater(channel: settings.releaseChannel)..check();
       }
+      debugPrint('startup: shell');
       setState(() {
         _settings = settings;
         _connectors = connectors;
