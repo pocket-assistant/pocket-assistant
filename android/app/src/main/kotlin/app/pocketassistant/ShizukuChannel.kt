@@ -259,7 +259,7 @@ class ShizukuChannel(private val context: Context) {
         return try {
             answer.get(timeoutMs, TimeUnit.MILLISECONDS)
         } catch (e: Throwable) {
-            if (installed()) lastError = "manager did not answer"
+            if (isInstalled()) lastError = "manager did not answer"
             false
         }
     }
