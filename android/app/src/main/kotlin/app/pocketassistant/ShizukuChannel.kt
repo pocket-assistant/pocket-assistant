@@ -225,6 +225,10 @@ class ShizukuChannel(private val context: Context) {
         if (!binding) {
             binding = true
             try {
+                // A record left by an earlier bind (or a killed app process)
+                // makes the next bind wait forever. Drop it first; a missing
+                // record is a no-op.
+                runCatching { Shizuku.unbindUserService(serviceArgs(), connection, true) }
                 Shizuku.bindUserService(serviceArgs(), connection)
             } catch (e: Throwable) {
                 binding = false
