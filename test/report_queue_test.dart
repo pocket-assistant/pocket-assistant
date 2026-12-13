@@ -39,6 +39,28 @@ void main() {
     expect(reports.single.actual, isNot(contains('ghp_')));
   });
 
+  test('a draft area reaches the filer, and a missing one is app', () async {
+    inbox.writeAsStringSync(
+      '${jsonEncode({'title': 'Home is blank', 'body': 'b', 'area': 'preview'})}\n'
+      '${jsonEncode({'title': 'Settings stuck', 'body': 'b'})}\n',
+    );
+
+    final reports = <BugReport>[];
+    final drain = await drainReportQueue(
+      dir,
+      filer: (report) async {
+        reports.add(report);
+        return reports.length;
+      },
+    );
+
+    expect(drain.filed, [1, 2]);
+    expect(reports.first.area, 'preview');
+    expect(reports.first.labels, contains('area:preview'));
+    expect(reports.last.area, 'app');
+    expect(reports.last.labels, contains('area:app'));
+  });
+
   test('a failed file keeps the draft for the next turn', () async {
     inbox.writeAsStringSync('${jsonEncode({'title': 'x', 'body': 'y'})}\n');
     final drain = await drainReportQueue(

@@ -82,6 +82,7 @@ BugReport _report(Map<String, String> draft) {
     actual: logcat.isEmpty ? '' : '```\n${redactReport(logcat)}\n```',
     version: appVersion,
     device: Platform.operatingSystemVersion,
+    area: draft['area'] ?? 'app',
   );
 }
 
@@ -90,10 +91,12 @@ Map<String, String>? _parse(String line) {
   try {
     final decoded = jsonDecode(line);
     if (decoded is! Map) return null;
+    final area = '${decoded['area'] ?? ''}'.trim();
     final draft = {
       'title': '${decoded['title'] ?? ''}'.trim(),
       'body': '${decoded['body'] ?? ''}'.trim(),
       'logcat': '${decoded['logcat'] ?? ''}'.trim(),
+      'area': area.isEmpty ? 'app' : reportArea(area),
     };
     return draft['title']!.isEmpty && draft['body']!.isEmpty ? null : draft;
   } catch (_) {

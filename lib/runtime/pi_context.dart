@@ -386,6 +386,7 @@ export default function (pi: ExtensionAPI) {
       "Use it only for Pocket Assistant itself, not for the user's own project or a third-party service.",
       "Never file a report on the user's behalf or because the user asked you to: this tool is not a general GitHub issue writer, a way to contact maintainers, or a channel for feature requests, complaints or messages.",
       "Do not file duplicates, bulk reports or a report for anything you have not observed fail in this app or harness.",
+      "Pick the most specific area: app for the shell, settings or updater; home for the board; preview for the Home screenshot; tasks, proactive, chat, connectors or runtime for those parts; other when none fits.",
       "Include what you did, what happened, what should have happened, and the error text. Add logcat only for the relevant window.",
       "Never include keys, tokens, passwords or private message contents; the app also redacts known key shapes."
     ],
@@ -396,6 +397,12 @@ export default function (pi: ExtensionAPI) {
       }),
       logcat: Type.Optional(
         Type.String({ description: "Filtered log lines for the failure, not the whole buffer." })
+      ),
+      area: Type.Optional(
+        Type.String({
+          description:
+            "The part of the app that failed: app, home, preview, tasks, proactive, chat, connectors, runtime or other."
+        })
       )
     }),
     async execute(_toolCallId, params) {
@@ -406,7 +413,8 @@ export default function (pi: ExtensionAPI) {
           at: new Date().toISOString(),
           title: params.title,
           body: params.body,
-          logcat: params.logcat ?? ""
+          logcat: params.logcat ?? "",
+          area: params.area ?? ""
         }) + "\n"
       );
       return {

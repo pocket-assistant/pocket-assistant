@@ -26,6 +26,7 @@ class _ReportBugScreenState extends State<ReportBugScreen> {
   bool _busy = false;
   String? _error;
   int? _filed;
+  String _area = 'app';
 
   @override
   void initState() {
@@ -86,6 +87,7 @@ class _ReportBugScreenState extends State<ReportBugScreen> {
           actual: _actual.text,
           version: appVersion,
           device: Platform.operatingSystemVersion,
+          area: _area,
         ),
       );
       if (!mounted) return;
@@ -159,6 +161,8 @@ class _ReportBugScreenState extends State<ReportBugScreen> {
                       onSignIn: _busy ? null : _signIn,
                     )
                   else ...[
+                    _areaField(),
+                    const SizedBox(height: 12),
                     _field(_summary, 'Summary', 'One line: what broke?'),
                     const SizedBox(height: 12),
                     _field(
@@ -183,7 +187,7 @@ class _ReportBugScreenState extends State<ReportBugScreen> {
                     ),
                     const SizedBox(height: 8),
                     const Text(
-                      'Version and device are attached automatically. Images and logs are not included yet.',
+                      'Version, channel, area and device are attached automatically. Images and logs are not included yet.',
                       style: TextStyle(
                         fontSize: 11.5,
                         height: 1.4,
@@ -250,41 +254,71 @@ class _ReportBugScreenState extends State<ReportBugScreen> {
     );
   }
 
+  Widget _areaField() {
+    return _labeled(
+      'Area',
+      DropdownButtonFormField<String>(
+        initialValue: _area,
+        isDense: true,
+        decoration: _decoration(),
+        style: const TextStyle(fontSize: 13, color: Pd.ink),
+        items: [
+          for (final area in reportAreas)
+            DropdownMenuItem(value: area, child: Text(area)),
+        ],
+        onChanged: _busy
+            ? null
+            : (area) {
+                if (area != null) setState(() => _area = area);
+              },
+      ),
+    );
+  }
+
   Widget _field(
     TextEditingController controller,
     String label,
     String hint, {
     int lines = 1,
   }) {
+    return _labeled(
+      label,
+      TextField(
+        controller: controller,
+        minLines: 1,
+        maxLines: lines,
+        style: const TextStyle(fontSize: 13),
+        decoration: _decoration(hint: hint),
+      ),
+    );
+  }
+
+  Widget _labeled(String label, Widget child) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(label, style: const TextStyle(fontSize: 13, color: Pd.ink)),
         const SizedBox(height: 6),
-        TextField(
-          controller: controller,
-          minLines: 1,
-          maxLines: lines,
-          style: const TextStyle(fontSize: 13),
-          decoration: InputDecoration(
-            isDense: true,
-            filled: true,
-            fillColor: Pd.surface,
-            hintText: hint,
-            hintStyle: const TextStyle(fontSize: 12.5, color: Pd.faint),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: Pd.hairline),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: Pd.hairline),
-            ),
-          ),
-        ),
+        child,
       ],
     );
   }
+
+  InputDecoration _decoration({String? hint}) => InputDecoration(
+    isDense: true,
+    filled: true,
+    fillColor: Pd.surface,
+    hintText: hint,
+    hintStyle: const TextStyle(fontSize: 12.5, color: Pd.faint),
+    border: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: Pd.hairline),
+    ),
+    enabledBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: Pd.hairline),
+    ),
+  );
 }
 
 class _SignInCard extends StatelessWidget {
