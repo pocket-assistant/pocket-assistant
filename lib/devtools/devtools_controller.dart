@@ -63,8 +63,8 @@ Future<bool> ensureLocalNetworkAccess() async {
 
 /// Owns the device-tool server while Developer Tools is enabled.
 ///
-/// Device commands run as the shell UID through Shizuku; adb pairing stays as
-/// an optional, legacy way to reach a phone that has no Shizuku yet.
+/// Device commands run as the shell UID through the adb client bundled with
+/// the runtime; no separate manager app is involved.
 class DevToolsController extends ChangeNotifier {
   DevToolsController({required this.settings});
 
@@ -75,12 +75,6 @@ class DevToolsController extends ChangeNotifier {
   /// Tailnet listener state, separate from [status] (the legacy wireless link).
   String relayStatus = 'Off';
 
-  /// not installed / stopped / permission needed / ready, from the bridge.
-  String shizukuStatus = 'unknown';
-  bool shizukuReady = false;
-
-  /// The bridge's own last bind failure, shown on the Developer card.
-  String? shizukuError;
   bool busy = false;
   Future<void>? _connecting;
   DateTime? _lastAttempt;
@@ -99,9 +93,6 @@ class DevToolsController extends ChangeNotifier {
     await settings.ensureRemoteToken();
     if (settings.enabled) {
       await _startServer();
-      // No adb: a running Shizuku is asked for its grant as soon as the app
-      // starts, so the tools are live before the agent needs them.
-      await connectShizuku();
       unawaited(ensureConnected());
     }
     if (settings.share) {
@@ -125,7 +116,6 @@ class DevToolsController extends ChangeNotifier {
     // not load without a config file to call.
     if (value) {
       await _startServer();
-      await connectShizuku();
     }
     await settings.setEnabled(value);
     if (!value) {
@@ -228,27 +218,18 @@ class DevToolsController extends ChangeNotifier {
   }
 
   Future<void> _startServer() async {
-    if (_server != null) {
-      await refreshShizuku();
-      return;
-    }
+    if (_server != null) return;
     try {
       final layout = await currentRuntimeLayout();
-      final shizuku = ShizukuExecutor();
-      DeviceExecutor executor = shizuku;
-      if (!await shizuku.supported) {
-        // No Shizuku channel in this platform at all. A stopped or uninstalled
-        // Shizuku still has the channel, so it answers 503 instead.
-        if (layout.hasAdb) executor = AdbExecutor(AdbBridge(layout));
-      }
       final server = PocketdServer(
-        executor: executor,
+        // Without the payload every route answers 503 "needs adb" with the
+        // install hint, instead of the server never starting.
+        executor: AdbExecutor(AdbBridge(layout)),
         settings: settings,
         layout: layout,
       );
       await server.start();
       _server = server;
-      await refreshShizuku();
     } catch (e) {
       debugPrint('devtools: tool server start failed: $e');
     }
@@ -258,59 +239,6 @@ class DevToolsController extends ChangeNotifier {
     final server = _server;
     _server = null;
     await server?.stop();
-    shizukuReady = false;
-    shizukuStatus = 'unknown';
-    shizukuError = null;
-  }
-
-  /// Connects to a running Shizuku and asks for the grant. Called on launch,
-  /// on resume and when Developer Tools is switched on. Shizuku itself still
-  /// starts outside the app: one tap in the manager, or adb/root once per boot.
-  Future<void> connectShizuku() async {
-    await refreshShizuku();
-    if (_disposed || shizukuReady) return;
-    if (shizukuStatus == 'permission needed') await requestShizuku();
-  }
-
-  /// Opens the Shizuku app, or its store page when it is not installed.
-  Future<void> openShizuku() async {
-    await ShizukuExecutor().openManager();
-    await refreshShizuku();
-  }
-
-  /// Reads the bridge's own state; the Developer screen calls this on a timer.
-  Future<void> refreshShizuku() async {
-    final map = await ShizukuExecutor().status();
-    final lastError = (map['lastError'] as String?)?.trim();
-    shizukuError = (lastError == null || lastError.isEmpty) ? null : lastError;
-    final available = map['available'] != false;
-    final running = map['running'] == true;
-    final installed = map['installed'] == true;
-    final granted = map['granted'] == true;
-    shizukuReady = running && granted;
-    if (!available) {
-      final error = '${map['error'] ?? ''}';
-      shizukuStatus = error.contains('bridge missing')
-          ? 'bridge missing'
-          : 'unavailable';
-    } else if (!running) {
-      shizukuStatus = installed
-          ? (shizukuError != null && shizukuError!.contains('answer')
-              ? 'not answering'
-              : 'stopped')
-          : 'not installed';
-    } else if (!granted) {
-      shizukuStatus = 'permission needed';
-    } else {
-      shizukuStatus = 'ready';
-    }
-    if (!_disposed) notifyListeners();
-  }
-
-  Future<void> requestShizuku() async {
-    await ShizukuExecutor().requestPermission();
-    // The manager's dialog answers asynchronously; the next status sees it.
-    await refreshShizuku();
   }
 
   Future<void> _killServer() async {

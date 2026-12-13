@@ -8,8 +8,8 @@ import '../theme/tokens.dart';
 import 'adb_bridge.dart';
 import 'devtools_controller.dart';
 
-/// Developer Tools: the Shizuku-backed device tools Chief and the LA agent
-/// share, plus the optional legacy adb pairing UI.
+/// Developer Tools: the device-tool server Chief and the LA agent share, the
+/// wireless-debugging pairing assistant, and the manual adb escape hatch.
 class DeveloperAdbScreen extends StatefulWidget {
   const DeveloperAdbScreen({required this.devtools, super.key});
 
@@ -21,6 +21,7 @@ class DeveloperAdbScreen extends StatefulWidget {
 
 class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
   static const _channel = MethodChannel('pocketassistant/devtools');
+  static const _pairing = MethodChannel('pocketassistant/pairing');
   static const _mono = TextStyle(
     fontSize: 12,
     height: 1.45,
@@ -28,25 +29,34 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
   );
 
   final _pairAddress = TextEditingController();
-  final _pairCode = TextEditingController();
+  final _manualCode = TextEditingController();
+  final _code = TextEditingController();
+  final _codeFocus = FocusNode();
   final _connectAddress = TextEditingController();
   final _shareHost = TextEditingController();
   final _shareFocus = FocusNode();
+  static const _noService =
+      'No pairing service yet — open Wireless debugging and tap Pair device '
+      'with pairing code';
+
   String _output = 'Not run yet.';
+  String? _pairStatus;
+  int _pairPort = 0;
+  bool _searching = false;
   bool _busy = false;
   Timer? _ticker;
+  Timer? _searchTimeout;
 
   @override
   void initState() {
     super.initState();
     _shareHost.text = widget.devtools.settings.host;
     widget.devtools.addListener(_syncShareHost);
-    unawaited(widget.devtools.refreshShizuku());
-    // Permission is granted in another app; poll the bridge and the audit file.
+    _pairing.setMethodCallHandler(_onPairingCall);
+    unawaited(_takePairRequest());
+    // The audit file grows in the background; the bridge has no event.
     _ticker = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (!mounted) return;
-      unawaited(widget.devtools.refreshShizuku());
-      setState(() {});
+      if (mounted) setState(() {});
     });
   }
 
@@ -60,13 +70,129 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
   @override
   void dispose() {
     _ticker?.cancel();
+    _searchTimeout?.cancel();
     widget.devtools.removeListener(_syncShareHost);
+    unawaited(_stopDiscovery());
     _pairAddress.dispose();
-    _pairCode.dispose();
+    _manualCode.dispose();
+    _code.dispose();
+    _codeFocus.dispose();
     _connectAddress.dispose();
     _shareHost.dispose();
     _shareFocus.dispose();
     super.dispose();
+  }
+
+  Future<Object?> _onPairingCall(MethodCall call) async {
+    switch (call.method) {
+      case 'pairingService':
+        final port = (call.arguments as Map?)?['port'];
+        final parsed = port is int ? port : int.tryParse('$port') ?? 0;
+        if (!mounted || parsed <= 0) return null;
+        _searchTimeout?.cancel();
+        setState(() {
+          _pairPort = parsed;
+          _searching = false;
+          _pairStatus =
+              'Found the pairing service. Enter the 6-digit code '
+              'from Developer options.';
+        });
+        _codeFocus.requestFocus();
+      case 'pairRequest':
+        await _takePairRequest();
+    }
+    return null;
+  }
+
+  /// The notification tap that opened the app may predate this screen.
+  Future<void> _takePairRequest() async {
+    try {
+      if (await _pairing.invokeMethod<bool>('takePairRequest') == true) {
+        await _beginPairing();
+      }
+    } on MissingPluginException {
+      // Not Android, or an older build: the Advanced fields still work.
+    }
+  }
+
+  Future<void> _beginPairing() async {
+    if (_searching) return;
+    final layout = await currentRuntimeLayout();
+    if (!layout.hasAdb) {
+      if (!mounted) return;
+      setState(() {
+        _pairStatus =
+            'This build has no adb payload. Install the runtime in Settings → '
+            'Runtime first.';
+      });
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _searching = true;
+      _pairPort = 0;
+      _pairStatus = 'Searching for the pairing service…';
+    });
+    try {
+      await _pairing.invokeMethod<void>('startDiscovery');
+      _searchTimeout?.cancel();
+      // NSD reports nothing at all when Wireless debugging is off, so the
+      // search ends with the same guide instead of spinning forever.
+      _searchTimeout = Timer(const Duration(seconds: 30), () {
+        if (!mounted || !_searching) return;
+        unawaited(_stopDiscovery());
+        setState(() {
+          _searching = false;
+          _pairStatus = _noService;
+        });
+      });
+    } on MissingPluginException {
+      if (mounted) {
+        setState(() {
+          _searching = false;
+          _pairStatus = 'Pairing is Android only.';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _searching = false;
+          _pairStatus = 'Could not start the pairing search: $e';
+        });
+      }
+    }
+  }
+
+  Future<void> _stopDiscovery() async {
+    try {
+      await _pairing.invokeMethod<void>('stopDiscovery');
+    } catch (_) {
+      // Nothing is listening; the service stops itself with the process.
+    }
+  }
+
+  /// The pairing dialog's address is a one-time code, not a device name; adb
+  /// pairs over loopback and the discovered port is the only part that matters.
+  Future<void> _submitCode() async {
+    final code = _code.text.trim();
+    if (_pairPort <= 0) {
+      setState(() => _pairStatus = _noService);
+      return;
+    }
+    if (code.length != 6) {
+      setState(() => _pairStatus = 'Enter the 6-digit code.');
+      return;
+    }
+    _searchTimeout?.cancel();
+    setState(() => _pairStatus = 'Pairing…');
+    final error = await _pair('127.0.0.1:$_pairPort', code);
+    await _stopDiscovery();
+    if (!mounted) return;
+    setState(() {
+      _searching = false;
+      _pairStatus = error ?? 'Paired and connected. Device tools answer now.';
+      if (error == null) _code.clear();
+    });
   }
 
   Future<void> _openDeveloperOptions() async {
@@ -118,7 +244,9 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
     }
   }
 
-  Future<void> _pair() async {
+  /// Pairs, then connects on the port the pairing unlocked. Null means the
+  /// phone is connected; otherwise the message to show the user.
+  Future<String?> _pair(String address, String code) async {
     setState(() {
       _busy = true;
       _output = 'Pairing…';
@@ -127,47 +255,48 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
       final layout = await currentRuntimeLayout();
       if (!layout.hasAdb) {
         if (mounted) setState(() => _output = 'This build has no adb payload.');
-        return;
+        return 'Install the runtime in Settings → Runtime first.';
       }
       final bridge = AdbBridge(layout);
-      final paired = await bridge.pair(
-        _pairAddress.text.trim(),
-        _pairCode.text.trim(),
-      );
+      final paired = await bridge.pair(address, code);
       if (mounted) setState(() => _output = paired.report);
-      if (paired.exitCode != 0) return;
+      if (paired.exitCode != 0) return 'That code did not work';
 
       // The connect port is advertised over mDNS once pairing completes; retry
       // briefly instead of making the user copy it out of Settings.
-      String? address;
-      for (var attempt = 0; attempt < 5 && address == null; attempt++) {
+      String? found;
+      for (var attempt = 0; attempt < 5 && found == null; attempt++) {
         final mdns = await bridge.mdnsServices();
-        address = findConnectAddress(mdns.stdout);
-        if (address == null) {
+        found = findConnectAddress(mdns.stdout);
+        if (found == null) {
           await Future<void>.delayed(const Duration(seconds: 1));
         }
       }
-      if (address == null) {
+      final connectAddress = found;
+      if (connectAddress == null) {
         if (mounted) {
           setState(
             () => _output =
-                '${paired.report}\n\nPaired. Enter the IP:port from the main Wireless debugging screen and tap Connect.',
+                '${paired.report}\n\nPaired, but the connect port is not '
+                'advertised yet. Enter the IP:port from the main Wireless '
+                'debugging screen under Advanced.',
           );
         }
-        return;
+        return 'Paired. Connect from Advanced when the port appears.';
       }
-      final found = address;
-      if (mounted) setState(() => _connectAddress.text = found);
-      final connected = await bridge.connect(found);
+      if (mounted) setState(() => _connectAddress.text = connectAddress);
+      final connected = await bridge.connect(connectAddress);
       if (!adbConnected(connected)) {
         if (mounted) setState(() => _output = connected.report);
-        return;
+        return 'Paired, but the phone did not accept the connection.';
       }
-      await widget.devtools.markConnected(found);
+      await widget.devtools.markConnected(connectAddress);
       final devices = await bridge.devices();
       if (mounted) setState(() => _output = devices.report);
+      return null;
     } catch (e) {
       if (mounted) setState(() => _output = 'Failed: $e');
+      return 'Pairing failed: $e';
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -203,55 +332,32 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
                   children: [
                     Row(
                       children: [
-                        Expanded(
+                        const Expanded(
                           child: Text(
-                            'Device tools · Shizuku: ${devtools.shizukuStatus}',
-                            style: const TextStyle(
+                            'Device tools',
+                            style: TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.w500,
                             ),
                           ),
                         ),
-                        FilledButton.tonal(
-                          onPressed: devtools.shizukuReady
-                              ? null
-                              : () => switch (devtools.shizukuStatus) {
-                                  'stopped' || 'not installed' =>
-                                    devtools.openShizuku(),
-                                  _ => devtools.requestShizuku(),
-                                },
-                          child: Text(switch (devtools.shizukuStatus) {
-                            'stopped' => 'Open Shizuku',
-                            'not installed' => 'Install Shizuku',
-                            'permission needed' => 'Grant Shizuku',
-                            _ => 'Connect',
-                          }),
+                        Text(
+                          devtools.status,
+                          style: const TextStyle(fontSize: 12, color: Pd.muted),
                         ),
                       ],
                     ),
                     const SizedBox(height: 6),
-                    Text(
-                      devtools.shizukuReady
-                          ? 'Commands run as the shell user through Shizuku.'
-                          : 'Start Shizuku (and grant it) before device tools answer. '
-                                'Until then every tool returns “needs shizuku”.',
-                      style: const TextStyle(
+                    const Text(
+                      'Commands run as the shell user through adb. Chief’s '
+                      'loopback tools stay read-only; the LA agent may write '
+                      'only when allowed below.',
+                      style: TextStyle(
                         fontSize: 12,
                         height: 1.45,
                         color: Pd.muted,
                       ),
                     ),
-                    if (devtools.shizukuError != null) ...[
-                      const SizedBox(height: 8),
-                      SelectableText(
-                        'Last bridge error: ${devtools.shizukuError}',
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          height: 1.4,
-                          color: Pd.stuckAmber,
-                        ),
-                      ),
-                    ],
                     const SizedBox(height: 12),
                     const Text(
                       'Tailnet URL',
@@ -364,64 +470,154 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
           ),
           const SizedBox(height: 28),
           const Text(
-            'ADB pairing · optional, legacy',
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
-              color: Pd.muted,
-            ),
+            'Wireless debugging',
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
           ),
           const SizedBox(height: 6),
           const Text(
-            'Only needed on a phone without Shizuku. Open Developer options in '
-            'the adjacent window so this half stays visible. Then Wireless '
-            'debugging → Pair device with pairing code. Use the IP:port from '
-            'that dialog, and keep it open.',
+            'Developer options → Wireless debugging → Pair device with pairing '
+            'code. Leave that dialog open: the app finds its port, then asks '
+            'you for the code.',
             style: TextStyle(fontSize: 12, height: 1.45, color: Pd.muted),
-          ),
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OutlinedButton(
-              onPressed: _busy ? null : _openDeveloperOptions,
-              child: const Text('Open Developer options'),
-            ),
-          ),
-          const SizedBox(height: 16),
-          _field(_pairAddress, 'Pairing address (IP:port)'),
-          const SizedBox(height: 8),
-          _field(_pairCode, 'Pairing code', keyboard: TextInputType.number),
-          const SizedBox(height: 8),
-          FilledButton(
-            onPressed: _busy ? null : _pair,
-            child: const Text('Pair'),
-          ),
-          const SizedBox(height: 24),
-          _field(_connectAddress, 'Connect address (IP:port)'),
-          const SizedBox(height: 4),
-          const Text(
-            'Found automatically after pairing.',
-            style: TextStyle(fontSize: 12, color: Pd.muted),
           ),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
+            runSpacing: 8,
             children: [
-              FilledButton.tonal(
-                onPressed: _busy ? null : _connect,
-                child: const Text('Connect'),
+              FilledButton(
+                onPressed: _busy || _searching ? null : _beginPairing,
+                child: Text(_searching ? 'Searching…' : 'Pair this phone'),
               ),
               OutlinedButton(
-                onPressed: _busy ? null : () => _run((b) => b.version()),
-                child: const Text('Version'),
-              ),
-              OutlinedButton(
-                onPressed: _busy ? null : () => _run((b) => b.devices()),
-                child: const Text('Devices'),
+                onPressed: _openDeveloperOptions,
+                child: const Text('Open Developer options'),
               ),
             ],
           ),
-          const SizedBox(height: 24),
+          if (_pairStatus != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _pairStatus!,
+              style: const TextStyle(
+                fontSize: 12,
+                height: 1.45,
+                color: Pd.muted,
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _field(
+                  _code,
+                  '6-digit pairing code',
+                  keyboard: TextInputType.number,
+                  focus: _codeFocus,
+                  enabled: _pairPort > 0 && !_busy,
+                  formatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(6),
+                  ],
+                  onSubmitted: (_) => _submitCode(),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.tonal(
+                // Enabled with no port too: the press explains what is missing.
+                onPressed: _busy ? null : _submitCode,
+                child: const Text('Submit'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 28),
+          Theme(
+            // An ExpansionTile border inside a themed list looks like a second
+            // header; keep the section quiet.
+            data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+            child: ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 8),
+              title: const Text(
+                'Advanced · manual adb',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+              ),
+              children: [
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Only for a phone where discovery finds nothing. Use the '
+                    'IP:port shown in the Wireless debugging dialog.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.45,
+                      color: Pd.muted,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                _field(_pairAddress, 'Pairing address (IP:port)'),
+                const SizedBox(height: 8),
+                _field(
+                  _manualCode,
+                  'Pairing code',
+                  keyboard: TextInputType.number,
+                ),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton(
+                    onPressed: _busy
+                        ? null
+                        : () => _pair(
+                            _pairAddress.text.trim(),
+                            _manualCode.text.trim(),
+                          ),
+                    child: const Text('Pair manually'),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                _field(_connectAddress, 'Connect address (IP:port)'),
+                const SizedBox(height: 4),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Filled in automatically after pairing.',
+                    style: TextStyle(fontSize: 12, color: Pd.muted),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.tonal(
+                        onPressed: _busy ? null : _connect,
+                        child: const Text('Connect'),
+                      ),
+                      OutlinedButton(
+                        onPressed: _busy
+                            ? null
+                            : () => _run((b) => b.version()),
+                        child: const Text('Version'),
+                      ),
+                      OutlinedButton(
+                        onPressed: _busy
+                            ? null
+                            : () => _run((b) => b.devices()),
+                        child: const Text('Devices'),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
           const Text(
             'Output',
             style: TextStyle(
@@ -450,11 +646,17 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
     String hint, {
     TextInputType? keyboard,
     FocusNode? focus,
+    bool enabled = true,
+    List<TextInputFormatter>? formatters,
+    ValueChanged<String>? onSubmitted,
   }) {
     return TextField(
       controller: controller,
       focusNode: focus,
       keyboardType: keyboard,
+      enabled: enabled,
+      inputFormatters: formatters,
+      onSubmitted: onSubmitted,
       autocorrect: false,
       decoration: InputDecoration(
         hintText: hint,

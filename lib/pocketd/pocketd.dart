@@ -221,7 +221,7 @@ class PocketdServer {
       } on _Unavailable catch (e) {
         reply = _Reply.json({
           'ok': false,
-          'error': 'needs shizuku',
+          'error': 'needs adb',
           'detail': e.detail,
         }, status: HttpStatus.serviceUnavailable);
       } on _HttpError catch (e) {

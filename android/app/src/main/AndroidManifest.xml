@@ -51,19 +51,16 @@
             android:name="flutterEmbedding"
             android:value="2" />
 
-        <!-- Shizuku hands this app a binder for the shell UID the user granted.
-             The provider is how the manager is discovered and how the API
-             version handshake happens; without it every call reports stopped. -->
-        <provider
-            android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="${applicationId}.shizuku"
-            android:multiprocess="false"
-            android:enabled="true"
-            android:exported="true"
-            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
-
-        <!-- Shizuku starts this in its own process with the shell UID. Commands
-             reach it over IRemoteService; nothing else in the app may bind it. -->
+        <!-- Finds the phone's own wireless-debugging pairing port and keeps the
+             "tap to enter the code" notification alive while it does. -->
+        <service
+            android:name=".PairingService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="wireless debugging pairing discovery" />
+        </service>
 
         <service
             android:name=".AgentService"

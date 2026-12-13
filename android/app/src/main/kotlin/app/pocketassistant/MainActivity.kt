@@ -2,6 +2,7 @@ package app.pocketassistant
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.CalendarContract
 import io.flutter.embedding.android.FlutterActivity
@@ -21,6 +22,13 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         DevToolsChannel(this).register(flutterEngine.dartExecutor.binaryMessenger)
+        PairingChannel(this).register(flutterEngine.dartExecutor.binaryMessenger)
+        // The pairing notification starts this activity with the extra; it is
+        // read here so a cold start still reaches the screen.
+        if (intent?.getBooleanExtra(EXTRA_PAIR, false) == true) {
+            intent?.removeExtra(EXTRA_PAIR)
+            PairingChannel.requestPairing()
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pocketassistant/permissions")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -46,6 +54,21 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    /// singleTop: a notification tap while the app is open lands here.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_PAIR, false)) {
+            intent.removeExtra(EXTRA_PAIR)
+            PairingChannel.requestPairing()
+        }
+    }
+
+    companion object {
+        /// Set by [PairingService]'s notification.
+        const val EXTRA_PAIR = "pair"
     }
 
     private fun hasCalendar(): Boolean =

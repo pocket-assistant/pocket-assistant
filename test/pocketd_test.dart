@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pocketassistant/devtools/adb_bridge.dart';
 import 'package:pocketassistant/devtools/devtools_settings.dart';
 import 'package:pocketassistant/pocketd/executor.dart';
 import 'package:pocketassistant/pocketd/pocketd.dart';
@@ -20,7 +21,7 @@ class FakeExecutor implements DeviceExecutor {
     Duration timeout = const Duration(seconds: 30),
   }) async {
     calls.add(command);
-    if (down) return const ExecResult.unavailable('Shizuku is not running');
+    if (down) return const ExecResult.unavailable('adb is not connected');
     for (final entry in replies.entries) {
       if (command.startsWith(entry.key)) {
         return ExecResult(exit: 0, out: entry.value, err: '');
@@ -317,11 +318,12 @@ void main() {
     );
   });
 
-  test('no shell answers 503 needs shizuku', () async {
+  test('no shell answers 503 needs adb', () async {
     executor.down = true;
     final info = await call(loopbackUrl, '/info');
     expect(info.status, 503);
-    expect(info.json['error'], 'needs shizuku');
+    expect(info.json['error'], 'needs adb');
+    expect(info.json['detail'], 'adb is not connected');
 
     final legacy = await call(
       loopbackUrl,
@@ -330,7 +332,21 @@ void main() {
       jsonBody: {'action': 'info'},
     );
     expect(legacy.status, 503);
-    expect(legacy.json['error'], 'needs shizuku');
+    expect(legacy.json['error'], 'needs adb');
+  });
+
+  test('a build without the adb payload says how to install it', () async {
+    final data = await Directory.systemTemp.createTemp('executor-no-adb');
+    addTearDown(() => data.delete(recursive: true));
+    final executor = AdbExecutor(
+      AdbBridge(
+        RuntimeLayout(dataDir: data, nativeLibraryDir: '${data.path}/libs'),
+      ),
+    );
+    final result = await executor.exec('id');
+    expect(result.unavailable, isTrue);
+    expect(result.err, contains('adb payload'));
+    expect(result.err, contains('Settings'));
   });
 
   test('the audit file keeps at most 500 lines', () async {
