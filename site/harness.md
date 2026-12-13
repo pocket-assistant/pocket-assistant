@@ -194,13 +194,22 @@ native library directory), `PROOT_TMP_DIR`, `HOME=/root` and a guest
 
 The runtime is not in the repository: `jniLibs/` and `assets/runtime/` are
 gitignored, and CI fetches and bundles them before building. `jniLibs` ships in
-the APK; everything else ships as `runtime.tar.gz` on the `runtime-<hash>`
-release, and the APK carries only `assets/runtime.json` that points at it. On a
-device, installation is a deliberate action, not something that happens at
-launch — a one-time download, copy and extraction.
+the APK; everything else ships as `runtime-v<tag>.tar.gz` inside the app release
+that first needs it, and the APK carries only `assets/runtime.json` that points
+at it. On a device, installation is a deliberate action, not something that
+happens at launch — a download, copy and extraction.
 
-**Settings › About › Runtime** shows `installed` or `not installed`; tapping it
-runs the install and then smoke-tests Pi.
+The installer keeps the manifest it used as `<data>/runtime-installed.json`.
+Settings compares its `pins` with the manifest the running APK ships: a
+different value — including an install made before that record existed — shows
+**update available**, and the same Install tap replaces the rootfs and Pi. That
+is how a new payload (a new Voice model, a patched proot) reaches phones that
+already installed the runtime. The download is skipped when the verified
+archive is still in app storage, and a build that bundles `assets/runtime`
+never reports an update.
+
+**Settings › About › Runtime** shows `installed`, `update available` or
+`not installed`; tapping it runs the install and then smoke-tests Pi.
 
 `RuntimeInstaller.install()`:
 
@@ -210,6 +219,8 @@ runs the install and then smoke-tests Pi.
    `assets/runtime`; otherwise download the archive in `assets/runtime.json`,
    checking its size and SHA-256 (a mismatch deletes it). The verified archive is
    kept as `<data>/runtime-<sha>.tar.gz`, so a reinstall does not download again.
+   A bundle that ships different pins than the installed one skips the early
+   return and installs the new payload.
 3. Extract the rootfs with the platform `tar -xzf` into `<data>/rootfs`. A Dart tar
    reader would have to reproduce symlinks, device nodes and ownership; getting
    that subtly wrong produces a runtime that starts and then fails somewhere
@@ -220,6 +231,9 @@ runs the install and then smoke-tests Pi.
 6. Re-check `layout.isReady` and throw naming whatever is still missing.
 7. Run `ProotRuntime.smokeTest`: `proot … pi --version`, 45-second timeout,
    throwing with the command's own stderr on failure.
+8. Record the manifest the payload came from in `<data>/runtime-installed.json`
+   (deleted when the payload came out of the APK's own assets), so the next app
+   update can tell whether it ships a newer one.
 
 The smoke test is the difference between "installed" and "installed and starts".
 File existence cannot catch a bad SONAME, a loader at the wrong path, or an ELF

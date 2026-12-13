@@ -27,16 +27,32 @@ shipped as `jniLibs/*.so`. Everything else is copied out of assets on first run.
 | PRoot loader | `jniLibs/…/libproot-loader.so` | PRoot execs it; same rule |
 | libtalloc | `jniLibs/…/libtalloc.so` | named by `libproot.so`; it ships flat beside it |
 | libandroid-shmem | `jniLibs/…/libandroid-shmem.so` | second `DT_NEEDED` of proot; shm emulation on Android |
-| rootfs | `runtime-<hash>` release: `runtime.tar.gz` (29 MB) | downloaded on first install and extracted with the platform `tar` |
-| Pi | `runtime-<hash>` release: `runtime.tar.gz` (118 MB) | extracted beside the rootfs, then chmod-ed; PRoot's loader execs it, not `execve` |
+| rootfs | app release: `runtime-v<tag>.tar.gz` (29 MB) | downloaded on first install and extracted with the platform `tar` |
+| Pi | app release: `runtime-v<tag>.tar.gz` (118 MB) | extracted beside the rootfs, then chmod-ed; PRoot's loader execs it, not `execve` |
 
 `jniLibs/` and `assets/runtime/` are gitignored: 150 MB of third-party binaries do
 not belong in history, and the checksums in `pins.json` are what make a rebuild
 reproducible. CI runs both scripts before the build. `tool/runtime_archive.sh`
-then packs `assets/runtime` into `dist/runtime.tar.gz`, publishes it once under
-the tag `runtime-<first 12 chars of sha256(pins.json)>`, and leaves only the
-manifest `assets/runtime.json` for the APK. A local build that still has
-`assets/runtime` uses it and never downloads.
+then packs `assets/runtime` into `dist/runtime-v<tag>.tar.gz`, writes the
+`runtime.json` sidecar (`url`, `sha256`, `size`, `pins`) that the APK ships as
+`assets/runtime.json`, and deletes the bundled directory. A local build that
+still has `assets/runtime` uses it and never downloads.
+
+A payload is identified by the first 12 characters of `sha256(pins.json)`, not
+by the tar's own hash: gzip output is not byte-reproducible, so the tar changes
+on every run. The first release that ships a pins hash publishes the tar and is
+its owner; every later release with the same pins copies that release's sidecar
+into `assets/runtime.json` and uploads nothing. A stable only reuses a stable
+owner; a pre-release prefers one and otherwise falls back to the newest
+pre-release that still has the payload, so a stable that owns a payload is the
+durable copy. A published tar is never replaced, and the old `runtime-<hash>`
+payload releases are kept; the app only reads the `url` in its manifest.
+`tool/runtime_archive_test.sh` dry-runs those decisions against a fake release
+host.
+
+The installer records the manifest it used in `<data>/runtime-installed.json`.
+When a later APK ships a manifest with different pins, the Settings row says
+**update available** and Install downloads and extracts the new payload once.
 
 `loader32` is deliberately **not** shipped. It is a 32-bit ARM ELF and belongs in
 `armeabi-v7a`; our rootfs and Pi are arm64 and PRoot only uses it for 32-bit

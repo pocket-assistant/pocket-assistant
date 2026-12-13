@@ -71,11 +71,23 @@ assets/runtime/pi
 
 If the APK is missing them, the bundle step did not run or ran against the wrong
 directory. A *release* APK has the four jniLibs and `assets/runtime.json` only:
-the payload is downloaded from its `runtime-<hash>` release on first install, so
-"not installed" there means the download or its checksum failed, and Settings
-shows which. For a local build, present but still not installed means the
-extraction did not produce a complete rootfs; reinstall from Settings and read
-the installer's error.
+the payload is downloaded from the app release its manifest names
+(`runtime-v<tag>.tar.gz` in that release, or an older one whose pins match) on
+first install, so "not installed" there means the download or its checksum
+failed, and Settings shows which. For a local build, present but still not
+installed means the extraction did not produce a complete rootfs; reinstall from
+Settings and read the installer's error.
+
+### The Runtime row says "update available"
+
+That is not a failure. The APK ships a `runtime.json` whose `pins` differ from
+the manifest recorded when the runtime was installed
+(`<data>/runtime-installed.json`), which happens after an app update that
+brought a new payload, and once after updating from a build that predates that
+record. Tapping the row re-downloads the tar once (about 150 MB after
+extraction), replaces the rootfs and Pi, and keeps sessions, memory and
+settings: they live in `workspace` and app storage, outside the rootfs. The row
+returns to **installed** when the recorded pins match the APK's manifest.
 
 `tool/verify_runtime.sh` checks the shipped ELFs themselves:
 

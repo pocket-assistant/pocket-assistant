@@ -5,6 +5,12 @@ name: Pre-release build
 # last stable release, so a late one is the whole day's work rather than the
 # last commit. Stable releases keep GitHub's `latest`; the app's pre-release
 # channel resolves the newest prerelease through the releases API.
+#
+# The runtime payload ships inside an app release (runtime-v<tag>.tar.gz plus
+# runtime.json), never as a separate release. This one only carries the tar when
+# it is the first release with those pins: tool/runtime_archive.sh looks for an
+# older owner and the APK's assets/runtime.json points at it, so a release that
+# reuses a payload uploads nothing extra.
 on:
   push:
     branches: [main]
@@ -78,12 +84,37 @@ jobs:
           wait "$runtime_pid"
           wait "$adb_pid"
 
-      # The payload ships as its own release asset; the APK gets only
-      # assets/runtime.json. This step also deletes assets/runtime so the build
-      # below cannot package 147 MB again.
-      - name: Bundle runtime and publish its payload
+      - name: Pre-release version
+        id: version
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version: //p' pubspec.yaml)
+          base=${version%%+*}
+          git fetch --tags --force --quiet
+          n=$(( $(git tag --list "v${base}-pre+*" | wc -l) + 1 ))
+          name="${base}-pre+${n}"
+          tag="v${name}"
+          if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
+            echo "tag ${tag} already exists; refusing to reuse a version" >&2
+            exit 1
+          fi
+          # One clock for every channel: seconds since 2017-07-14. A later build,
+          # stable or pre-release, always outranks an earlier one.
+          code=$(( $(date -u +%s) - 1500000000 ))
+          {
+            echo "name=${name}"
+            echo "tag=${tag}"
+            echo "code=${code}"
+          } >> "$GITHUB_OUTPUT"
+
+      # The payload ships inside the app release; the APK gets only
+      # assets/runtime.json. This step names the release in that manifest, adds
+      # runtime-v<tag>.tar.gz to dist/ when this release is the payload's owner,
+      # and always deletes assets/runtime so the build below cannot package
+      # 147 MB again. RUNTIME_ASSET is empty when an earlier release owns it.
+      - name: Bundle runtime and pick its owner
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
           bash ./tool/bundle_runtime.sh /tmp/rt
@@ -108,29 +139,6 @@ jobs:
           keyAlias=$KEY_ALIAS
           keyPassword=$KEY_PASSWORD
           EOF
-
-      - name: Pre-release version
-        id: version
-        run: |
-          set -euo pipefail
-          version=$(sed -n 's/^version: //p' pubspec.yaml)
-          base=${version%%+*}
-          git fetch --tags --force --quiet
-          n=$(( $(git tag --list "v${base}-pre+*" | wc -l) + 1 ))
-          name="${base}-pre+${n}"
-          tag="v${name}"
-          if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
-            echo "tag ${tag} already exists; refusing to reuse a version" >&2
-            exit 1
-          fi
-          # One clock for every channel: seconds since 2017-07-14. A later build,
-          # stable or pre-release, always outranks an earlier one.
-          code=$(( $(date -u +%s) - 1500000000 ))
-          {
-            echo "name=${name}"
-            echo "tag=${tag}"
-            echo "code=${code}"
-          } >> "$GITHUB_OUTPUT"
 
       - name: Bundle adb into the pre-release APK
         run: bash ./tool/bundle_adb.sh /tmp/adb-rt
@@ -181,10 +189,30 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          repo=pocket-assistant/pocket-assistant
           tag="${{ steps.version.outputs.tag }}"
-          gh release create "$tag" -R pocket-assistant/pocket-assistant \
-            --prerelease \
-            --title "v${{ steps.version.outputs.name }}" \
-            --notes-file "$RUNNER_TEMP/notes.md"
-          gh release upload "$tag" -R pocket-assistant/pocket-assistant \
+          # Idempotent: a re-run must not try to create the release again.
+          gh release view "$tag" -R "$repo" >/dev/null 2>&1 || \
+            gh release create "$tag" -R "$repo" --prerelease \
+              --title "v${{ steps.version.outputs.name }}" \
+              --notes-file "$RUNNER_TEMP/notes.md"
+          gh release edit "$tag" -R "$repo" --notes-file "$RUNNER_TEMP/notes.md"
+
+          # Payload first, APK last: a manifest pointing at a missing tar is
+          # worse than no release. A published tar is never replaced, because a
+          # rebuild would not match the sidecar's sha256.
+          if [ -n "${RUNTIME_ASSET:-}" ]; then
+            name="${RUNTIME_ASSET##*/}"
+            published="$(gh release view "$tag" -R "$repo" --json assets -q '.assets[].name' || true)"
+            if printf '%s\n' "$published" | grep -qx "$name"; then
+              echo "$name is already published; leaving it"
+            else
+              gh release upload "$tag" "$RUNTIME_ASSET" -R "$repo"
+            fi
+            gh release upload "$tag" dist/runtime.json -R "$repo" --clobber
+          else
+            echo "this release reuses the payload its runtime.json names"
+          fi
+
+          gh release upload "$tag" -R "$repo" --clobber \
             dist/pocket-assistant.apk dist/version.json

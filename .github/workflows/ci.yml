@@ -60,6 +60,11 @@ jobs:
       - name: Test
         run: flutter test
 
+      # The owner walk decides which release carries the payload; it only needs
+      # git, curl and a fake release host.
+      - name: Test the runtime owner walk
+        run: bash ./tool/runtime_archive_test.sh
+
       - name: Build debug APK
         run: flutter build apk --debug
 

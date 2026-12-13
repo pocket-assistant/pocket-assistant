@@ -4,6 +4,11 @@ name: Build release assets
 # needs the 150 MB runtime payload and the release keystore. This workflow
 # fetches the runtime, restores the key from repository secrets, builds the
 # app, and attaches the updater's two fixed-name assets to an existing release.
+#
+# When this stable is the first release with the current runtime/pins.json it
+# also carries runtime-v<tag>.tar.gz and its runtime.json sidecar; a later app
+# release with the same pins reuses the newest stable that has them. The tar
+# goes up before the APK, so nothing ever points at a payload that is not there.
 on:
   workflow_dispatch:
     inputs:
@@ -72,12 +77,14 @@ jobs:
           wait "$runtime_pid"
           wait "$adb_pid"
 
-      # The payload ships as its own release asset; the APK gets only
-      # assets/runtime.json. This step also deletes assets/runtime so the build
-      # below cannot package 147 MB again.
-      - name: Bundle runtime and publish its payload
+      # The payload ships inside this release; the APK gets only
+      # assets/runtime.json. This step names the release in that manifest, adds
+      # runtime-v<tag>.tar.gz to dist/ when this stable is the payload's owner,
+      # and always deletes assets/runtime so the build below cannot package
+      # 147 MB again. RUNTIME_ASSET is empty when an earlier stable owns it.
+      - name: Bundle runtime and pick its owner
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
           bash ./tool/bundle_runtime.sh /tmp/rt
@@ -175,5 +182,25 @@ jobs:
           fi
           gh release edit "$tag" -R pocket-assistant/pocket-assistant \
             --notes-file "$RUNNER_TEMP/notes.md"
+
+          # Payload first, APK last: a manifest pointing at a missing tar is
+          # worse than no release. A published tar is never replaced, because a
+          # rebuild would not match the sidecar's sha256.
+          if [ -n "${RUNTIME_ASSET:-}" ]; then
+            name="${RUNTIME_ASSET##*/}"
+            published="$(gh release view "$tag" -R pocket-assistant/pocket-assistant \
+              --json assets -q '.assets[].name' || true)"
+            if printf '%s\n' "$published" | grep -qx "$name"; then
+              echo "$name is already published; leaving it"
+            else
+              gh release upload "$tag" "$RUNTIME_ASSET" \
+                -R pocket-assistant/pocket-assistant
+            fi
+            gh release upload "$tag" dist/runtime.json \
+              --clobber -R pocket-assistant/pocket-assistant
+          else
+            echo "this release reuses the payload its runtime.json names"
+          fi
+
           gh release upload "$tag" dist/pocket-assistant.apk dist/version.json \
             --clobber -R pocket-assistant/pocket-assistant

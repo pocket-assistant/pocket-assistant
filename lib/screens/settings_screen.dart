@@ -29,7 +29,8 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  bool? _runtimeReady;
+  /// Null while the probe runs; otherwise what the Runtime row says.
+  String? _runtimeStatus;
 
   @override
   void initState() {
@@ -39,7 +40,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _probeRuntime() async {
     final ready = await runtimeInstalled();
-    if (mounted) setState(() => _runtimeReady = ready);
+    final update = ready && await runtimeUpdateAvailable();
+    if (mounted) {
+      setState(
+        () => _runtimeStatus = !ready
+            ? 'not installed'
+            : (update ? 'update available' : 'installed'),
+      );
+    }
   }
 
   @override
@@ -129,11 +137,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                         _Row(
                           label: 'Runtime',
-                          value: _runtimeReady == null
-                              ? 'checking…'
-                              : (_runtimeReady!
-                                    ? 'installed'
-                                    : 'not installed'),
+                          value: _runtimeStatus ?? 'checking…',
+                          accent: _runtimeStatus != null &&
+                              _runtimeStatus != 'installed',
                           onTap: () => _installRuntime(context),
                         ),
                       ],

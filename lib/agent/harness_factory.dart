@@ -378,6 +378,20 @@ Future<bool> runtimeInstalled() async {
   }
 }
 
+/// True when an installed runtime is older than the payload this build ships a
+/// manifest for, so Settings can offer to install it again.
+Future<bool> runtimeUpdateAvailable() async {
+  try {
+    final directory = await getApplicationSupportDirectory();
+    final nativeLibs = await const RuntimeChannel().nativeLibraryDir();
+    return await RuntimeInstaller(
+      layout: RuntimeLayout(dataDir: directory, nativeLibraryDir: nativeLibs),
+    ).needsUpdate();
+  } catch (_) {
+    return false;
+  }
+}
+
 /// The MCP writer for this session, or null when there is no Nango key. Chat owns
 /// it so it can re-mint before a turn: Pi reads mcp.json once per process, so a
 /// refreshed file only reaches the model after the process restarts.

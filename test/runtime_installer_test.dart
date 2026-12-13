@@ -135,12 +135,13 @@ void main() {
     verifyAfterInstall: false,
   );
 
-  String manifestFor({String? sha, int? size}) => jsonEncode({
-    'url': 'http://127.0.0.1:${server.port}/runtime.tar.gz',
-    'sha256': sha ?? sha256.convert(archive.readAsBytesSync()).toString(),
-    'size': size ?? archive.lengthSync(),
-    'pins': 'ffffffffffff',
-  });
+  String manifestFor({String? sha, int? size, String pins = 'ffffffffffff'}) =>
+      jsonEncode({
+        'url': 'http://127.0.0.1:${server.port}/runtime.tar.gz',
+        'sha256': sha ?? sha256.convert(archive.readAsBytesSync()).toString(),
+        'size': size ?? archive.lengthSync(),
+        'pins': pins,
+      });
 
   List<File> filesIn(Directory dir) =>
       dir.listSync().whereType<File>().toList();
@@ -195,12 +196,83 @@ void main() {
     await again.install(force: true);
 
     expect(downloads, 2);
-    expect(filesIn(data), hasLength(1));
+    // One archive (the new one) plus the installed manifest; the old archive is
+    // dead weight once its payload is extracted.
+    expect(
+      filesIn(data).where((f) => f.path.endsWith('.tar.gz')),
+      hasLength(1),
+    );
     expect(
       File('${data.path}/runtime-${sha256.convert(archive.readAsBytesSync())}.tar.gz').existsSync(),
       isTrue,
     );
     expect(File(layout().pi).readAsStringSync(), 'pi-binary-2');
+  });
+
+  test('an install with the same pins is not repeated', () async {
+    manifest = manifestFor();
+    final again = installer();
+    await again.install();
+
+    expect(again.installedPins, 'ffffffffffff');
+    expect(await again.needsUpdate(), isFalse);
+
+    await again.install();
+    expect(downloads, 1);
+  });
+
+  test('different pins install over the runtime without force', () async {
+    manifest = manifestFor();
+    final again = installer();
+    await again.install();
+
+    // A new runtime/pins.json is a new payload: a rebuilt tar with new bytes.
+    File('${payload.path}/pi').writeAsStringSync('pi-whisper');
+    final repacked = await Process.run('tar', [
+      '-czf',
+      archive.path,
+      '-C',
+      payload.path,
+      '.',
+    ]);
+    expect(repacked.exitCode, 0);
+    manifest = manifestFor(pins: 'eeeeeeeeeeee');
+
+    expect(await again.needsUpdate(), isTrue);
+    await again.install();
+
+    expect(downloads, 2);
+    expect(File(layout().pi).readAsStringSync(), 'pi-whisper');
+    expect(again.installedPins, 'eeeeeeeeeeee');
+    expect(await again.needsUpdate(), isFalse);
+  });
+
+  test('an install from before the record updates once', () async {
+    manifest = manifestFor();
+    await installer().install();
+    File('${data.path}/runtime-installed.json').deleteSync();
+
+    final again = installer();
+    expect(again.installedPins, isNull);
+    expect(await again.needsUpdate(), isTrue);
+
+    await again.install();
+    // The verified archive from that install is still cached, so the reinstall
+    // is local; what matters is that it happened at all.
+    expect(downloads, 1);
+    expect(again.installedPins, 'ffffffffffff');
+    expect(await again.needsUpdate(), isFalse);
+  });
+
+  test('a build with bundled assets never reports an update', () async {
+    bundled = true;
+    manifest = manifestFor(pins: 'eeeeeeeeeeee');
+    final again = installer();
+    await again.install();
+
+    expect(await again.needsUpdate(), isFalse);
+    expect(again.installedPins, isNull);
+    expect(File(again.installedManifestPath).existsSync(), isFalse);
   });
 
   test('a failed request says so and leaves nothing behind', () async {

@@ -164,14 +164,50 @@ class RuntimeInstaller {
   /// True when the runtime is already extracted and complete.
   bool get isInstalled => layout.isReady;
 
+  /// The manifest of the payload that is installed, written beside it so a
+  /// later APK can tell whether it ships a newer one.
+  String get installedManifestPath =>
+      '${layout.dataDir.path}/runtime-installed.json';
+
+  /// The pins of the installed payload, or null when this install predates the
+  /// record or came from the build's own assets.
+  String? get installedPins {
+    final file = File(installedManifestPath);
+    if (!file.existsSync()) return null;
+    try {
+      return RuntimeManifest.fromJsonString(file.readAsStringSync()).pins;
+    } on FormatException {
+      return null;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  /// True when the manifest this build ships names a different payload than the
+  /// one installed, so a new rootfs or Pi reaches a phone that installed an
+  /// older app. An install with no record counts as different: the app cannot
+  /// tell, and one re-download is cheaper than a runtime that silently lacks
+  /// the payload the build expects.
+  Future<bool> needsUpdate() async {
+    if (!isInstalled) return false;
+    // A build that bundles assets/runtime installed what it carries.
+    if (await _channel.hasAssetDirectory(assetRoot)) return false;
+    try {
+      return (await _manifest()).pins != installedPins;
+    } on RuntimeDownloadException {
+      return false;
+    }
+  }
+
   /// Installs the rootfs and Pi and makes both usable. Safe to call when
-  /// already installed: it returns immediately.
+  /// already installed: it returns immediately unless the build ships a
+  /// manifest for different pins.
   ///
   /// A build that still bundles `assets/runtime` copies out of the APK. Every
   /// other build downloads the published archive once, verifies it, and keeps
   /// it so a reinstall does not download 147 MB again.
   Future<void> install({bool force = false}) async {
-    if (isInstalled && !force) return;
+    if (!force && isInstalled && !await needsUpdate()) return;
 
     layout.dataDir.createSync(recursive: true);
     Directory(layout.tmpDir).createSync(recursive: true);
@@ -184,7 +220,7 @@ class RuntimeInstaller {
     final archive = File('${layout.dataDir.path}/rootfs.bin');
     if (archive.existsSync()) archive.deleteSync();
 
-    final payload = await _payload();
+    final (payload, manifest) = await _payload();
 
     if (payload == null) {
       _progress('Copying the rootfs out of the app');
@@ -249,26 +285,46 @@ class RuntimeInstaller {
     } else {
       _progress('Ready');
     }
+
+    if (manifest == null) {
+      // Installed from this build's own assets: there is no published manifest
+      // to remember, and a stale record would report an update that is not
+      // there.
+      final record = File(installedManifestPath);
+      if (record.existsSync()) record.deleteSync();
+    } else {
+      File(installedManifestPath).writeAsStringSync(
+        jsonEncode({
+          'url': manifest.url,
+          'sha256': manifest.sha256,
+          'size': manifest.size,
+          'pins': manifest.pins,
+        }),
+      );
+    }
   }
 
-  /// The directory holding this install's `rootfs.bin` and `pi`, or null when
-  /// they have to be copied out of the APK's bundled assets.
-  Future<Directory?> _payload() async {
-    if (await _channel.hasAssetDirectory(assetRoot)) return null;
-
+  /// The manifest this build ships, or a failure written for the user.
+  Future<RuntimeManifest> _manifest() async {
     final source = await _channel.readAsset(manifestAsset);
     if (source == null) {
       throw const RuntimeDownloadException(
         'This build has no runtime payload. Update the app.',
       );
     }
-    final RuntimeManifest manifest;
     try {
-      manifest = RuntimeManifest.fromJsonString(source);
+      return RuntimeManifest.fromJsonString(source);
     } on FormatException catch (e) {
       throw RuntimeDownloadException('The runtime manifest is invalid ($e).');
     }
+  }
 
+  /// The staged payload and the manifest it came from, or `(null, null)` when
+  /// it has to be copied out of the APK's bundled assets.
+  Future<(Directory?, RuntimeManifest?)> _payload() async {
+    if (await _channel.hasAssetDirectory(assetRoot)) return (null, null);
+
+    final manifest = await _manifest();
     final archive = await _cached(manifest);
     _progress('Extracting the runtime archive');
     final tar = await Process.run('tar', [
@@ -285,7 +341,7 @@ class RuntimeInstaller {
         !File('${staged.path}/pi').existsSync()) {
       throw StateError('The runtime archive is missing rootfs.bin or pi.');
     }
-    return staged;
+    return (staged, manifest);
   }
 
   /// The verified archive: `runtime-<sha>.tar.gz` in app storage. Only ever
