@@ -23,6 +23,14 @@ import urllib.request
 
 URL = os.environ.get("PHONE_URL", "http://100.84.241.53:5040").rstrip("/")
 TOKEN = os.environ.get("PHONE_TOKEN", "")
+if not TOKEN:
+    token_file = os.environ.get("PHONE_TOKEN_FILE", "")
+    if token_file:
+        try:
+            with open(token_file, encoding="utf-8") as handle:
+                TOKEN = handle.read().strip()
+        except OSError:
+            TOKEN = ""
 PROTOCOL = "2024-11-05"
 
 
@@ -39,6 +47,82 @@ def http(method, path, data=None, content_type="application/json"):
     except Exception as error:  # noqa: BLE001 - reported to the agent
         return 0, str(error).encode("utf-8"), "text/plain"
 
+
+def _pump_client_to_process(client, stdin):
+    try:
+        while True:
+            data = client.recv(65536)
+            if not data:
+                break
+            stdin.write(data)
+            stdin.flush()
+    except OSError:
+        pass
+    finally:
+        try:
+            stdin.close()
+        except OSError:
+            pass
+
+
+def _pump_process_to_client(stdout, client):
+    try:
+        while True:
+            data = stdout.read(65536)
+            if not data:
+                break
+            client.sendall(data)
+    except OSError:
+        pass
+    finally:
+        try:
+            client.close()
+        except OSError:
+            pass
+
+
+def start_tunnel(host, port):
+    """Userspace-only transports (no tun) reach the tailnet through
+    `tailscale nc`; this exposes one loopback port that urllib can speak HTTP
+    to. Each HTTP request gets its own nc process, which is cheap compared to a
+    device command."""
+    global URL
+    import socket
+    import subprocess
+    import threading
+
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(16)
+    URL = "http://127.0.0.1:%d" % listener.getsockname()[1]
+
+    tailscale = os.environ.get(
+        "TAILSCALE_BIN", "/workspace/.tailscale/tailscale_1.106.5_amd64/tailscale"
+    )
+    control = os.environ.get("TAILSCALE_SOCKET", "/workspace/.tailscale/tailscaled.sock")
+
+    def accept_loop():
+        while True:
+            client, _ = listener.accept()
+            try:
+                process = subprocess.Popen(
+                    [tailscale, "--socket=" + control, "nc", host, str(port)],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                )
+            except OSError:
+                client.close()
+                continue
+            threading.Thread(
+                target=_pump_client_to_process, args=(client, process.stdin), daemon=True
+            ).start()
+            threading.Thread(
+                target=_pump_process_to_client, args=(process.stdout, client), daemon=True
+            ).start()
+
+    threading.Thread(target=accept_loop, daemon=True).start()
 
 def text(value):
     return {"content": [{"type": "text", "text": value}], "isError": False}
@@ -156,6 +240,9 @@ def reply(message_id, result=None, error=None):
 
 
 def main():
+    host = os.environ.get("PHONE_TS_HOST", "")
+    if host:
+        start_tunnel(host, int(os.environ.get("PHONE_TS_PORT", "5040")))
     for line in sys.stdin:
         line = line.strip()
         if not line:
