@@ -1,4 +1,7 @@
 import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
 
 import 'attachment.dart';
 
@@ -79,12 +82,29 @@ class AttachmentIntake {
       // Off the UI thread: a 25 MB copy is visible if it blocks.
       await source.copy(copy.path);
 
+      var local = copy;
+      var size = bytes;
+      var guestName = copy.uri.pathSegments.last;
+      if (_kindOf(safe) == AttachmentKind.image) {
+        // Pi reads images with a small size budget and the guest has no image
+        // tooling, so shrink here. A failed decode keeps the original.
+        final shrunk = await shrinkImage(await local.readAsBytes());
+        if (shrunk != null) {
+          final png = File('${directory.path}/$stamp-image.png')
+            ..writeAsBytesSync(shrunk);
+          local.deleteSync();
+          local = png;
+          size = shrunk.length;
+          guestName = png.uri.pathSegments.last;
+        }
+      }
+
       return Attachment(
         name: original,
-        localPath: copy.path,
-        guestPath: '$guestRoot/.pocket/attachments/${copy.uri.pathSegments.last}',
+        localPath: local.path,
+        guestPath: '$guestRoot/.pocket/attachments/$guestName',
         kind: _kindOf(safe),
-        bytes: bytes,
+        bytes: size,
       );
     } catch (_) {
       // A failed copy is one missing attachment, not a broken composer.
@@ -111,6 +131,44 @@ class AttachmentIntake {
         // A file in use is one orphan to retry later.
       }
     }
+  }
+
+  /// Re-encodes an image as a PNG no larger than [maxBytes], stepping the
+  /// longest side down until it fits. Null means "leave the original alone".
+  @visibleForTesting
+  static Future<List<int>?> shrinkImage(
+    List<int> bytes, {
+    int maxBytes = 200 * 1024,
+  }) async {
+    ui.Image? image;
+    try {
+      final codec = await ui.instantiateImageCodec(Uint8List.fromList(bytes));
+      image = (await codec.getNextFrame()).image;
+      for (final side in const [512, 384, 256, 192]) {
+        final longest = image.width > image.height ? image.width : image.height;
+        final scale = side / longest;
+        final width = (image.width * scale).round().clamp(1, side);
+        final height = (image.height * scale).round().clamp(1, side);
+        final recorder = ui.PictureRecorder();
+        ui.Canvas(recorder).drawImageRect(
+          image,
+          ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+          ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+          ui.Paint()..filterQuality = ui.FilterQuality.medium,
+        );
+        final scaled = await recorder.endRecording().toImage(width, height);
+        final data = await scaled.toByteData(format: ui.ImageByteFormat.png);
+        scaled.dispose();
+        if (data != null && data.lengthInBytes <= maxBytes) {
+          return data.buffer.asUint8List();
+        }
+      }
+    } catch (e) {
+      debugPrint('intake: could not shrink image: $e');
+    } finally {
+      image?.dispose();
+    }
+    return null;
   }
 
   static String _basename(String path) {

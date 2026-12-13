@@ -7,6 +7,7 @@ import '../devtools/devtools_controller.dart';
 import '../devtools/devtools_settings.dart';
 import '../app_version.dart';
 import '../runtime/runtime_installer.dart';
+import '../report/report_screen.dart';
 import '../settings/app_settings.dart';
 import '../settings/model_catalog.dart';
 import '../theme/tokens.dart';
@@ -111,6 +112,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               : () => _checkUpdates(context, updater),
                         ),
                         _Row(
+                          label: 'Report a bug',
+                          value: 'GitHub',
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(builder: (_) => const ReportBugScreen()),
+                          ),
+                        ),
+                        _Row(
                           label: 'Runtime',
                           value: _runtimeReady == null
                               ? 'checking…'
@@ -151,9 +159,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               ),
                               _Row(
                                 label: 'Device tools',
-                                value: devtools.shizukuReady
-                                    ? 'Shizuku ready'
-                                    : 'Shizuku ${devtools.shizukuStatus}',
+                                value: devtools.status,
                                 onTap: () => Navigator.of(context).push(
                                   MaterialPageRoute(
                                     builder: (_) =>
