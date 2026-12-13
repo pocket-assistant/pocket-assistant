@@ -719,8 +719,16 @@ async function call(action: string, params: Record<string, unknown> = {}): Promi
     },
     body: JSON.stringify({ action, ...params })
   });
-  const data = (await response.json()) as { ok: boolean; text?: string; error?: string };
-  if (!data.ok) return "Device tool failed: " + (data.error || "unknown error");
+  const data = (await response.json()) as {
+    ok: boolean;
+    text?: string;
+    error?: string;
+    detail?: string;
+  };
+  if (!data.ok) {
+    const why = [data.error || "unknown error", data.detail].filter(Boolean).join(": ");
+    return "Device tool failed (" + response.status + "): " + why;
+  }
   return data.text || "";
 }
 
