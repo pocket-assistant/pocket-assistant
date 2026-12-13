@@ -193,6 +193,23 @@ class ShizukuChannel(private val context: Context) {
         }
     }
 
+    /// The service version follows the app version, so an app update discards
+    /// a service left by the previous build instead of reusing a stale one.
+    private val serviceVersion: Int by lazy {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode.toInt()
+        }.getOrDefault(1)
+    }
+
+    private fun serviceArgs() = Shizuku.UserServiceArgs(
+        ComponentName(context, ShizukuUserService::class.java),
+    )
+        // The demo binds non-daemon: the service follows the app process.
+        .daemon(false)
+        .processNameSuffix(PROCESS_SUFFIX)
+        .debuggable(false)
+        .version(serviceVersion)
+
     private fun resetService() {
         lock.withLock {
             remote = null
@@ -208,16 +225,7 @@ class ShizukuChannel(private val context: Context) {
         if (!binding) {
             binding = true
             try {
-                Shizuku.bindUserService(
-                    Shizuku.UserServiceArgs(ComponentName(context, ShizukuUserService::class.java))
-                        // The demo binds non-daemon: the service follows the app
-                        // process. Daemon mode detaches it and never connected here.
-                        .daemon(false)
-                        .processNameSuffix(PROCESS_SUFFIX)
-                        .debuggable(false)
-                        .version(SERVICE_VERSION),
-                    connection,
-                )
+                Shizuku.bindUserService(serviceArgs(), connection)
             } catch (e: Throwable) {
                 binding = false
                 lastError = "bind failed: ${reason(e)}"
@@ -230,6 +238,8 @@ class ShizukuChannel(private val context: Context) {
                 // A callback may still arrive; the next exec binds if not.
                 binding = false
                 lastError = "bind timed out after ${BIND_TIMEOUT_MS}ms"
+                // Remove the half-started service; a plain rebind can hang on it.
+                runCatching { Shizuku.unbindUserService(serviceArgs(), connection, true) }
                 return@withLock null
             }
             left = try {
@@ -294,7 +304,7 @@ class ShizukuChannel(private val context: Context) {
         private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
         private const val PROCESS_SUFFIX = "shizuku"
         private const val SERVICE_VERSION = 1
-        private const val BIND_TIMEOUT_MS = 5000
+        private const val BIND_TIMEOUT_MS = 12000
         private const val DEFAULT_TIMEOUT_MS = 30000
         private const val MAX_TIMEOUT_MS = 30000
     }
