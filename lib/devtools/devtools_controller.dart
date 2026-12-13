@@ -294,7 +294,11 @@ class DevToolsController extends ChangeNotifier {
           ? 'bridge missing'
           : 'unavailable';
     } else if (!running) {
-      shizukuStatus = installed ? 'stopped' : 'not installed';
+      shizukuStatus = installed
+          ? (shizukuError != null && shizukuError!.contains('answer')
+              ? 'not answering'
+              : 'stopped')
+          : 'not installed';
     } else if (!granted) {
       shizukuStatus = 'permission needed';
     } else {

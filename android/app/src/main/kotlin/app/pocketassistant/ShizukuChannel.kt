@@ -118,7 +118,7 @@ class ShizukuChannel(private val context: Context) {
             return
         }
         if (!running()) {
-            result.success(unavailable("Shizuku is not running"))
+            result.success(unavailable("Shizuku did not answer"))
             return
         }
         if (!granted()) {
@@ -249,11 +249,22 @@ class ShizukuChannel(private val context: Context) {
 
     // --- helpers --------------------------------------------------------------
 
-    private fun running(): Boolean = try {
-        Shizuku.pingBinder()
-    } catch (e: Throwable) {
-        false
+    /// pingBinder can hang when the manager process is half-alive. Probe on a
+    /// worker with a hard cap: a missing answer is a state, not a hang.
+    private fun ping(timeoutMs: Long = 2000): Boolean {
+        val answer = java.util.concurrent.CompletableFuture<Boolean>()
+        Thread {
+            answer.complete(runCatching { Shizuku.pingBinder() }.getOrDefault(false))
+        }.start()
+        return try {
+            answer.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (e: Throwable) {
+            if (installed()) lastError = "manager did not answer"
+            false
+        }
     }
+
+    private fun running(): Boolean = ping()
 
     private fun granted(): Boolean = try {
         if (Shizuku.isPreV11()) {
@@ -282,7 +293,7 @@ class ShizukuChannel(private val context: Context) {
         private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
         private const val PROCESS_SUFFIX = "shizuku"
         private const val SERVICE_VERSION = 1
-        private const val BIND_TIMEOUT_MS = 20000
+        private const val BIND_TIMEOUT_MS = 5000
         private const val DEFAULT_TIMEOUT_MS = 30000
         private const val MAX_TIMEOUT_MS = 30000
     }
