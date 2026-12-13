@@ -20,6 +20,8 @@ class App : Application() {
         engine.dartExecutor.executeDartEntrypoint(
             DartExecutor.DartEntrypoint.createDefault()
         )
+        // Persisted by WorkManager; the run itself decides whether it is due.
+        ProactiveScheduler.ensure(this)
     }
 
     companion object {

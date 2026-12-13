@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../proactive/proactive_gate.dart';
 import 'agent_harness.dart';
 import 'attachment.dart';
 
@@ -38,6 +39,7 @@ class Conversation extends ChangeNotifier {
   String? _status;
   String? _error;
   bool _busy = false;
+  bool _chatHeld = false;
 
   List<ChatMessage> get messages => List.unmodifiable(_messages);
   String? get status => _status;
@@ -73,6 +75,8 @@ class Conversation extends ChangeNotifier {
     if ((trimmed.isEmpty && attachments.isEmpty) || _busy) return;
 
     _busy = true;
+    _chatHeld = true;
+    ProactiveGate.startChat();
     _error = null;
     _messages.add(
       ChatMessage(role: Role.you, text: trimmed, attachments: attachments),
@@ -133,6 +137,10 @@ class Conversation extends ChangeNotifier {
     }
     _status = null;
     _busy = false;
+    if (_chatHeld) {
+      _chatHeld = false;
+      ProactiveGate.endChat();
+    }
     _reply = null;
     if (identical(_turn, completer)) _turn = null;
     _sub?.cancel();
@@ -153,6 +161,10 @@ class Conversation extends ChangeNotifier {
     }
     _status = null;
     _busy = false;
+    if (_chatHeld) {
+      _chatHeld = false;
+      ProactiveGate.endChat();
+    }
     final turn = _turn;
     _turn = null;
     if (turn != null && !turn.isCompleted) turn.complete();

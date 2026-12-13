@@ -16,6 +16,12 @@ val keystoreProperties = Properties().apply {
     if (keystorePropertiesFile.exists()) FileInputStream(keystorePropertiesFile).use { load(it) }
 }
 
+dependencies {
+    // Periodic proactive wake-up when the app is closed. WorkManager persists
+    // the schedule across reboots and handles Doze deferral.
+    implementation("androidx.work:work-runtime:2.10.1")
+}
+
 android {
     namespace = "app.pocketassistant"
     compileSdk = 37

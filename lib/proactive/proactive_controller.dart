@@ -7,6 +7,7 @@ import '../memory/memory_store.dart';
 import '../settings/app_settings.dart';
 import '../skills/skill_store.dart';
 import 'day_context.dart';
+import 'proactive_gate.dart';
 import 'proactive_runner.dart';
 import 'proactive_store.dart';
 
@@ -71,6 +72,15 @@ class ProactiveController extends ChangeNotifier {
   Future<void> cancel() => _runner.cancel();
 
   Future<void> maybeRun({bool force = false}) async {
+    if (!ProactiveGate.tryStartProactive()) return;
+    try {
+      await _maybeRun(force: force);
+    } finally {
+      ProactiveGate.endProactive();
+    }
+  }
+
+  Future<void> _maybeRun({required bool force}) async {
     if (_running) return;
     if (isChatBusy?.call() ?? false) return;
     final now = DateTime.now();

@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'a2ui/home_controller.dart';
 import 'a2ui/home_preview.dart';
+import 'background/background_proactive.dart';
 import 'memory/memory_store.dart';
 import 'proactive/proactive_controller.dart';
 import 'screens/chat_screen.dart';
@@ -434,7 +435,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                           ChatScreen(
                             key: _chatKey,
                             settings: widget.settings,
-                            onBeforeSend: _proactive.cancel,
+                            onBeforeSend: () async {
+                              await _proactive.cancel();
+                              await BackgroundProactive.cancel();
+                            },
                             connectors: widget.connectors,
                             memory: widget.memory,
                             skills: widget.skills,
