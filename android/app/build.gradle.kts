@@ -30,6 +30,12 @@ android {
     compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
+    // Shizuku binds IRemoteService in a separate shell-UID process; AIDL
+    // generates the binder stub the channel talks to.
+    buildFeatures {
+        aidl = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

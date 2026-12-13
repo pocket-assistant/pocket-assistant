@@ -11,6 +11,10 @@ import io.flutter.plugins.GeneratedPluginRegistrant
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        // Shizuku binds ShizukuUserService in :shizuku with the shell UID. That
+        // process needs no engine, plugins or scheduler: starting them there
+        // would run a second, privileged copy of the app.
+        if (Application.getProcessName() == "$packageName:$SHIZUKU_PROCESS") return
         val engine = FlutterEngine(this)
         GeneratedPluginRegistrant.registerWith(engine)
         RuntimeChannel(this).register(engine)
@@ -27,5 +31,8 @@ class App : Application() {
 
     companion object {
         const val ENGINE_ID = "main"
+
+        /// Matches Shizuku.UserServiceArgs.processNameSuffix in ShizukuChannel.
+        const val SHIZUKU_PROCESS = "shizuku"
     }
 }

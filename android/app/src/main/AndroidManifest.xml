@@ -62,6 +62,13 @@
             android:exported="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
+        <!-- Shizuku starts this in its own process with the shell UID. Commands
+             reach it over IRemoteService; nothing else in the app may bind it. -->
+        <service
+            android:name=".ShizukuUserService"
+            android:exported="false"
+            android:process=":shizuku" />
+
         <service
             android:name=".AgentService"
             android:exported="false"
