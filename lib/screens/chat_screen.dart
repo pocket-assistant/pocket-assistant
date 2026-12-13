@@ -440,41 +440,26 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   /// The background run appended to Pi's session; the live process is stale.
   void markSessionChanged() => _sessionDirty = true;
 
-  Future<void> _send() async {
-    // A background run shares this session; stop it before a live turn.
-    await widget.onBeforeSend?.call();
-    // Facts the agent remembered last turn are in the inbox; the next process
-    // must read the regenerated AGENTS.md. _resolveIfChanged restarts only when
-    // a store revision actually moved.
-    final memory = widget.memory;
-    if (memory != null) {
-      await memory.drainInbox();
-      if (!mounted) return;
-    }
-    // Chat gets the same day the proactive loop sees. The guest's read_day tool
-    // reads this file, so it must exist before the turn starts. A standalone
-    // ChatScreen (tests) has no day store and skips the snapshot.
+  /// Runs after the bubble is on screen: the slow parts of a turn.
+  Future<void> _prepareTurn() async {
     final dayStore = widget.dayStore;
-    if (dayStore != null) {
-      await writeDaySnapshot(
-        dataDir: widget.settings.dataDir,
-        city: dayStore.city,
-        fahrenheit: dayStore.fahrenheit,
-      );
-      if (!mounted) return;
-    }
+    final day = dayStore == null
+        ? Future<void>.value()
+        : writeDaySnapshot(
+            dataDir: widget.settings.dataDir,
+            city: dayStore.city,
+            fahrenheit: dayStore.fahrenheit,
+          );
+    final memory = widget.memory;
+    if (memory != null) await memory.drainInbox();
+    if (!mounted) return;
     if (_mcpDirty) await _syncMcp();
-    if (!mounted) return;
-    await _resolveIfChanged();
-    if (!mounted) return;
+    await day;
+  }
+
+  Future<void> _send() async {
     final conversation = _conversation;
     if (conversation == null || conversation.busy || _attaching) return;
-    if (_sessionDirty) {
-      // Pi resumes its session from disk; the live process predates the
-      // background turn, so recycle it before appending the user's prompt.
-      _sessionDirty = false;
-      await conversation.restart();
-    }
     final text = _input.text;
     final attachments = List<Attachment>.of(_pending);
     if (text.trim().isEmpty && attachments.isEmpty) return;
@@ -496,13 +481,28 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     unawaited(requestNotificationPermission());
 
     try {
+      // A background run shares this session; stop it before a live turn.
+      await widget.onBeforeSend?.call();
+      if (!mounted) return;
+      await _resolveIfChanged();
+      if (!mounted) return;
+      if (_sessionDirty) {
+        // Pi resumes its session from disk; the live process predates the
+        // background turn, so recycle it before appending the user's prompt.
+        _sessionDirty = false;
+        await conversation.restart();
+      }
       // MCP sessions are short-lived and Pi reads them once per process, so a long
       // conversation would otherwise lose its tools silently.
       final mcp = _mcp;
       if (mcp != null && await mcp.refreshIfNeeded()) {
         await conversation.restart();
       }
-      final turn = conversation.send(text, attachments: attachments);
+      final turn = conversation.send(
+        text,
+        attachments: attachments,
+        prepare: _prepareTurn,
+      );
       // The user's line is in the transcript now; keep it even if the process dies.
       _store?.save(conversation.messages);
       await turn;
@@ -513,6 +513,7 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _store?.save(conversation.messages);
       // Make a fact the agent just remembered visible in the Memory screen now;
       // the next turn restarts Pi so it is in the regenerated AGENTS.md.
+      final memory = widget.memory;
       if (memory != null) unawaited(memory.drainInbox());
       if (_mcpDirty) unawaited(_syncMcp());
       if (mounted) setState(() => _busySince = null);
@@ -870,7 +871,7 @@ class _StatusLine extends StatelessWidget {
   }
 }
 
-class _Composer extends StatelessWidget {
+class _Composer extends StatefulWidget {
   const _Composer({
     required this.controller,
     required this.onSend,
@@ -888,7 +889,38 @@ class _Composer extends StatelessWidget {
   final VoidCallback onAttach;
 
   @override
+  State<_Composer> createState() => _ComposerState();
+}
+
+class _ComposerState extends State<_Composer> with SingleTickerProviderStateMixin {
+  late final AnimationController _bounce = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  );
+  late final Animation<double> _scale = TweenSequence<double>([
+    TweenSequenceItem(tween: Tween(begin: 1, end: 0.86), weight: 25),
+    TweenSequenceItem(tween: Tween(begin: 0.86, end: 1.06), weight: 45),
+    TweenSequenceItem(tween: Tween(begin: 1.06, end: 1), weight: 30),
+  ]).animate(CurvedAnimation(parent: _bounce, curve: Curves.easeOut));
+
+  @override
+  void dispose() {
+    _bounce.dispose();
+    super.dispose();
+  }
+
+  void _tapSend() {
+    _bounce.forward(from: 0);
+    unawaited(widget.onSend());
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final controller = widget.controller;
+    final busy = widget.busy;
+    final attachments = widget.attachments;
+    final onRemove = widget.onRemove;
+    final onAttach = widget.onAttach;
     // The field is the only thing that decides whether Send is live, and it
     // changes without the screen rebuilding, so watch it directly.
     return ValueListenableBuilder<TextEditingValue>(
@@ -988,8 +1020,10 @@ class _Composer extends StatelessWidget {
                     label: 'Send',
                     child: GestureDetector(
                       key: const Key('chat-send'),
-                      onTap: canSend ? onSend : null,
-                      child: Container(
+                      onTap: canSend ? _tapSend : null,
+                      child: ScaleTransition(
+                        scale: _scale,
+                        child: Container(
                         width: 40,
                         height: 40,
                         decoration: BoxDecoration(
@@ -1007,6 +1041,7 @@ class _Composer extends StatelessWidget {
                           'assets/figma/send.svg',
                           width: 20,
                           height: 20,
+                        ),
                         ),
                       ),
                     ),

@@ -68,7 +68,11 @@ class Conversation extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> send(String text, {List<Attachment> attachments = const []}) async {
+  Future<void> send(
+    String text, {
+    List<Attachment> attachments = const [],
+    Future<void> Function()? prepare,
+  }) async {
     final trimmed = text.trim();
     // An attachment on its own is a complete turn: the agent can open the file
     // and the transcript still has something to show.
@@ -84,10 +88,20 @@ class Conversation extends ChangeNotifier {
     final reply = ChatMessage(role: Role.chief, text: '', streaming: true);
     _messages.add(reply);
     _reply = reply;
+    _status = 'Preparing…';
     notifyListeners();
 
     final completer = Completer<void>();
     _turn = completer;
+    try {
+      // The bubble is already on screen; the slow prep (day snapshot, MCP,
+      // harness) runs behind it instead of in front.
+      await prepare?.call();
+    } catch (e) {
+      _error = e.toString();
+      _finish(reply, completer);
+      return completer.future;
+    }
     try {
       _sub = _harness.send(promptForTurn(trimmed, attachments)).listen(
         (event) {
