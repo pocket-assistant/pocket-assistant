@@ -317,9 +317,11 @@ native library directory), `PROOT_TMP_DIR`, `HOME=/root` and a guest
 ## Installation
 
 The runtime is not in the repository: `jniLibs/` and `assets/runtime/` are
-gitignored, and CI fetches and bundles them before building. On a device,
-installation is a deliberate action, not something that happens at launch —
-146 MB of copying and extraction, one time.
+gitignored, and CI fetches and bundles them before building. `jniLibs` ships in
+the APK; everything else ships as `runtime.tar.gz` on the `runtime-<hash>`
+release, and the APK carries only `assets/runtime.json` that points at it. On a
+device, installation is a deliberate action, not something that happens at
+launch — a one-time download, copy and extraction.
 
 **Settings › About › Runtime** shows `installed` or `not installed`; tapping it
 runs the install and then smoke-tests Pi.
@@ -328,13 +330,16 @@ runs the install and then smoke-tests Pi.
 
 1. Delete `<data>/rootfs` and any leftover `rootfs.bin`, so a retry cannot
    inherit a half-extracted tree.
-2. Copy `runtime/rootfs.bin` out of the APK assets via `RuntimeChannel.copyAsset`.
-3. Extract it with the platform `tar -xzf` into `<data>/rootfs`. A Dart tar
+2. Get `rootfs.bin` and `pi`: copy them out of the APK when it still bundles
+   `assets/runtime`; otherwise download the archive in `assets/runtime.json`,
+   checking its size and SHA-256 (a mismatch deletes it). The verified archive is
+   kept as `<data>/runtime-<sha>.tar.gz`, so a reinstall does not download again.
+3. Extract the rootfs with the platform `tar -xzf` into `<data>/rootfs`. A Dart tar
    reader would have to reproduce symlinks, device nodes and ownership; getting
    that subtly wrong produces a runtime that starts and then fails somewhere
    unrelated. (The payload is packed with `--hard-dereference`, because Android
    denies `link()` inside app data.)
-4. Copy `runtime/pi` into `<rootfs>/usr/local/bin/pi`, then `chmod 755`.
+4. Put `pi` at `<rootfs>/usr/local/bin/pi`, then `chmod 755`.
 5. Write DNS with `force: true`.
 6. Re-check `layout.isReady` and throw naming whatever is still missing.
 7. Run `ProotRuntime.smokeTest`: `proot … pi --version`, 45-second timeout,
@@ -2109,7 +2114,7 @@ third-party ELF files, and both places they land are gitignored:
 | Path | Contents | Git |
 |---|---|---|
 | `android/app/src/main/jniLibs/arm64-v8a/` | `libproot.so`, `libproot-loader.so`, `libtalloc.so`, `libandroid-shmem.so` | Ignored |
-| `android/app/src/main/assets/runtime/` | `rootfs.bin`, `pi` | Ignored |
+| `android/app/src/main/assets/runtime/` | `rootfs.bin`, `pi`; released as `runtime.tar.gz`, never in the APK | Ignored |
 
 A plain `flutter build apk` still succeeds, installs and launches. Chat then
 shows **runtime not installed** and answers through `FakeHarness`; the
@@ -2130,13 +2135,18 @@ flutter build apk --debug
 packages from the termux index, checks every checksum it has, retargets proot's
 `DT_NEEDED`, rewrites its RUNPATH, and verifies the 16 KB `PT_LOAD` alignment.
 `bundle_runtime.sh` moves the result into the two Android destinations, then
-calls `tool/verify_runtime.sh` on the shipped jniLibs.
+calls `tool/verify_runtime.sh` on the shipped jniLibs. Release builds then run
+`runtime_archive.sh`, which packs `assets/runtime` into `dist/runtime.tar.gz`,
+publishes it once as the `runtime-<hash>` release, writes `assets/runtime.json`
+for the app, and deletes the bundled directory before `flutter build apk` runs.
+A local build keeps `assets/runtime` and installs from it without a download.
 
 | Script | Job |
 |---|---|
 | `tool/fetch_runtime.sh /tmp/rt` | Download, checksum, patch and assemble into a scratch directory |
 | `tool/bundle_runtime.sh /tmp/rt` | Copy into `jniLibs` and `assets/runtime`; rewrite symlinks and materialise hard links; call verify |
 | `tool/verify_runtime.sh` | Check the bundled ELFs: AArch64, every `DT_NEEDED` resolvable, 16 KB `PT_LOAD` minimum |
+| `tool/runtime_archive.sh` | Pack `assets/runtime` into `dist/runtime.tar.gz` + manifest, publish `runtime-<hash>`, leave only `assets/runtime.json` |
 
 Prerequisites for the fetch step:
 
@@ -2205,7 +2215,8 @@ unzip -l build/app/outputs/flutter-apk/app-debug.apk | \
   grep -E 'lib/arm64-v8a/(libproot|libproot-loader|libtalloc|libandroid-shmem)|assets/runtime/(rootfs.bin|pi)'
 ```
 
-You should see all six entries. CI runs the same assertion; see below.
+You should see all six entries. CI runs the same assertion; see below. A release
+APK carries the four jniLibs plus `assets/runtime.json`, and no `assets/runtime/`.
 
 On device, install the payload from Settings → About → Runtime → **Install**. The
 installer wipes a partial rootfs before extracting, so a failed attempt can be
@@ -2703,7 +2714,8 @@ relaunch the app.
 
 ### From a build
 
-A fresh checkout has no payload. The two directories are gitignored:
+A fresh checkout has no payload. The two directories are gitignored, so a local
+build bundles them and installs from the APK:
 
 ```sh
 bash ./tool/fetch_runtime.sh /tmp/rt
@@ -2730,7 +2742,10 @@ assets/runtime/pi
 ```
 
 If the APK is missing them, the bundle step did not run or ran against the wrong
-directory. If they are present but the device still says not installed, the
+directory. A *release* APK has the four jniLibs and `assets/runtime.json` only:
+the payload is downloaded from its `runtime-<hash>` release on first install, so
+"not installed" there means the download or its checksum failed, and Settings
+shows which. For a local build, present but still not installed means the
 extraction did not produce a complete rootfs; reinstall from Settings and read
 the installer's error.
 

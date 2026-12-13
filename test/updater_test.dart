@@ -206,6 +206,29 @@ void main() {
     expect(updater.release?.versionCode, 20);
   });
 
+  test('a runtime payload release is not mistaken for an app build', () async {
+    releases = [
+      {
+        'tag_name': 'v0.5.0-pre+2',
+        'prerelease': true,
+        'published_at': '2026-12-13T10:00:00Z',
+      },
+      {
+        'tag_name': 'runtime-0123456789ab',
+        'prerelease': true,
+        'published_at': '2026-12-13T12:00:00Z',
+      },
+    ];
+    releasedCode = 21;
+    final updater = build(channel: ReleaseChannel.canary);
+
+    expect(await updater.check(), isTrue);
+    expect(
+      updater.versionUrl,
+      endsWith('/releases/download/v0.5.0-pre+2/version.json'),
+    );
+  });
+
   test('canary stays quiet when there is no prerelease', () async {
     releases = [
       {'tag_name': 'v0.5.0', 'prerelease': false},

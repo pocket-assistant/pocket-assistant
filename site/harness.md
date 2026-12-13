@@ -193,9 +193,11 @@ native library directory), `PROOT_TMP_DIR`, `HOME=/root` and a guest
 ## Installation
 
 The runtime is not in the repository: `jniLibs/` and `assets/runtime/` are
-gitignored, and CI fetches and bundles them before building. On a device,
-installation is a deliberate action, not something that happens at launch —
-146 MB of copying and extraction, one time.
+gitignored, and CI fetches and bundles them before building. `jniLibs` ships in
+the APK; everything else ships as `runtime.tar.gz` on the `runtime-<hash>`
+release, and the APK carries only `assets/runtime.json` that points at it. On a
+device, installation is a deliberate action, not something that happens at
+launch — a one-time download, copy and extraction.
 
 **Settings › About › Runtime** shows `installed` or `not installed`; tapping it
 runs the install and then smoke-tests Pi.
@@ -204,13 +206,16 @@ runs the install and then smoke-tests Pi.
 
 1. Delete `<data>/rootfs` and any leftover `rootfs.bin`, so a retry cannot
    inherit a half-extracted tree.
-2. Copy `runtime/rootfs.bin` out of the APK assets via `RuntimeChannel.copyAsset`.
-3. Extract it with the platform `tar -xzf` into `<data>/rootfs`. A Dart tar
+2. Get `rootfs.bin` and `pi`: copy them out of the APK when it still bundles
+   `assets/runtime`; otherwise download the archive in `assets/runtime.json`,
+   checking its size and SHA-256 (a mismatch deletes it). The verified archive is
+   kept as `<data>/runtime-<sha>.tar.gz`, so a reinstall does not download again.
+3. Extract the rootfs with the platform `tar -xzf` into `<data>/rootfs`. A Dart tar
    reader would have to reproduce symlinks, device nodes and ownership; getting
    that subtly wrong produces a runtime that starts and then fails somewhere
    unrelated. (The payload is packed with `--hard-dereference`, because Android
    denies `link()` inside app data.)
-4. Copy `runtime/pi` into `<rootfs>/usr/local/bin/pi`, then `chmod 755`.
+4. Put `pi` at `<rootfs>/usr/local/bin/pi`, then `chmod 755`.
 5. Write DNS with `force: true`.
 6. Re-check `layout.isReady` and throw naming whatever is still missing.
 7. Run `ProotRuntime.smokeTest`: `proot … pi --version`, 45-second timeout,

@@ -118,7 +118,7 @@ third-party ELF files, and both places they land are gitignored:
 | Path | Contents | Git |
 |---|---|---|
 | `android/app/src/main/jniLibs/arm64-v8a/` | `libproot.so`, `libproot-loader.so`, `libtalloc.so`, `libandroid-shmem.so` | Ignored |
-| `android/app/src/main/assets/runtime/` | `rootfs.bin`, `pi` | Ignored |
+| `android/app/src/main/assets/runtime/` | `rootfs.bin`, `pi`; released as `runtime.tar.gz`, never in the APK | Ignored |
 
 A plain `flutter build apk` still succeeds, installs and launches. Chat then
 shows **runtime not installed** and answers through `FakeHarness`; the
@@ -139,13 +139,18 @@ flutter build apk --debug
 packages from the termux index, checks every checksum it has, retargets proot's
 `DT_NEEDED`, rewrites its RUNPATH, and verifies the 16 KB `PT_LOAD` alignment.
 `bundle_runtime.sh` moves the result into the two Android destinations, then
-calls `tool/verify_runtime.sh` on the shipped jniLibs.
+calls `tool/verify_runtime.sh` on the shipped jniLibs. Release builds then run
+`runtime_archive.sh`, which packs `assets/runtime` into `dist/runtime.tar.gz`,
+publishes it once as the `runtime-<hash>` release, writes `assets/runtime.json`
+for the app, and deletes the bundled directory before `flutter build apk` runs.
+A local build keeps `assets/runtime` and installs from it without a download.
 
 | Script | Job |
 |---|---|
 | `tool/fetch_runtime.sh /tmp/rt` | Download, checksum, patch and assemble into a scratch directory |
 | `tool/bundle_runtime.sh /tmp/rt` | Copy into `jniLibs` and `assets/runtime`; rewrite symlinks and materialise hard links; call verify |
 | `tool/verify_runtime.sh` | Check the bundled ELFs: AArch64, every `DT_NEEDED` resolvable, 16 KB `PT_LOAD` minimum |
+| `tool/runtime_archive.sh` | Pack `assets/runtime` into `dist/runtime.tar.gz` + manifest, publish `runtime-<hash>`, leave only `assets/runtime.json` |
 
 Prerequisites for the fetch step:
 
@@ -214,7 +219,8 @@ unzip -l build/app/outputs/flutter-apk/app-debug.apk | \
   grep -E 'lib/arm64-v8a/(libproot|libproot-loader|libtalloc|libandroid-shmem)|assets/runtime/(rootfs.bin|pi)'
 ```
 
-You should see all six entries. CI runs the same assertion; see below.
+You should see all six entries. CI runs the same assertion; see below. A release
+APK carries the four jniLibs plus `assets/runtime.json`, and no `assets/runtime/`.
 
 On device, install the payload from Settings → About → Runtime → **Install**. The
 installer wipes a partial rootfs before extracting, so a failed attempt can be

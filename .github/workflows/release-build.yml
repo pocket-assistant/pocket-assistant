@@ -72,8 +72,19 @@ jobs:
           wait "$runtime_pid"
           wait "$adb_pid"
 
-      - name: Bundle runtime into the app
-        run: bash ./tool/bundle_runtime.sh /tmp/rt
+      # The payload ships as its own release asset; the APK gets only
+      # assets/runtime.json. This step also deletes assets/runtime so the build
+      # below cannot package 147 MB again.
+      - name: Bundle runtime and publish its payload
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          bash ./tool/bundle_runtime.sh /tmp/rt
+          bash ./tool/runtime_archive.sh
+
+      - name: Assert the APK carries no runtime payload
+        run: test ! -d android/app/src/main/assets/runtime
 
       - name: Bundle adb into the release APK
         run: bash ./tool/bundle_adb.sh /tmp/adb-rt

@@ -50,6 +50,8 @@ app.*.map.json
 out/
 android/app/src/main/jniLibs/
 android/app/src/main/assets/runtime/
+# Written by tool/runtime_archive.sh; the payload lives in its own release.
+android/app/src/main/assets/runtime.json
 
 # Files produced by tool/release_assets.sh
 /dist/

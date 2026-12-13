@@ -6,6 +6,7 @@ import '../devtools/developer_adb_screen.dart';
 import '../devtools/devtools_controller.dart';
 import '../devtools/devtools_settings.dart';
 import '../app_version.dart';
+import '../runtime/runtime_installer.dart';
 import '../settings/app_settings.dart';
 import '../settings/model_catalog.dart';
 import '../theme/tokens.dart';
@@ -256,36 +257,46 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  /// 146 MB of assets to copy and extract. Slow and one-time, so it is a tap, not
+  /// 147 MB of payload and a one-time extraction. Slow, so it is a tap, not
   /// something that happens behind a launch.
   Future<void> _installRuntime(BuildContext context) async {
     final messenger = ScaffoldMessenger.of(context);
+    final status = ValueNotifier<String>('Installing the runtime…');
     showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (context) => const AlertDialog(
+      builder: (context) => AlertDialog(
         backgroundColor: Pd.surface,
         content: Row(
           children: [
-            SizedBox(
+            const SizedBox(
               width: 18,
               height: 18,
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
-            SizedBox(width: 14),
-            Text('Installing the runtime…', style: TextStyle(fontSize: 13)),
+            const SizedBox(width: 14),
+            Expanded(
+              child: ValueListenableBuilder<String>(
+                valueListenable: status,
+                builder: (context, line, _) =>
+                    Text(line, style: const TextStyle(fontSize: 13)),
+              ),
+            ),
           ],
         ),
       ),
     );
     try {
-      await installRuntimeIfNeeded((_) {});
+      await installRuntimeIfNeeded((line) => status.value = line);
       await _probeRuntime();
       widget.settings.runtimeChanged();
       if (context.mounted) Navigator.of(context).pop();
       messenger.showSnackBar(
         const SnackBar(content: Text('Runtime installed.')),
       );
+    } on RuntimeDownloadException catch (e) {
+      if (context.mounted) Navigator.of(context).pop();
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
     } catch (e) {
       if (context.mounted) Navigator.of(context).pop();
       messenger.showSnackBar(SnackBar(content: Text('Runtime failed: $e')));

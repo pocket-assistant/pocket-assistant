@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.FileNotFoundException
 
 /// The runtime lives in two places Android treats differently, and both matter:
 ///
@@ -30,6 +31,37 @@ class RuntimeChannel(private val context: Context) {
                         result.success(dnsServers())
                     } catch (e: Exception) {
                         result.error("dns_failed", e.message, null)
+                    }
+                }
+                "readAsset" -> {
+                    val assetPath = call.argument<String>("asset")
+                    if (assetPath == null) {
+                        result.error("bad_args", "asset is required", null)
+                    } else {
+                        try {
+                            // A build without the runtime payload has no manifest:
+                            // that is a normal answer, not a channel error.
+                            val text = context.assets.open(assetPath)
+                                .bufferedReader()
+                                .use { it.readText() }
+                            result.success(text)
+                        } catch (e: FileNotFoundException) {
+                            result.success(null)
+                        } catch (e: Exception) {
+                            result.error("read_failed", e.message, null)
+                        }
+                    }
+                }
+                "hasAssetDirectory" -> {
+                    val assetPath = call.argument<String>("asset")
+                    if (assetPath == null) {
+                        result.error("bad_args", "asset is required", null)
+                    } else {
+                        try {
+                            result.success(context.assets.list(assetPath)?.isNotEmpty() == true)
+                        } catch (e: Exception) {
+                            result.error("list_failed", e.message, null)
+                        }
                     }
                 }
                 "copyAsset" -> {

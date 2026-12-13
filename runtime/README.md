@@ -27,13 +27,16 @@ shipped as `jniLibs/*.so`. Everything else is copied out of assets on first run.
 | PRoot loader | `jniLibs/…/libproot-loader.so` | PRoot execs it; same rule |
 | libtalloc | `jniLibs/…/libtalloc.so` | named by `libproot.so`; it ships flat beside it |
 | libandroid-shmem | `jniLibs/…/libandroid-shmem.so` | second `DT_NEEDED` of proot; shm emulation on Android |
-| rootfs | `assets/runtime/rootfs.bin` (29 MB) | copied out and extracted with the platform `tar` on first run |
-| Pi | `assets/runtime/pi` (118 MB) | copied into the rootfs, then chmod-ed; PRoot's loader execs it, not `execve` |
+| rootfs | `runtime-<hash>` release: `runtime.tar.gz` (29 MB) | downloaded on first install and extracted with the platform `tar` |
+| Pi | `runtime-<hash>` release: `runtime.tar.gz` (118 MB) | extracted beside the rootfs, then chmod-ed; PRoot's loader execs it, not `execve` |
 
-Both `jniLibs/` and `assets/runtime/` are gitignored: 150 MB of third-party
-binaries do not belong in history, and the checksums in `pins.json` are what make
-a rebuild reproducible. CI runs both scripts before the build, so a fresh
-checkout still produces an APK that can actually start PRoot.
+`jniLibs/` and `assets/runtime/` are gitignored: 150 MB of third-party binaries do
+not belong in history, and the checksums in `pins.json` are what make a rebuild
+reproducible. CI runs both scripts before the build. `tool/runtime_archive.sh`
+then packs `assets/runtime` into `dist/runtime.tar.gz`, publishes it once under
+the tag `runtime-<first 12 chars of sha256(pins.json)>`, and leaves only the
+manifest `assets/runtime.json` for the APK. A local build that still has
+`assets/runtime` uses it and never downloads.
 
 `loader32` is deliberately **not** shipped. It is a 32-bit ARM ELF and belongs in
 `armeabi-v7a`; our rootfs and Pi are arm64 and PRoot only uses it for 32-bit

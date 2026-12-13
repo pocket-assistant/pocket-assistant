@@ -42,7 +42,8 @@ relaunch the app.
 
 ### From a build
 
-A fresh checkout has no payload. The two directories are gitignored:
+A fresh checkout has no payload. The two directories are gitignored, so a local
+build bundles them and installs from the APK:
 
 ```sh
 bash ./tool/fetch_runtime.sh /tmp/rt
@@ -69,7 +70,10 @@ assets/runtime/pi
 ```
 
 If the APK is missing them, the bundle step did not run or ran against the wrong
-directory. If they are present but the device still says not installed, the
+directory. A *release* APK has the four jniLibs and `assets/runtime.json` only:
+the payload is downloaded from its `runtime-<hash>` release on first install, so
+"not installed" there means the download or its checksum failed, and Settings
+shows which. For a local build, present but still not installed means the
 extraction did not produce a complete rootfs; reinstall from Settings and read
 the installer's error.
 

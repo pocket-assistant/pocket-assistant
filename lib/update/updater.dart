@@ -192,7 +192,9 @@ class Updater extends ChangeNotifier {
     for (final entry in decoded) {
       if (entry is! Map || entry['prerelease'] != true) continue;
       final name = entry['tag_name'];
-      if (name is! String || name.isEmpty) continue;
+      // `runtime-<hash>` payload releases are prereleases too, so they never
+      // become `latest`; they are not app builds and have no version.json.
+      if (name is! String || !name.startsWith('v')) continue;
       final published = DateTime.tryParse('${entry['published_at']}');
       if (tag == null || (published != null && (newest == null || published.isAfter(newest)))) {
         tag = name;
