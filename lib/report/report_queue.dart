@@ -4,7 +4,10 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../app_version.dart';
+import '../util/redact.dart';
 import 'github_report.dart';
+
+export '../util/redact.dart' show redactReport;
 
 typedef IssueFiler = Future<int> Function(BugReport report);
 
@@ -62,23 +65,6 @@ Future<ReportDrain> drainReportQueue(
     debugPrint('report: could not trim inbox: $e');
   }
   return ReportDrain(filed: filed, pending: drafts.length);
-}
-
-/// Strips the shapes a credential takes before a report leaves the device.
-@visibleForTesting
-String redactReport(String text) {
-  var out = text.replaceAllMapped(
-    RegExp(r'(bearer\s+)[A-Za-z0-9._~+/=-]{12,}', caseSensitive: false),
-    (match) => '${match[1]}[redacted]',
-  );
-  for (final pattern in [
-    RegExp(r'gh[pousr]_[A-Za-z0-9]{20,}'),
-    RegExp(r'github_pat_[A-Za-z0-9_]{20,}'),
-    RegExp(r'sk-[A-Za-z0-9_-]{16,}'),
-  ]) {
-    out = out.replaceAll(pattern, '[redacted]');
-  }
-  return out;
 }
 
 Future<IssueFiler?> _storedTokenFiler() async {

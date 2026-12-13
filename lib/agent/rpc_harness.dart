@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../audit/call_audit.dart';
 import 'agent_harness.dart';
 
 /// Speaks Pi's RPC mode: JSONL on stdin, JSONL events on stdout.
@@ -17,6 +18,9 @@ class RpcHarness implements AgentHarness {
     this.workingDirectory,
     this.environment,
     this.turnTimeout = const Duration(minutes: 15),
+    this.audit,
+    this.sessionId = 'pocket',
+    this.origin = 'chat',
   });
 
   /// Usually the proot binary; it launches Pi inside the Alpine rootfs.
@@ -28,6 +32,15 @@ class RpcHarness implements AgentHarness {
   /// No single turn may outlive this. A dead process, or a prompt Pi never
   /// answered, must not leave Chat spinning forever.
   final Duration turnTimeout;
+
+  /// Side channel for the call audit. Null keeps the old behaviour: tool events
+  /// stay invisible to the app.
+  final CallAudit? audit;
+  final String sessionId;
+
+  /// `chat`, `proactive`, `task:<id>` or `review`. Proactive and review share
+  /// a Pi session, so the session id alone cannot tell them apart.
+  final String origin;
 
   Process? _process;
   StreamSubscription<String>? _stdout;
@@ -102,8 +115,11 @@ class RpcHarness implements AgentHarness {
             }
           }
         } else if (type == 'tool_execution_start') {
+          _recordToolEvent(record, id);
           // Tools exist but never surface in Chat; the label is all the user sees.
           yield const AgentStatusChanged('Working…');
+        } else if (type == 'tool_execution_end') {
+          _recordToolEvent(record, id);
         } else if (type == 'response') {
           // A prompt that Pi refuses is answered with success:false, not with an
           // agent event. Waiting for agent_settled here would hang forever.
@@ -157,6 +173,17 @@ class RpcHarness implements AgentHarness {
       deadline?.cancel();
       if (identical(_turnRecords, turn)) _turnRecords = null;
       await turn.close();
+    }
+  }
+
+  /// The audit never fails a turn: a broken sink is logged and forgotten.
+  void _recordToolEvent(Map<String, Object?> record, String turn) {
+    final audit = this.audit;
+    if (audit == null) return;
+    try {
+      audit.record(record, session: sessionId, origin: origin, turn: turn);
+    } catch (e) {
+      debugPrint('audit: could not record call: $e');
     }
   }
 

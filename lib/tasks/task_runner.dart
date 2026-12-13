@@ -67,6 +67,7 @@ class TaskRunner {
           onlyTools: task.tools,
           extraTools: const ['complete_task', 'block_task'],
           model: taskModelFor(task, settings),
+          origin: 'task:${task.id}',
         );
         if (!choice.real) {
           await choice.harness.dispose();

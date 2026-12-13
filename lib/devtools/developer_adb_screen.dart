@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../agent/harness_factory.dart';
+import '../audit/call_audit.dart';
 import '../theme/tokens.dart';
 import 'adb_bridge.dart';
 import 'devtools_controller.dart';
@@ -46,6 +47,7 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
   bool _busy = false;
   Timer? _ticker;
   Timer? _searchTimeout;
+  CallAudit? _calls;
 
   @override
   void initState() {
@@ -54,10 +56,21 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
     widget.devtools.addListener(_syncShareHost);
     _pairing.setMethodCallHandler(_onPairingCall);
     unawaited(_takePairRequest());
+    unawaited(_openCallAudit());
     // The audit file grows in the background; the bridge has no event.
     _ticker = Timer.periodic(const Duration(seconds: 5), (_) {
       if (mounted) setState(() {});
     });
+  }
+
+  /// The call audit lives in app support, which only path_provider knows.
+  Future<void> _openCallAudit() async {
+    try {
+      final layout = await currentRuntimeLayout();
+      if (mounted) setState(() => _calls = CallAudit(directory: layout.dataDir));
+    } catch (e) {
+      debugPrint('devtools: no call audit: $e');
+    }
   }
 
   /// Detection can land while the field is idle; an active edit wins.
@@ -534,6 +547,27 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
           ),
           const SizedBox(height: 28),
           Theme(
+            data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+            child: ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 8),
+              title: const Text(
+                'Recent agent calls',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+              ),
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: SelectableText(
+                    _callsText(),
+                    style: _mono,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 28),
+          Theme(
             // An ExpansionTile border inside a themed list looks like a second
             // header; keep the section quiet.
             data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
@@ -639,6 +673,11 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
         ],
       ),
     );
+  }
+
+  String _callsText() {
+    final tail = _calls?.tail() ?? const <String>[];
+    return tail.isEmpty ? 'No agent calls yet.' : tail.reversed.join('\n');
   }
 
   Widget _field(

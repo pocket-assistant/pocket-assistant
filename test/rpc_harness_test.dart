@@ -1,12 +1,17 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pocketassistant/agent/agent_harness.dart';
 import 'package:pocketassistant/agent/rpc_harness.dart';
+import 'package:pocketassistant/audit/call_audit.dart';
 
 Future<RpcHarness> fakePi(
   String body, {
   Duration turnTimeout = const Duration(seconds: 5),
+  CallAudit? audit,
+  String origin = 'chat',
+  String sessionId = 'pocket',
 }) async {
   final directory = await Directory.systemTemp.createTemp('rpc_harness_test_');
   final file = File('${directory.path}/pi.sh');
@@ -16,6 +21,9 @@ Future<RpcHarness> fakePi(
     executable: file.path,
     arguments: const [],
     turnTimeout: turnTimeout,
+    audit: audit,
+    origin: origin,
+    sessionId: sessionId,
   );
   addTearDown(() async {
     await harness.dispose();
@@ -143,6 +151,51 @@ read -r again
     final harness = RpcHarness(executable: 'pi', arguments: const []);
     expect(harness.turnTimeout, const Duration(minutes: 15));
     await harness.dispose();
+  });
+
+  test('tool events become audit records with origin and parent', () async {
+    final directory = Directory.systemTemp.createTempSync('rpc_audit_');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final audit = CallAudit(directory: directory);
+    final harness = await fakePi(r'''
+read -r line
+printf '%s
+' '{"type":"tool_execution_start","toolCallId":"c1","toolName":"codemode","args":{"code":"await tools.read()"}}'
+printf '%s
+' '{"type":"tool_execution_start","toolCallId":"c2","toolName":"read","parentToolCallId":"c1","args":{"path":"/workspace/a"}}'
+printf '%s
+' '{"type":"tool_execution_end","toolCallId":"c2","result":"hello","isError":false,"durationMs":5}'
+printf '%s
+' '{"type":"tool_execution_end","toolCallId":"c1","result":{"ok":true},"isError":false,"durationMs":9}'
+printf '%s
+' '{"type":"agent_settled","aborted":false}'
+''', audit: audit, origin: 'task:t-1', sessionId: 'task-t-1');
+
+    final events = await harness.send('go').toList();
+
+    expect(events.whereType<AgentSettled>(), hasLength(1));
+    expect(events.whereType<AgentFailed>(), isEmpty);
+    final records = audit
+        .tail()
+        .map((line) => jsonDecode(line) as Map<String, Object?>)
+        .toList();
+    expect(records, hasLength(2));
+
+    final nested = records.first;
+    expect(nested['tool'], 'read');
+    expect(nested['call'], 'req-1/2');
+    expect(nested['parent'], 'req-1/1');
+    expect(nested['session'], 'task-t-1');
+    expect(nested['origin'], 'task:t-1');
+    expect(nested['turn'], 'req-1');
+    expect(nested['durationMs'], 5);
+
+    final outer = records.last;
+    expect(outer['tool'], 'codemode');
+    expect(outer['call'], 'req-1/1');
+    expect(outer['parent'], isNull);
+    expect(outer['code'], contains('tools.read'));
+    expect(outer['durationMs'], 9);
   });
 
   test('stderr diagnostics keep only the last fifty lines', () async {

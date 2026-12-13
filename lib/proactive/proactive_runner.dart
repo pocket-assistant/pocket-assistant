@@ -38,6 +38,7 @@ class ProactiveRunner {
         skills: skills,
         sessionId: 'pocket',
         readOnly: true,
+        origin: 'proactive',
       );
     } catch (_) {
       return 'failed';

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../audit/call_audit.dart';
 import '../memory/memory_store.dart';
 import '../runtime/credential_proxy.dart';
 import '../connectors/agent_mcp.dart';
@@ -172,6 +173,7 @@ Future<HarnessChoice> buildHarness(
   List<String> extraTools = const [],
   List<String>? onlyTools,
   String? model,
+  String origin = 'chat',
 }) async {
   // Credentials come before the runtime: launching Pi without a key only turns
   // a Settings omission into a process that fails later, less clearly.
@@ -289,6 +291,9 @@ Future<HarnessChoice> buildHarness(
       ]),
       workingDirectory: layout.dataDir.path,
       environment: environment,
+      audit: CallAudit(directory: layout.dataDir),
+      sessionId: sessionId,
+      origin: origin,
     );
 
     AgentHarness managed = harness;

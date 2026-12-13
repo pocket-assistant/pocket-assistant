@@ -211,6 +211,7 @@ class TaskController extends ChangeNotifier {
         skills: skills,
         readOnly: true,
         sessionId: 'pocket',
+        origin: 'review',
       );
       if (!choice.real) {
         await choice.harness.dispose();
