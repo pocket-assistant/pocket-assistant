@@ -38,6 +38,14 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties', 'pubspec.lock') }}
+
       - name: Dependencies
         run: flutter pub get
 
@@ -50,14 +58,22 @@ jobs:
           path: /tmp/rt
           key: runtime-${{ hashFiles('runtime/pins.json') }}-${{ runner.os }}
 
-      - name: Fetch runtime
-        run: bash ./tool/fetch_runtime.sh /tmp/rt
+      - name: Cache adb payload
+        uses: actions/cache@v4
+        with:
+          path: /tmp/adb-rt
+          key: adb-${{ hashFiles('tool/fetch_adb.sh') }}-${{ runner.os }}
+
+      - name: Fetch runtime and adb payload
+        run: |
+          set -euo pipefail
+          bash ./tool/fetch_runtime.sh /tmp/rt & runtime_pid=$!
+          bash ./tool/fetch_adb.sh /tmp/adb-rt & adb_pid=$!
+          wait "$runtime_pid"
+          wait "$adb_pid"
 
       - name: Bundle runtime into the app
         run: bash ./tool/bundle_runtime.sh /tmp/rt
-
-      - name: Fetch adb payload
-        run: bash ./tool/fetch_adb.sh /tmp/adb-rt
 
       - name: Bundle adb into the release APK
         run: bash ./tool/bundle_adb.sh /tmp/adb-rt
@@ -100,7 +116,7 @@ jobs:
 
       - name: Build release APK
         run: |
-          flutter build apk --release --target-platform android-arm64 \
+          flutter build apk --release --no-pub --target-platform android-arm64 \
             --build-number "${{ steps.version.outputs.code }}" \
             --dart-define=APP_VERSION="${{ steps.version.outputs.name }}" \
             --dart-define=DEVTOOLS=true
