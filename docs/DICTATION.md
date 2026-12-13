@@ -1,9 +1,10 @@
 # Dictation
 
-Local speech to text in the Chat composer. The microphone is recorded to a WAV,
-whisper.cpp transcribes it inside the PRoot guest, and the words land in the
-message field for editing. Nothing is sent, and no audio or text leaves the
-phone: there is no cloud speech API in this path.
+Local speech to text in the Chat and Tasks composers. The microphone is
+recorded to a WAV, whisper.cpp transcribes it inside the PRoot guest, and the
+words land in the message field for editing. Nothing is sent, and no audio or
+text leaves the phone: there is no cloud speech API in this path. Tasks reuses
+the same take and transcriber and appends to its own quick-add field.
 
 ## The model
 

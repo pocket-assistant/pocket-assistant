@@ -19,6 +19,7 @@ import '../connectors/connector_settings.dart';
 import '../devtools/devtools_controller.dart';
 import '../dictation/composer_recorder.dart';
 import '../dictation/dictation_controller.dart';
+import '../dictation/mic_control.dart';
 import '../dictation/whisper_transcriber.dart';
 import '../memory/memory_store.dart';
 import '../proactive/day_context.dart';
@@ -1124,7 +1125,7 @@ class _ComposerState extends State<_Composer> with SingleTickerProviderStateMixi
                   ),
                   const SizedBox(width: 8),
                   if (dictation != null)
-                    _MicControl(
+                    MicControl(
                       dictation: dictation,
                       // The idle mic gives way to text or to a running turn; a
                       // take in flight keeps its stop button either way.
@@ -1168,92 +1169,6 @@ class _ComposerState extends State<_Composer> with SingleTickerProviderStateMixi
         );
       },
     );
-  }
-}
-
-/// The composer's dictation button. Idle: a mic. Listening: elapsed and stop.
-/// Transcribing: elapsed and cancel. It never sends anything.
-class _MicControl extends StatelessWidget {
-  const _MicControl({required this.dictation, required this.idleHidden});
-
-  final DictationController dictation;
-
-  /// Text in the field or a running turn hides the idle mic.
-  final bool idleHidden;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: dictation,
-      builder: (context, _) {
-        final phase = dictation.phase;
-        if (phase == DictationPhase.idle) {
-          if (idleHidden) return const SizedBox.shrink();
-          return Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: Semantics(
-              button: true,
-              label: 'Dictate',
-              child: GestureDetector(
-                key: const Key('chat-mic'),
-                onTap: () => unawaited(dictation.start()),
-                child: Container(
-                  width: 36,
-                  height: 36,
-                  decoration: const BoxDecoration(
-                    color: Pd.accentSoft,
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(Icons.mic_none, size: 20, color: Pd.ink),
-                ),
-              ),
-            ),
-          );
-        }
-        final transcribing = phase == DictationPhase.transcribing;
-        return Padding(
-          padding: const EdgeInsets.only(right: 8),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                _clock(dictation.elapsed),
-                style: const TextStyle(fontSize: 12, color: Pd.muted),
-              ),
-              const SizedBox(width: 6),
-              Semantics(
-                button: true,
-                label: transcribing ? 'Cancel transcription' : 'Stop dictation',
-                child: GestureDetector(
-                  key: Key(transcribing ? 'chat-mic-cancel' : 'chat-mic-stop'),
-                  onTap: () => unawaited(
-                    transcribing ? dictation.cancel() : dictation.stop(),
-                  ),
-                  child: Container(
-                    width: 36,
-                    height: 36,
-                    decoration: const BoxDecoration(
-                      color: Pd.accentSoft,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      transcribing ? Icons.close : Icons.stop,
-                      size: 18,
-                      color: transcribing ? Pd.muted : Pd.accentInk,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  static String _clock(Duration elapsed) {
-    final seconds = elapsed.inSeconds;
-    return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
   }
 }
 

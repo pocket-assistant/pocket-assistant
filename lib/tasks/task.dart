@@ -33,6 +33,7 @@ class Task {
     required this.createdAt,
     required this.updatedAt,
     this.reviewed = false,
+    this.notifyOnDone = true,
   });
 
   final String id;
@@ -51,6 +52,10 @@ class Task {
   /// controller keeps the task in its review queue.
   bool reviewed;
 
+  /// A task filed by the agent is reviewed and may post to Chat. A task the
+  /// user typed in Tasks is not: its result is read in the list.
+  final bool notifyOnDone;
+
   Task copyWith({
     String? title,
     String? goal,
@@ -62,6 +67,7 @@ class Task {
     String? blockReason,
     DateTime? updatedAt,
     bool? reviewed,
+    bool? notifyOnDone,
   }) => Task(
     id: id,
     title: title ?? this.title,
@@ -75,6 +81,7 @@ class Task {
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
     reviewed: reviewed ?? this.reviewed,
+    notifyOnDone: notifyOnDone ?? this.notifyOnDone,
   );
 
   Map<String, Object?> toJson() => {
@@ -90,6 +97,7 @@ class Task {
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
     'reviewed': reviewed,
+    'notifyOnDone': notifyOnDone,
   };
 
   static Task? fromJson(Map<String, Object?> json) {
@@ -112,6 +120,7 @@ class Task {
       createdAt: created,
       updatedAt: DateTime.tryParse((json['updatedAt'] ?? '').toString()) ?? created,
       reviewed: json['reviewed'] == true,
+      notifyOnDone: json['notifyOnDone'] != false,
     );
   }
 

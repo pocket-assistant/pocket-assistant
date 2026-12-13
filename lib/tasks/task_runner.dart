@@ -112,4 +112,6 @@ String buildTaskPrompt(Task task) =>
     'You are a task subagent for Pocket Assistant. Task: ${task.title}. '
     'Goal: ${task.goal}. Work now with the tools you have. Do not ask questions. '
     'When finished call complete_task(result). If you cannot finish call '
-    'block_task(reason).';
+    'block_task(reason).'
+    // A user task already has the user's attention; a post would be noise.
+    '${task.notifyOnDone ? '' : ' Do not call post_to_chat: the result is in the task list.'}';

@@ -197,6 +197,48 @@ void main() {
     controller.dispose();
   });
 
+  test('a task typed in Tasks runs unreviewed and posts nothing', () async {
+    final store = TaskStore(dataDir: data);
+    await store.load();
+    final posts = <String>[];
+    final runner = TaskRunner(
+      settings: settings,
+      harnessOverride: () => _CommandHarness(() async {
+        await writeCommand({'op': 'done', 'result': 'Found it.'});
+        // A subagent that ignores the brief must still not reach Chat.
+        File('${data.path}/workspace/.pocket/chat-post.jsonl')
+            .writeAsStringSync('${jsonEncode({'text': 'stray'})}\n');
+      }),
+    );
+    final controller = TaskController(
+      settings: settings,
+      store: store,
+      runner: runner,
+      onPost: posts.add,
+    );
+
+    await controller.createFromUser('Buy milk\nfrom the corner shop');
+
+    final filed = store.list.single;
+    expect(filed.title, 'Buy milk');
+    expect(filed.goal, 'Buy milk\nfrom the corner shop');
+    expect(filed.notifyOnDone, isFalse);
+    expect(filed.status, TaskStatus.done);
+    expect(filed.result, 'Found it.');
+    expect(filed.reviewed, isFalse);
+    expect(posts, isEmpty);
+
+    // A later pump must not pick it up for review, and the stray post is gone.
+    await controller.pump();
+    expect(store.byId(filed.id)!.reviewed, isFalse);
+    expect(posts, isEmpty);
+    expect(
+      File('${data.path}/workspace/.pocket/chat-post.jsonl').existsSync(),
+      isFalse,
+    );
+    controller.dispose();
+  });
+
   test('a turn that reports nothing fails the task', () async {
     final store = TaskStore(dataDir: data);
     await store.load();

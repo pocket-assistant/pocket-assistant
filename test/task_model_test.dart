@@ -57,6 +57,20 @@ void main() {
     expect(settings.taskModel, isEmpty);
   });
 
+  test('notifyOnDone defaults true and survives a reload', () {
+    final created = task();
+    expect(created.notifyOnDone, isTrue);
+    expect(Task.fromJson(created.toJson())!.notifyOnDone, isTrue);
+
+    final quiet = created.copyWith(notifyOnDone: false);
+    expect(quiet.notifyOnDone, isFalse);
+    expect(Task.fromJson(quiet.toJson())!.notifyOnDone, isFalse);
+
+    // A file written before the field existed means the old behavior.
+    final older = created.toJson()..remove('notifyOnDone');
+    expect(Task.fromJson(older)!.notifyOnDone, isTrue);
+  });
+
   test('task model beats the Task model, which beats the Chat model', () {
     settings
       ..model = 'chat-model'

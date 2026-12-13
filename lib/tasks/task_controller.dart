@@ -139,6 +139,26 @@ class TaskController extends ChangeNotifier {
   /// The user pressed Start on a todo task.
   Future<void> start(String id) => _pump(preferred: id);
 
+  /// The user typed a task in Tasks. It is filed and started without the main
+  /// agent, and its result stays in the list instead of being announced.
+  Future<void> createFromUser(String text) async {
+    final full = text.trim();
+    if (full.isEmpty) return;
+    final line = full.split('\n').first.trim();
+    final now = DateTime.now();
+    final task = Task(
+      id: 'u-${now.millisecondsSinceEpoch}',
+      title: line.length <= 80 ? line : '${line.substring(0, 80).trimRight()}…',
+      // The whole text is the brief: nothing else reaches the subagent.
+      goal: full,
+      createdAt: now,
+      updatedAt: now,
+      notifyOnDone: false,
+    );
+    store.upsert(task);
+    await start(task.id);
+  }
+
   Future<void> _pump({String? preferred}) async {
     if (_pumping) return;
     _pumping = true;
@@ -188,6 +208,9 @@ class TaskController extends ChangeNotifier {
         current.updatedAt = DateTime.now();
         store.upsert(current);
       }
+      // A user task has no review turn to carry a post; drop one if the
+      // subagent wrote it anyway, or the next pump would deliver it.
+      if (!current.notifyOnDone) await drainChatPosts(settings.dataDir);
     } catch (e) {
       debugPrint('tasks: $e');
     } finally {
@@ -281,6 +304,9 @@ class TaskController extends ChangeNotifier {
     Task? oldest;
     for (final task in store.list) {
       if (task.reviewed) continue;
+      // A user task is not reviewed automatically; "Ask Chief to review" in
+      // the sheet is the manual path.
+      if (!task.notifyOnDone) continue;
       if (task.status == TaskStatus.todo ||
           task.status == TaskStatus.running) {
         continue;

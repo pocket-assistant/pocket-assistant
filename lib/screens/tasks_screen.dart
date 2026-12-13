@@ -1,22 +1,38 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
+import '../agent/harness_factory.dart';
+import '../dictation/composer_recorder.dart';
+import '../dictation/dictation_controller.dart';
+import '../dictation/mic_control.dart';
+import '../dictation/whisper_transcriber.dart';
 import '../tasks/task.dart';
 import '../tasks/task_controller.dart';
 import '../theme/tokens.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/menu_button.dart';
 
-/// Tasks is shared: the agent files work here, a subagent does it, the user
-/// reads the result. Read-only in this release; nothing here can run a shell.
+/// Tasks is shared: the agent files work here, the user can add one from the
+/// composer, a subagent does it, and the user reads the result. Read-only in
+/// this release; nothing here can run a shell.
 class TasksScreen extends StatefulWidget {
-  const TasksScreen({required this.controller, required this.onAsk, super.key});
+  const TasksScreen({
+    required this.controller,
+    required this.onAsk,
+    this.dictation,
+    super.key,
+  });
 
   final TaskController controller;
 
   /// Opens Chat with a review prompt for one task.
   final ValueChanged<String> onAsk;
+
+  /// Injected by tests with a fake recorder and transcriber, so no test needs a
+  /// microphone. The app builds the real one from the runtime layout.
+  final Dictation? dictation;
 
   @override
   State<TasksScreen> createState() => _TasksScreenState();
@@ -26,6 +42,101 @@ class _TasksScreenState extends State<TasksScreen> {
   /// Sections the user folded away. A reading preference, so it lives here and
   /// not in the store.
   final _collapsed = <String>{};
+
+  final TextEditingController _input = TextEditingController();
+  final FocusNode _inputFocus = FocusNode();
+
+  /// Null until the runtime layout resolves, or when this build has no
+  /// microphone at all; the composer then has no mic button.
+  DictationController? _dictation;
+
+  @override
+  void initState() {
+    super.initState();
+    _startDictation();
+  }
+
+  @override
+  void dispose() {
+    _dictation?.dispose();
+    _input.dispose();
+    _inputFocus.dispose();
+    super.dispose();
+  }
+
+  void _startDictation() {
+    final injected = widget.dictation;
+    if (injected != null) {
+      _dictation = _buildDictation(injected);
+      return;
+    }
+    unawaited(_deviceDictation());
+  }
+
+  /// The real seam needs the runtime layout, which is a platform lookup. No
+  /// whisper in the runtime means no mic here; text still files a task.
+  Future<void> _deviceDictation() async {
+    try {
+      final layout = await currentRuntimeLayout();
+      if (!mounted || !layout.hasWhisper) return;
+      setState(() {
+        _dictation = _buildDictation(
+          Dictation(
+            recorder: DeviceComposerRecorder(),
+            transcriber: WhisperTranscriber(layout),
+          ),
+        );
+      });
+    } catch (e) {
+      debugPrint('dictation: unavailable: $e');
+    }
+  }
+
+  DictationController _buildDictation(Dictation dictation) =>
+      DictationController(
+        dictation: dictation,
+        // Inside the workspace, because the guest transcribes it from there.
+        directory:
+            '${widget.controller.settings.dataDir.path}/workspace/.pocket/dictation',
+        onTranscript: _insertTranscript,
+        onNote: _note,
+      );
+
+  /// The transcript is inserted, never sent: it is text the user still edits.
+  void _insertTranscript(String text) {
+    if (!mounted) return;
+    final existing = _input.text.trimRight();
+    final joined = existing.isEmpty ? text : '$existing $text';
+    _input.value = TextEditingValue(
+      text: joined,
+      selection: TextSelection.collapsed(offset: joined.length),
+    );
+    _inputFocus.requestFocus();
+    setState(() {});
+  }
+
+  void _note(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(
+      context,
+    )?.showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// Files and starts the task without waiting for the subagent: the card is in
+  /// the list as soon as the store takes it.
+  void _send() {
+    final text = _input.text;
+    if (text.trim().isEmpty) return;
+    _input.clear();
+    _inputFocus.requestFocus();
+    unawaited(widget.controller.createFromUser(text));
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(
+        content: Text('Task filed'),
+        duration: Duration(seconds: 2),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -77,6 +188,19 @@ class _TasksScreenState extends State<TasksScreen> {
                   ],
                 );
               },
+            ),
+          ),
+          // The body is already resized above the keyboard by the Scaffold;
+          // this padding covers a host that does not do that.
+          Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.viewInsetsOf(context).bottom,
+            ),
+            child: _TaskComposer(
+              controller: _input,
+              focusNode: _inputFocus,
+              dictation: _dictation,
+              onSend: _send,
             ),
           ),
         ],
@@ -135,6 +259,116 @@ class _PageHeader extends StatelessWidget {
   );
 }
 
+/// The quick-add composer. It files one task per send; the subagent starts on
+/// its own and nothing here waits for it.
+class _TaskComposer extends StatelessWidget {
+  const _TaskComposer({
+    required this.controller,
+    required this.focusNode,
+    required this.dictation,
+    required this.onSend,
+  });
+
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final DictationController? dictation;
+  final VoidCallback onSend;
+
+  @override
+  Widget build(BuildContext context) {
+    // The field is the only thing that decides whether Send is live, so watch
+    // it directly instead of rebuilding the page for every keystroke.
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: controller,
+      builder: (context, value, _) {
+        final canSend = value.text.trim().isNotEmpty;
+        return Container(
+          margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+          decoration: BoxDecoration(
+            color: Pd.surface,
+            borderRadius: BorderRadius.circular(28),
+            border: Border.all(color: Pd.hairline),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x1A1C1712),
+                blurRadius: 5,
+                offset: Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: ConstrainedBox(
+                  // Four lines is as tall as a quick add can spare; past that
+                  // the field scrolls.
+                  constraints: const BoxConstraints(maxHeight: 132),
+                  child: TextField(
+                    controller: controller,
+                    focusNode: focusNode,
+                    minLines: 1,
+                    maxLines: 4,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => onSend(),
+                    decoration: const InputDecoration(
+                      isCollapsed: true,
+                      border: InputBorder.none,
+                      hintText: 'Add a task…',
+                      hintStyle: TextStyle(fontSize: 14, color: Pd.muted),
+                    ),
+                    style: const TextStyle(
+                      fontSize: 14,
+                      height: 20 / 14,
+                      color: Pd.ink,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (dictation != null)
+                MicControl(
+                  dictation: dictation!,
+                  prefix: 'tasks',
+                  // The idle mic gives way to text; a live take keeps its
+                  // stop button either way.
+                  idleHidden: value.text.trim().isNotEmpty,
+                ),
+              Semantics(
+                button: true,
+                label: 'File task',
+                child: GestureDetector(
+                  key: const Key('tasks-send'),
+                  onTap: canSend ? onSend : null,
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: canSend ? Pd.accent : Pd.hairline,
+                      shape: BoxShape.circle,
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x291C1712),
+                          blurRadius: 5,
+                          offset: Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: SvgPicture.asset(
+                      'assets/figma/send.svg',
+                      width: 20,
+                      height: 20,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
 class _TaskList extends StatelessWidget {
   const _TaskList({
     required this.tasks,
