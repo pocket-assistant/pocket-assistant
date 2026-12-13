@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
-          # The notes fall back to commits when there is no pre-release.
+          # Tags decide the commit range for the notes.
           fetch-depth: 0
 
       - uses: actions/setup-java@v4
@@ -146,27 +146,20 @@ jobs:
           "$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | \
             grep -q '96f38faa81f8d7f9e08f5a9df8e002e8c3e8929436a06e4c4545b98d16fc9be3'
 
-      - name: Aggregate pre-release notes
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Write notes
         run: |
           set -euo pipefail
-          # Every pre-release since the last stable, oldest first. This is the
-          # daily release's body; nothing else is written by hand.
-          gh api "repos/pocket-assistant/pocket-assistant/releases?per_page=100" \
-            > "$RUNNER_TEMP/releases.json"
-          last_stable=$(jq -r '[.[] | select(.prerelease == false)] | sort_by(.created_at) | last | .created_at // ""' "$RUNNER_TEMP/releases.json")
-          notes=$(jq -r --arg after "$last_stable" '
-            [.[] | select(.prerelease and (.created_at > $after))] | sort_by(.created_at)
-            | .[] | "### \(.tag_name)\n\n\(.body)\n"' "$RUNNER_TEMP/releases.json")
-          if [ -z "$notes" ]; then
-            range=$(git tag --list 'v*' --sort=-creatordate | grep -v -- '-pre+' | head -1 || true)
-            notes=$(git log --no-merges -40 --format='- %s (`%h`)' ${range:+"${range}..HEAD"})
-          fi
+          # Everything since the last stable: exactly what the day's pre-releases
+          # already carried. Concatenating their bodies would repeat every commit
+          # once per pre-release. The tag being released is skipped so a re-run
+          # keeps the same range.
+          last_stable=$(git tag --list 'v*' --sort=-creatordate | grep -v -- '-pre+' | grep -vx -- "${{ inputs.tag }}" | head -1 || true)
+          range="${last_stable:+${last_stable}..HEAD}"
           {
             echo "## ${{ inputs.tag }}"
             echo
-            echo "$notes"
+            git log --no-merges -100 --format='- %s (`%h`)' ${range}
+            echo
           } > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
 
