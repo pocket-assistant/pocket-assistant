@@ -9,6 +9,32 @@ import 'package:pocketassistant/runtime/runtime_layout.dart';
 
 /// A Nango that already has one GitHub connection.
 class _FakeApi implements NangoApi {
+  /// Every tool Nango lists for GitHub: 53, reads first in its alphabet, the writes
+  /// and the destructive tail after.
+  static const githubTools = [
+    // 13 get-, 12 list-, 3 search-: reads.
+    'get-repository', 'get-issue', 'get-pull-request', 'get-user', 'get-team',
+    'get-branch', 'get-commit', 'get-release', 'get-workflow', 'get-workflow-run',
+    'get-file-contents', 'get-label', 'get-milestone',
+    'list-issues', 'list-pull-requests', 'list-repositories', 'list-branches',
+    'list-commits', 'list-releases', 'list-workflows', 'list-workflow-runs',
+    'list-comments', 'list-labels', 'list-milestones', 'list-teams',
+    'search-code', 'search-issues', 'search-repositories',
+    // 13 writes, the ones a 25-tool cap dropped.
+    'create-issue', 'create-pull-request', 'create-branch', 'create-release',
+    'create-comment', 'create-repository',
+    'update-issue', 'update-pull-request', 'update-branch', 'update-file',
+    'add-labels', 'add-comment', 'post-comment',
+    // 6 unclassified, 6 destructive.
+    'fork-repository', 'merge-pull-request', 'close-issue', 'dismiss-review',
+    'request-reviewers', 'assign-issue',
+    'delete-branch', 'delete-file', 'delete-release', 'archive-repository',
+    'transfer-issue', 'revoke-access',
+  ];
+
+  /// What each session was pinned with, by connection id.
+  final Map<String, List<String>> pinnedByConnection = {};
+
   @override
   Future<void> validateKey() async {}
 
@@ -21,7 +47,7 @@ class _FakeApi implements NangoApi {
 
   @override
   Future<List<String>> integrationTools(String integrationKey, {int limit = 100}) async =>
-      integrationKey == 'github' ? ['list_issues', 'create_issue', 'list_prs'] : ['send_message'];
+      integrationKey == 'github' ? githubTools : ['send-message'];
 
   @override
   Future<String> connectionToken(String integration, String connectionId, {bool forceRefresh = false}) async =>
@@ -32,12 +58,14 @@ class _FakeApi implements NangoApi {
     required String integration,
     required String connectionId,
     List<String> pinnedTools = const [],
-  }) async =>
-      NangoAgentSession(
-        sessionToken: 'tok-$integration',
-        mcpUrl: 'https://api.nango.dev/session/$integration/mcp',
-        expiresAt: DateTime.now().add(const Duration(minutes: 10)),
-      );
+  }) async {
+    pinnedByConnection[connectionId] = pinnedTools;
+    return NangoAgentSession(
+      sessionToken: 'tok-$integration',
+      mcpUrl: 'https://api.nango.dev/session/$integration/mcp',
+      expiresAt: DateTime.now().add(const Duration(minutes: 10)),
+    );
+  }
 
   @override
   Future<List<NangoCatalogProvider>> catalog({String? search, int limit = 50, int page = 0}) async => const [];
@@ -121,6 +149,39 @@ void main() {
     expect(servers.keys, containsAll(['github', 'github-2', 'slack']));
     expect((servers['github'] as Map)['url'], startsWith('http://127.0.0.1:'));
     expect((servers['github'] as Map).containsKey('headers'), isFalse);
+  });
+
+
+  test('every tool is pinned: 53, writes and searches included', () async {
+    final api = _FakeApi();
+    final settings = ConnectorSettings(
+      dataDir: data,
+      secrets: _MemSecrets('nango-key'),
+      clientFactory: (baseUrl, apiKey) => api,
+    );
+    await settings.load();
+    final mcp = AgentMcp(
+      settings: settings,
+      layout: layout,
+      probe: (_, _) async => true,
+    );
+    addTearDown(mcp.dispose);
+    await mcp.write();
+
+    final pinned = api.pinnedByConnection['gh-1']!;
+    // A 25-tool cap pinned 13 get- and 12 list- names and nothing else.
+    expect(pinned, hasLength(53));
+    expect(pinned.toSet(), containsAll(_FakeApi.githubTools));
+    expect(pinned, contains('create-issue'));
+    expect(pinned, contains('search-code'));
+    // Ranking still orders the list: reads, writes, unknown, destructive.
+    expect(pinned.indexOf('search-code'), lessThan(pinned.indexOf('create-issue')));
+    expect(pinned.indexOf('create-issue'), lessThan(pinned.indexOf('fork-repository')));
+    expect(pinned.indexOf('fork-repository'), lessThan(pinned.indexOf('delete-file')));
+
+    final config = jsonDecode(File('${data.path}/rootfs/root/.pi/agent/mcp.json').readAsStringSync()) as Map;
+    final servers = config['mcpServers'] as Map;
+    expect((servers['github'] as Map)['description'], 'github: 53 tools via Nango');
   });
 
   test('two connections to one integration make two servers', () async {

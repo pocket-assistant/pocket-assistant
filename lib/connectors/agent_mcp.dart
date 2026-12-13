@@ -17,18 +17,12 @@ class AgentMcp {
   AgentMcp({
     required this.settings,
     required this.layout,
-    this.maxToolsPerIntegration = 25,
     Future<bool> Function(String url, String token)? probe,
   }) : _probe = probe ?? _reachable;
 
   final ConnectorSettings settings;
   final RuntimeLayout layout;
   final Future<bool> Function(String url, String token) _probe;
-
-  /// Pinned tools are in the model's context from the first token, so an integration
-  /// with 120 tools would crowd out the conversation. The cap picks the tools most
-  /// likely to answer a request, not the 25 that sort first.
-  final int maxToolsPerIntegration;
 
   /// The soonest expiry among the sessions written; null until a write happens.
   DateTime? _expiresAt;
@@ -98,7 +92,9 @@ class AgentMcp {
         final name = index == 1 ? integration : '$integration-$index';
         try {
           final tools = await client.integrationTools(integration);
-          final pinned = rankTools(tools, limit: maxToolsPerIntegration);
+          // Every tool is pinned. Codemode keeps the schemas out of context (the model
+          // finds them through searchTools), so a cap only made writes unreachable.
+          final pinned = rankTools(tools, limit: tools.length);
           final session = await client.createAgentSession(
             integration: integration,
             connectionId: connection.id,
@@ -213,14 +209,15 @@ class AgentMcp {
 }
 
 
-/// Scores a tool by what it is likely to be asked to do, because the alphabetical
-/// twenty-five of a 120-tool integration are mostly administrative: `actions_delete_`
-/// sorts before `issues_list_`.
+/// Scores a tool by what it is likely to be asked to do: an integration's
+/// administrative tail reads much like its useful head, and `actions_delete_` sorts
+/// before `issues_list_`.
 ///
 /// Reads score highest, writes next, unknown tools in the middle, and anything that
 /// destroys data last — an agent that cannot list issues is useless, and one that
-/// starts by deleting a repository is worse than useless.
-List<String> rankTools(List<String> tools, {int limit = 25}) {
+/// starts by deleting a repository is worse than useless. No limit by default: every
+/// tool is pinned, and ranking only decides the order they are listed in.
+List<String> rankTools(List<String> tools, {int? limit}) {
   const read = ['list', 'get', 'search', 'find', 'fetch', 'read', 'show', 'describe'];
   const write = ['create', 'update', 'add', 'comment', 'post', 'send', 'write', 'set', 'edit'];
   const destructive = [
@@ -249,5 +246,5 @@ List<String> rankTools(List<String> tools, {int limit = 25}) {
       final byScore = score(b).compareTo(score(a));
       return byScore != 0 ? byScore : a.compareTo(b);
     });
-  return ranked.take(limit).toList(growable: false);
+  return ranked.take(limit ?? ranked.length).toList(growable: false);
 }

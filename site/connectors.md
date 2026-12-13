@@ -106,10 +106,10 @@ expired.
 
 ### Tool ranking
 
-Nango lists every tool an integration exposes; a session pins a subset. The cap
-is 25 per integration (`AgentMcp.maxToolsPerIntegration`), because pinned tools
-are in the model's context from the first token and a 120-tool integration would
-crowd out the conversation. Alphabetical order is the wrong subset:
+Nango lists every tool an integration exposes; a session pins all of them. There
+is no cap: GitHub's 53 tools — reads, searches and writes — are all pinned, where
+a 25-tool cap pinned the 13 `get-*` and 12 `list-*` names and dropped
+`create-issue` and the rest. Order is still ranking, not alphabet:
 `actions_delete_` sorts before `issues_list_`.
 
 `rankTools()` in `lib/connectors/agent_mcp.dart` splits names on camel case and
@@ -124,9 +124,8 @@ punctuation and scores whole words:
 
 Words matter, not substrings: `reset_database` is destructive because of
 `reset`, not a write because it happens to contain `set`. Ties fall back to
-alphabetical order so the selection is stable between writes. The result is a
-guess, not a curated list; an integration with fewer than 25 tools pins all of
-them, destructive ones included.
+alphabetical order so the list is stable between writes. The result is a
+courtesy order, not a filter: every tool is pinned, destructive ones included.
 
 ### One server per integration
 
@@ -171,7 +170,7 @@ The file holds no credentials:
     "github": {
       "url": "http://127.0.0.1:41237/mcp",
       "exposure": "codemode",
-      "description": "github: 25 tools via Nango"
+      "description": "github: 53 tools via Nango"
     }
   }
 }
@@ -270,6 +269,11 @@ With codemode exposure, Pi lists the server in its system prompt's
 `tools.searchTools` to find a tool, `tools.describeTool` to read its schema,
 then calls the described tool from the same `tools` object. Pi owns the argument
 shape of those calls; the app only supplies the server.
+
+That is also why pinning the whole catalog is cheap: the context carries one
+server line, not 53 tool schemas. Pi paginates `tools/list`, and codemode loads a
+schema only when `describeTool` asks for it, so a large toolset costs a search
+result rather than a prompt.
 
 The model therefore may not see `mcp__*` tools as ordinary tools at all. That is
 why a missing connector usually looks like "the agent does not know about
