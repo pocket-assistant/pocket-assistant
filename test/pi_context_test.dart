@@ -57,6 +57,13 @@ void main() {
     expect(docs.existsSync(), isTrue);
     expect(docs.readAsStringSync(), contains('read_docs'));
 
+    final changelog = File(
+      '${data.path}/rootfs/root/.pi/agent/extensions/pocket-changelog.ts',
+    );
+    expect(changelog.existsSync(), isTrue);
+    expect(changelog.readAsStringSync(), contains('read_changelog'));
+    expect(changelog.readAsStringSync(), contains('changelog.md'));
+
     final tasks = File('${data.path}/rootfs/root/.pi/agent/extensions/pocket-tasks.ts');
     expect(tasks.existsSync(), isTrue);
     expect(tasks.readAsStringSync(), contains('create_task'));

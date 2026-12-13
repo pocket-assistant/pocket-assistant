@@ -41,7 +41,7 @@ void main() {
     expect(index, isNonNegative);
     expect(
       args[index + 1].split(','),
-      containsAll(['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls', 'codemode', 'render_home', 'read_day', 'preview_home', 'read_docs']),
+      containsAll(['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls', 'codemode', 'render_home', 'read_day', 'preview_home', 'read_docs', 'read_changelog']),
     );
     final proactive = buildPiArgs(settings, sessionId: 'pocket-proactive');
     expect(proactive[proactive.indexOf('--session-id') + 1], 'pocket-proactive');
@@ -58,7 +58,7 @@ void main() {
     expect(tools, isNot(contains('bash')));
     expect(tools, isNot(contains('edit')));
     expect(tools, isNot(contains('write')));
-    expect(tools, containsAll(['read', 'grep', 'find', 'ls', 'codemode', 'render_home', 'read_docs', 'post_to_chat']));
+    expect(tools, containsAll(['read', 'grep', 'find', 'ls', 'codemode', 'render_home', 'read_docs', 'read_changelog', 'post_to_chat']));
   });
 
   test('a task can narrow the read-only tools but never escape them', () {

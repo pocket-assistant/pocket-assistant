@@ -31,6 +31,8 @@ class PiContextWriter {
       File('${_agentDir.path}/extensions/pocket-preview.ts');
   File get _docsExtensionFile =>
       File('${_agentDir.path}/extensions/pocket-docs.ts');
+  File get _changelogExtensionFile =>
+      File('${_agentDir.path}/extensions/pocket-changelog.ts');
   File get _devtoolsExtensionFile =>
       File('${_agentDir.path}/extensions/pocket-devtools.ts');
   File get _postExtensionFile =>
@@ -47,6 +49,7 @@ class PiContextWriter {
       _writeDayExtension();
       _writePreviewExtension();
       _writeDocsExtension();
+      _writeChangelogExtension();
       _writePostExtension();
       _writeTasksExtension();
       _writeReportExtension();
@@ -100,6 +103,13 @@ class PiContextWriter {
   void _writeDocsExtension() {
     _docsExtensionFile.parent.createSync(recursive: true);
     _docsExtensionFile.writeAsStringSync(docsExtensionSource);
+  }
+
+  /// The app fetches the release history and filters it for this build; the
+  /// guest only reads the Markdown.
+  void _writeChangelogExtension() {
+    _changelogExtensionFile.parent.createSync(recursive: true);
+    _changelogExtensionFile.writeAsStringSync(changelogExtensionSource);
   }
 
   /// Present only while Developer Tools is enabled. The extension reads a
@@ -329,6 +339,134 @@ export default function (pi: ExtensionAPI) {
   });
 }''';
 
+/// A Pi extension that reads the release notes the app cached for this build.
+/// The app fetches, filters by the installed channel and version, and writes
+/// the Markdown; the guest only reads it by section.
+const changelogExtensionSource =
+    r'''import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { existsSync, readFileSync } from "node:fs";
+
+const file = "/workspace/.pocket/changelog.md";
+const maxChars = 120000;
+
+function headings(lines: string[]): { index: number; text: string }[] {
+  const result: { index: number; text: string }[] = [];
+  let code = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith("```")) {
+      code = !code;
+      continue;
+    }
+    if (code) continue;
+    const match = /^## (.*)$/.exec(line);
+    if (match) result.push({ index: i, text: match[1] });
+  }
+  return result;
+}
+
+function list(lines: string[]): string {
+  const found = headings(lines);
+  if (found.length === 0) return "No release entries yet.";
+  return found.map((heading) => "• " + heading.text).join("\n");
+}
+
+export default function (pi: ExtensionAPI) {
+  pi.registerTool({
+    name: "read_changelog",
+    label: "Read changelog",
+    description:
+      "Read the cached release notes for this installed build: stable notes on a stable build, the full stable notes plus the pre-release chain on a pre-release build. Omit versions for the list, pass a count for the newest N, or 'all'.",
+    promptGuidelines: [
+      "Use read_changelog when the user asks what changed in this version, what the last release added, or whether a feature exists yet.",
+      "It reflects the installed channel and build; do not describe notes it does not contain, and do not invent a version.",
+      "Prefer the list first, then read only the entries you need."
+    ],
+    parameters: Type.Object({
+      versions: Type.Optional(
+        Type.Union([Type.Number(), Type.String()], {
+          description:
+            "How many of the newest entries to read, or 'all'. Omit for the section list."
+        })
+      )
+    }),
+    async execute(_toolCallId, params) {
+      if (!existsSync(file)) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: "No release history yet; it refreshes when the app checks for updates."
+            }
+          ],
+          details: {}
+        };
+      }
+      const text = readFileSync(file, "utf8").slice(0, maxChars);
+      const lines = text.split("\n");
+      const found = headings(lines);
+      const requested = params.versions;
+
+      if (
+        requested === undefined ||
+        requested === null ||
+        (typeof requested === "string" && requested.trim().toLowerCase() === "list")
+      ) {
+        return {
+          content: [
+            {
+              type: "text",
+              text:
+                "Release notes for this build:\n" +
+                list(lines) +
+                "\n\nCall read_changelog with a count for the newest entries, or 'all'."
+            }
+          ],
+          details: {}
+        };
+      }
+      if (typeof requested === "string" && requested.trim().toLowerCase() === "all") {
+        return { content: [{ type: "text", text: text.slice(0, maxChars) }], details: {} };
+      }
+
+      const wanted =
+        typeof requested === "number"
+          ? Math.floor(requested)
+          : parseInt(String(requested), 10);
+      if (!Number.isFinite(wanted) || wanted < 1) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: "Release notes for this build:\n" + list(lines) + "\n\nPass a positive count, or 'all'."
+            }
+          ],
+          details: {}
+        };
+      }
+
+      const chosen = found.slice(0, wanted);
+      if (chosen.length === 0) {
+        return { content: [{ type: "text", text }], details: {} };
+      }
+      const preamble = lines.slice(0, found[0].index).join("\n").trim();
+      const blocks = chosen.map((heading, i) => {
+        const end = i + 1 < found.length ? found[i + 1].index : lines.length;
+        return lines.slice(heading.index, end).join("\n").trim();
+      });
+      return {
+        content: [
+          {
+            type: "text",
+            text: [preamble, ...blocks].filter(Boolean).join("\n\n").slice(0, maxChars)
+          }
+        ],
+        details: {}
+      };
+    }
+  });
+}''';
 /// A Pi extension that lets a proactive run post one message to Chat. It
 /// appends to a file the app drains; the app owns the transcript.
 const chatPostExtensionSource = r'''
@@ -475,7 +613,7 @@ export default function (pi: ExtensionAPI) {
       tools: Type.Optional(
         Type.Array(Type.String(), {
           description:
-            "A subset of: read, grep, find, ls, codemode, read_day, preview_home, read_docs, post_to_chat. Writes are refused."
+            "A subset of: read, grep, find, ls, codemode, read_day, preview_home, read_docs, read_changelog, post_to_chat. Writes are refused."
         })
       ),
       skills: Type.Optional(Type.Array(Type.String(), { description: "Skill ids the task relies on." })),

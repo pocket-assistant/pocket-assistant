@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../app_version.dart';
 import '../audit/call_audit.dart';
 import '../memory/memory_store.dart';
 import '../runtime/credential_proxy.dart';
@@ -17,6 +18,7 @@ import '../skills/skill_store.dart';
 import '../runtime/proot_runtime.dart';
 import '../runtime/runtime_installer.dart';
 import '../runtime/runtime_layout.dart';
+import '../update/release_history.dart';
 import '../connectors/connector_settings.dart';
 import '../settings/app_settings.dart';
 import 'agent_harness.dart';
@@ -112,6 +114,7 @@ List<String> buildPiArgs(
     'read_day',
     'preview_home',
     'read_docs',
+    'read_changelog',
     'post_to_chat',
   };
   final requested = onlyTools
@@ -134,6 +137,7 @@ List<String> buildPiArgs(
           'read_day',
           'preview_home',
           'read_docs',
+          'read_changelog',
           'create_task',
           'start_task',
           'check_tasks',
@@ -224,6 +228,13 @@ Future<HarnessChoice> buildHarness(
       await docsFile.writeAsString(docs);
     } catch (e) {
       debugPrint('docs: could not copy handbook: $e');
+    }
+    // The agent answers "what changed" from the cached release history. A
+    // timeout or an empty cache leaves the stub, never a blocked turn.
+    try {
+      await ensureChangelog(layout.dataDir, installedVersion: appVersion);
+    } catch (e) {
+      debugPrint('changelog: could not write history: $e');
     }
 
     // The git/gh proxy must be listening before Pi starts: the generated

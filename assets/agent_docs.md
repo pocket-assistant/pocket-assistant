@@ -77,7 +77,8 @@ same content is hosted at
 - `/workspace/.pocket/` holds the app's agent files:
   `home.json` (A2UI board), `day.json` (calendar/weather snapshot),
   `home.png` (rendered Home), `memory-inbox.jsonl`, `report-inbox.jsonl`
-  (bug drafts the app files), and the docs copy.
+  (bug drafts the app files), the docs copy and `changelog.md` (release notes
+  for this build).
 - Chat and proactive runs share the `pocket` session. A proactive run is
   read-only and cannot write the transcript unless it calls `post_to_chat`; a
   task subagent gets its own `task-<id>` session.
@@ -92,6 +93,7 @@ same content is hosted at
 | `read_day` | Read the app's day snapshot: local time, next 24h calendar, weather. |
 | `preview_home` | Return the rendered Home screenshot. |
 | `read_docs` | Read this handbook (sections by topic, or `all`). |
+| `read_changelog` | What changed in previous releases, filtered for the installed build and channel. Omit `versions` for the list, pass a count or `all`. |
 | `create_task`, `start_task`, `check_tasks` | File read-only work for a subagent, start it now, and read the results. A task runs on the Task model from Settings unless `create_task` passes a model. |
 | `post_to_chat` | One short message to Chat from a proactive or task run; nothing posts otherwise. |
 | `device_info`, `device_logcat`, `device_dumpsys`, `device_screenshot`, `device_packages`, `device_activity` | The phone's shell through Developer Tools, when it is on. Read-only here; writes belong to the LA agent. |
@@ -1910,6 +1912,35 @@ must match the tag minus the `v`: a release tagged `v0.9.1` needs
 
 A failed marker write means the notes appear again next launch. That is the safe
 failure: showing release notes twice is better than losing them.
+
+### What the agent reads: the changelog cache
+
+The dialog shows one release's notes once. The agent asks a different question —
+"what changed recently" — so `lib/update/release_history.dart` keeps a separate
+copy for `read_changelog` under its own names: `release-history.json` in the app
+support directory and `workspace/.pocket/changelog.md` in the guest.
+
+`fetchReleaseHistory()` reads
+`GET /repos/pocket-assistant/pocket-assistant/releases?per_page=30`, keeps only
+tags shaped like `v<x.y.z>` or `v<x.y.z>-pre+<n>` (so `runtime-*` payload
+releases and evidence tags are ignored), drops drafts, and sorts newest first by
+`published_at`. The list is reused for six hours and a failed refresh falls back
+to the stale copy, or to a short stub when there is none.
+
+`buildChangelogMarkdown` then filters by the installed build:
+
+| Installed | Notes included |
+|---|---|
+| `0.11.3` (stable) | Stable notes only, newest first, down to `v0.11.3` inclusive. |
+| `0.11.3-pre+24` | Every stable note (the full release context), then pre-release notes down to `v0.11.3-pre+24`. Later pre-releases are excluded. |
+
+The installed tag is matched exactly. When it is not among the 30 fetched
+releases, every fetched note of that category is included and the header says
+so. Stable entries stay in a pre-release build even when they were published
+after it: they are the full release notes, not a newer build the user has.
+Each entry is a `## <version> — <date> — stable|pre-release` section, bodies are
+capped at 20 KB and the file at 120 KB, and `read_changelog` lists the
+sections, returns the newest N, or returns `all`.
 
 ## Building a release locally
 
