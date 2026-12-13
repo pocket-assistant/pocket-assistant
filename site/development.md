@@ -581,7 +581,7 @@ Nango catalog → connection → AgentMcp session → mcp.json → Pi (codemode)
    catalog, integration tools, connection tokens, agent sessions and connect
    sessions.
 2. `AgentMcp` in `lib/connectors/agent_mcp.dart` mints one session per
-   connection, ranks and pins at most 25 tools, probes the URL, starts an
+   connection, ranks and pins every tool, probes the URL, starts an
    `McpProxy`, and writes `mcp.json`. A server that fails the probe is omitted
    rather than written and failing at turn time.
 3. The guest entry is `exposure: codemode`, because `codemode.mode` is

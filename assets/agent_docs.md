@@ -329,13 +329,22 @@ native library directory), `PROOT_TMP_DIR`, `HOME=/root` and a guest
 
 The runtime is not in the repository: `jniLibs/` and `assets/runtime/` are
 gitignored, and CI fetches and bundles them before building. `jniLibs` ships in
-the APK; everything else ships as `runtime.tar.gz` on the `runtime-<hash>`
-release, and the APK carries only `assets/runtime.json` that points at it. On a
-device, installation is a deliberate action, not something that happens at
-launch — a one-time download, copy and extraction.
+the APK; everything else ships as `runtime-v<tag>.tar.gz` inside the app release
+that first needs it, and the APK carries only `assets/runtime.json` that points
+at it. On a device, installation is a deliberate action, not something that
+happens at launch — a download, copy and extraction.
 
-**Settings › About › Runtime** shows `installed` or `not installed`; tapping it
-runs the install and then smoke-tests Pi.
+The installer keeps the manifest it used as `<data>/runtime-installed.json`.
+Settings compares its `pins` with the manifest the running APK ships: a
+different value — including an install made before that record existed — shows
+**update available**, and the same Install tap replaces the rootfs and Pi. That
+is how a new payload (a new Voice model, a patched proot) reaches phones that
+already installed the runtime. The download is skipped when the verified
+archive is still in app storage, and a build that bundles `assets/runtime`
+never reports an update.
+
+**Settings › About › Runtime** shows `installed`, `update available` or
+`not installed`; tapping it runs the install and then smoke-tests Pi.
 
 `RuntimeInstaller.install()`:
 
@@ -345,6 +354,8 @@ runs the install and then smoke-tests Pi.
    `assets/runtime`; otherwise download the archive in `assets/runtime.json`,
    checking its size and SHA-256 (a mismatch deletes it). The verified archive is
    kept as `<data>/runtime-<sha>.tar.gz`, so a reinstall does not download again.
+   A bundle that ships different pins than the installed one skips the early
+   return and installs the new payload.
 3. Extract the rootfs with the platform `tar -xzf` into `<data>/rootfs`. A Dart tar
    reader would have to reproduce symlinks, device nodes and ownership; getting
    that subtly wrong produces a runtime that starts and then fails somewhere
@@ -355,6 +366,9 @@ runs the install and then smoke-tests Pi.
 6. Re-check `layout.isReady` and throw naming whatever is still missing.
 7. Run `ProotRuntime.smokeTest`: `proot … pi --version`, 45-second timeout,
    throwing with the command's own stderr on failure.
+8. Record the manifest the payload came from in `<data>/runtime-installed.json`
+   (deleted when the payload came out of the APK's own assets), so the next app
+   update can tell whether it ships a newer one.
 
 The smoke test is the difference between "installed" and "installed and starts".
 File existence cannot catch a bad SONAME, a loader at the wrong path, or an ELF
@@ -1350,10 +1364,10 @@ expired.
 
 ### Tool ranking
 
-Nango lists every tool an integration exposes; a session pins a subset. The cap
-is 25 per integration (`AgentMcp.maxToolsPerIntegration`), because pinned tools
-are in the model's context from the first token and a 120-tool integration would
-crowd out the conversation. Alphabetical order is the wrong subset:
+Nango lists every tool an integration exposes; a session pins all of them. There
+is no cap: GitHub's 53 tools — reads, searches and writes — are all pinned, where
+a 25-tool cap pinned the 13 `get-*` and 12 `list-*` names and dropped
+`create-issue` and the rest. Order is still ranking, not alphabet:
 `actions_delete_` sorts before `issues_list_`.
 
 `rankTools()` in `lib/connectors/agent_mcp.dart` splits names on camel case and
@@ -1368,9 +1382,8 @@ punctuation and scores whole words:
 
 Words matter, not substrings: `reset_database` is destructive because of
 `reset`, not a write because it happens to contain `set`. Ties fall back to
-alphabetical order so the selection is stable between writes. The result is a
-guess, not a curated list; an integration with fewer than 25 tools pins all of
-them, destructive ones included.
+alphabetical order so the list is stable between writes. The result is a
+courtesy order, not a filter: every tool is pinned, destructive ones included.
 
 ### One server per integration
 
@@ -1415,7 +1428,7 @@ The file holds no credentials:
     "github": {
       "url": "http://127.0.0.1:41237/mcp",
       "exposure": "codemode",
-      "description": "github: 25 tools via Nango"
+      "description": "github: 53 tools via Nango"
     }
   }
 }
@@ -1514,6 +1527,11 @@ With codemode exposure, Pi lists the server in its system prompt's
 `tools.searchTools` to find a tool, `tools.describeTool` to read its schema,
 then calls the described tool from the same `tools` object. Pi owns the argument
 shape of those calls; the app only supplies the server.
+
+That is also why pinning the whole catalog is cheap: the context carries one
+server line, not 53 tool schemas. Pi paginates `tools/list`, and codemode loads a
+schema only when `describeTool` asks for it, so a large toolset costs a search
+result rather than a prompt.
 
 The model therefore may not see `mcp__*` tools as ordinary tools at all. That is
 why a missing connector usually looks like "the agent does not know about
@@ -2167,17 +2185,27 @@ packages from the termux index, checks every checksum it has, retargets proot's
 `DT_NEEDED`, rewrites its RUNPATH, and verifies the 16 KB `PT_LOAD` alignment.
 `bundle_runtime.sh` moves the result into the two Android destinations, then
 calls `tool/verify_runtime.sh` on the shipped jniLibs. Release builds then run
-`runtime_archive.sh`, which packs `assets/runtime` into `dist/runtime.tar.gz`,
-publishes it once as the `runtime-<hash>` release, writes `assets/runtime.json`
-for the app, and deletes the bundled directory before `flutter build apk` runs.
-A local build keeps `assets/runtime` and installs from it without a download.
+`runtime_archive.sh` with `RELEASE_TAG`, which packs `assets/runtime` into
+`dist/runtime-v<tag>.tar.gz`, writes the `runtime.json` sidecar (`url`,
+`sha256`, `size`, `pins`) that the APK ships as `assets/runtime.json`, and
+deletes the bundled directory before `flutter build apk` runs.
+
+The payload is identified by the first 12 characters of `sha256(pins.json)`,
+not by the tar's own hash, because gzip output is not byte-reproducible. The first release with those pins
+owns the tar; every later release with the same pins copies that release's
+sidecar and uploads nothing, so `assets/runtime.json` always points at the
+release that has the payload. A stable reuses only a stable owner; a
+pre-release prefers one and otherwise falls back to the newest pre-release that
+has it. A local build keeps `assets/runtime` and installs from it without a
+download.
 
 | Script | Job |
 |---|---|
 | `tool/fetch_runtime.sh /tmp/rt` | Download, checksum, patch and assemble into a scratch directory |
 | `tool/bundle_runtime.sh /tmp/rt` | Copy into `jniLibs` and `assets/runtime`; rewrite symlinks and materialise hard links; call verify |
 | `tool/verify_runtime.sh` | Check the bundled ELFs: AArch64, every `DT_NEEDED` resolvable, 16 KB `PT_LOAD` minimum |
-| `tool/runtime_archive.sh` | Pack `assets/runtime` into `dist/runtime.tar.gz` + manifest, publish `runtime-<hash>`, leave only `assets/runtime.json` |
+| `tool/runtime_archive.sh` | Pack `assets/runtime` into `dist/runtime-v<tag>.tar.gz` + `runtime.json`, reuse an older owner when the pins match, leave only `assets/runtime.json` |
+| `tool/runtime_archive_test.sh` | Dry-run the owner walk against a local fake release host |
 
 Prerequisites for the fetch step:
 
@@ -2598,7 +2626,7 @@ Nango catalog → connection → AgentMcp session → mcp.json → Pi (codemode)
    catalog, integration tools, connection tokens, agent sessions and connect
    sessions.
 2. `AgentMcp` in `lib/connectors/agent_mcp.dart` mints one session per
-   connection, ranks and pins at most 25 tools, probes the URL, starts an
+   connection, ranks and pins every tool, probes the URL, starts an
    `McpProxy`, and writes `mcp.json`. A server that fails the probe is omitted
    rather than written and failing at turn time.
 3. The guest entry is `exposure: codemode`, because `codemode.mode` is
@@ -2774,11 +2802,23 @@ assets/runtime/pi
 
 If the APK is missing them, the bundle step did not run or ran against the wrong
 directory. A *release* APK has the four jniLibs and `assets/runtime.json` only:
-the payload is downloaded from its `runtime-<hash>` release on first install, so
-"not installed" there means the download or its checksum failed, and Settings
-shows which. For a local build, present but still not installed means the
-extraction did not produce a complete rootfs; reinstall from Settings and read
-the installer's error.
+the payload is downloaded from the app release its manifest names
+(`runtime-v<tag>.tar.gz` in that release, or an older one whose pins match) on
+first install, so "not installed" there means the download or its checksum
+failed, and Settings shows which. For a local build, present but still not
+installed means the extraction did not produce a complete rootfs; reinstall from
+Settings and read the installer's error.
+
+### The Runtime row says "update available"
+
+That is not a failure. The APK ships a `runtime.json` whose `pins` differ from
+the manifest recorded when the runtime was installed
+(`<data>/runtime-installed.json`), which happens after an app update that
+brought a new payload, and once after updating from a build that predates that
+record. Tapping the row re-downloads the tar once (about 150 MB after
+extraction), replaces the rootfs and Pi, and keeps sessions, memory and
+settings: they live in `workspace` and app storage, outside the rootfs. The row
+returns to **installed** when the recorded pins match the APK's manifest.
 
 `tool/verify_runtime.sh` checks the shipped ELFs themselves:
 
@@ -2944,7 +2984,7 @@ Useful facts when reading the file:
   is held by `McpProxy`, never written there.
 - A server name is the integration, with `-2`, `-3` for a second or third
   connection to the same integration.
-- At most 25 tools per integration are pinned, ranked reads → writes → unknown →
+- Every tool in an integration is pinned, ranked reads → writes → unknown →
   destructive.
 
 If the model simply does not search, ask it to use codemode and `searchTools`;

@@ -253,7 +253,7 @@ Useful facts when reading the file:
   is held by `McpProxy`, never written there.
 - A server name is the integration, with `-2`, `-3` for a second or third
   connection to the same integration.
-- At most 25 tools per integration are pinned, ranked reads → writes → unknown →
+- Every tool in an integration is pinned, ranked reads → writes → unknown →
   destructive.
 
 If the model simply does not search, ask it to use codemode and `searchTools`;

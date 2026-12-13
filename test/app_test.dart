@@ -93,10 +93,14 @@ void main() {
     await tester.tap(find.text('Chat'));
     await tester.pumpAndSettle();
     // The harness resolves off a real directory lookup, which the test's fake
-    // clock cannot drive; let it finish before the composer exists.
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 100)),
-    );
+    // clock cannot drive. Wait for the composer instead of assuming one tick;
+    // a loaded suite can take longer than 100 ms.
+    for (var i = 0; i < 40 && find.byType(TextField).evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+    }
     await tester.pumpAndSettle();
 
     await tester.tap(find.byType(TextField));

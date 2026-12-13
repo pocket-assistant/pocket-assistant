@@ -29,7 +29,7 @@ Elsewhere: install Flutter 3.47.2 stable and SDK platform 37. The SDK package is
 - `bash tool/build_agent_docs.sh` after editing `site/` — regenerates the bundled handbook in `assets/agent_docs.md`.
 
 ## The runtime payload is the trap
-`android/app/src/main/jniLibs/` and `android/app/src/main/assets/runtime/` are gitignored (~150 MB). A plain `flutter build apk` produces an installable app that launches, but Chat silently uses `FakeHarness` ("runtime not installed"). Release builds ship only `assets/runtime.json` and download the payload from its `runtime-<hash>` release on first install (`tool/runtime_archive.sh` publishes it); a local build that still has `assets/runtime/` installs from the APK and never downloads. To build a functional local APK:
+`android/app/src/main/jniLibs/` and `android/app/src/main/assets/runtime/` are gitignored (~150 MB). A plain `flutter build apk` produces an installable app that launches, but Chat silently uses `FakeHarness` ("runtime not installed"). Release builds ship only `assets/runtime.json` and download the payload from the app release that first carried that runtime (`runtime-v<tag>.tar.gz` beside a `runtime.json` sidecar, written by `tool/runtime_archive.sh`); later releases reuse that asset, and a pins change makes the next release the owner and offers an update. A local build that still has `assets/runtime/` installs from the APK and never downloads. To build a functional local APK:
 
 ```sh
 bash ./tool/fetch_runtime.sh /tmp/rt
