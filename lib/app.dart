@@ -70,6 +70,7 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
     if (state == AppLifecycleState.resumed) {
       _updater?.check();
       unawaited(_devtools?.ensureConnected() ?? Future<void>.value());
+      unawaited(_devtools?.connectShizuku() ?? Future<void>.value());
     }
   }
 

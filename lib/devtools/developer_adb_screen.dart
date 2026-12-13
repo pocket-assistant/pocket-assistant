@@ -215,8 +215,17 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
                         FilledButton.tonal(
                           onPressed: devtools.shizukuReady
                               ? null
-                              : () => devtools.requestShizuku(),
-                          child: const Text('Grant Shizuku'),
+                              : () => switch (devtools.shizukuStatus) {
+                                  'stopped' || 'not installed' =>
+                                    devtools.openShizuku(),
+                                  _ => devtools.requestShizuku(),
+                                },
+                          child: Text(switch (devtools.shizukuStatus) {
+                            'stopped' => 'Open Shizuku',
+                            'not installed' => 'Install Shizuku',
+                            'permission needed' => 'Grant Shizuku',
+                            _ => 'Connect',
+                          }),
                         ),
                       ],
                     ),

@@ -95,6 +95,9 @@ class DevToolsController extends ChangeNotifier {
     await settings.ensureRemoteToken();
     if (settings.enabled) {
       await _startServer();
+      // No adb: a running Shizuku is asked for its grant as soon as the app
+      // starts, so the tools are live before the agent needs them.
+      await connectShizuku();
       unawaited(ensureConnected());
     }
     if (settings.share) unawaited(_queued(_applyShare));
@@ -111,7 +114,10 @@ class DevToolsController extends ChangeNotifier {
     if (_disposed) return;
     // Start the server before the revision bump restarts Pi: the extension must
     // not load without a config file to call.
-    if (value) await _startServer();
+    if (value) {
+      await _startServer();
+      await connectShizuku();
+    }
     await settings.setEnabled(value);
     if (!value) {
       status = 'Off';
@@ -243,6 +249,21 @@ class DevToolsController extends ChangeNotifier {
     await server?.stop();
     shizukuReady = false;
     shizukuStatus = 'unknown';
+  }
+
+  /// Connects to a running Shizuku and asks for the grant. Called on launch,
+  /// on resume and when Developer Tools is switched on. Shizuku itself still
+  /// starts outside the app: one tap in the manager, or adb/root once per boot.
+  Future<void> connectShizuku() async {
+    await refreshShizuku();
+    if (_disposed || shizukuReady) return;
+    if (shizukuStatus == 'permission needed') await requestShizuku();
+  }
+
+  /// Opens the Shizuku app, or its store page when it is not installed.
+  Future<void> openShizuku() async {
+    await ShizukuExecutor().openManager();
+    await refreshShizuku();
   }
 
   /// Reads the bridge's own state; the Developer screen calls this on a timer.

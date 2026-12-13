@@ -57,6 +57,15 @@ class ShizukuExecutor implements DeviceExecutor {
     }
   }
 
+  /// Opens the Shizuku manager, or its store page when it is missing.
+  Future<bool> openManager() async {
+    try {
+      return await _channel.invokeMethod<bool>('open') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<Map<String, Object?>> status() async {
     try {
       return await _channel.invokeMapMethod<String, Object?>('status') ??

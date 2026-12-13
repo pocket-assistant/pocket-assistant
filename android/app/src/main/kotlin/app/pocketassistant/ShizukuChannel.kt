@@ -1,7 +1,9 @@
 package app.pocketassistant
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import io.flutter.plugin.common.BinaryMessenger
@@ -22,6 +24,7 @@ class ShizukuChannel(private val context: Context) {
             when (call.method) {
                 "status" -> result.success(status())
                 "request" -> request(result)
+                "open" -> openManager(result)
                 "exec" -> exec(call.argument<String>("command") ?: "", call.argument<Int>("timeoutMs"), result)
                 else -> result.notImplemented()
             }
@@ -72,7 +75,27 @@ class ShizukuChannel(private val context: Context) {
         )
     }
 
-    private fun request(result: MethodChannel.Result) {
+    /// Shizuku cannot be started by another app; the best the app can do is put
+  /// the user in front of its Start button.
+  private fun openManager(result: MethodChannel.Result) {
+    val intent = if (isInstalled()) {
+      context.packageManager.getLaunchIntentForPackage(SHIZUKU_PACKAGE)
+    } else {
+      Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$SHIZUKU_PACKAGE"))
+    }
+    if (intent == null) {
+      result.success(false)
+      return
+    }
+    try {
+      context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      result.success(true)
+    } catch (e: Throwable) {
+      result.success(false)
+    }
+  }
+
+  private fun request(result: MethodChannel.Result) {
         if (!running()) {
             result.success(unavailable("Shizuku is not running"))
             return
