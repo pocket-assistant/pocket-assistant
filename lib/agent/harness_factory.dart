@@ -118,8 +118,8 @@ List<String> buildPiArgs(
       .toList(growable: false);
   final base = readOnly
       ? (requested == null || requested.isEmpty
-          ? readOnlyNames.toList(growable: false)
-          : requested)
+            ? readOnlyNames.toList(growable: false)
+            : requested)
       : const [
           'read',
           'bash',
@@ -136,6 +136,7 @@ List<String> buildPiArgs(
           'create_task',
           'start_task',
           'check_tasks',
+          'report_bug',
         ];
   final tools = base.join(',');
   // A task subagent adds only the two tools it needs to report back.

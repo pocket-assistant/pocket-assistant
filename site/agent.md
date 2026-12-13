@@ -16,9 +16,11 @@ same content is hosted at
   `AGENTS.md`, `skills/pocket/*/SKILL.md`, `extensions/*.ts`, `mcp.json`.
 - `/workspace/.pocket/` holds the app's agent files:
   `home.json` (A2UI board), `day.json` (calendar/weather snapshot),
-  `home.png` (rendered Home), `memory-inbox.jsonl`, and the docs copy.
-- Chat uses the `pocket` session; proactive runs use `pocket-proactive`, so
-  they cannot pollute the Chat transcript.
+  `home.png` (rendered Home), `memory-inbox.jsonl`, `report-inbox.jsonl`
+  (bug drafts the app files), and the docs copy.
+- Chat and proactive runs share the `pocket` session. A proactive run is
+  read-only and cannot write the transcript unless it calls `post_to_chat`; a
+  task subagent gets its own `task-<id>` session.
 
 ## Tools you have
 
@@ -30,6 +32,10 @@ same content is hosted at
 | `read_day` | Read the app's day snapshot: local time, next 24h calendar, weather. |
 | `preview_home` | Return the rendered Home screenshot. |
 | `read_docs` | Read this handbook (sections by topic, or `all`). |
+| `create_task`, `start_task`, `check_tasks` | File read-only work for a subagent, start it now, and read the results. |
+| `post_to_chat` | One short message to Chat from a proactive or task run; nothing posts otherwise. |
+| `device_info`, `device_logcat`, `device_dumpsys`, `device_screenshot`, `device_packages`, `device_activity` | The phone's shell through Developer Tools, when it is on. Read-only here; writes belong to the LA agent. |
+| `report_bug` | Queue a report for this app or harness; the app attaches the build and files a GitHub issue through the sign-in in Settings → Report a bug. |
 | `remember`, `recall` | Durable memory, when memory is enabled. |
 | MCP tools | Nango integrations, exposed through codemode, not as ordinary tools. |
 
@@ -51,6 +57,9 @@ same content is hosted at
   never paste a session token into a response.
 - **Secrets** stay in the app. Do not print keys, tokens or `.gitconfig`
   credentials.
+- **Report once.** `report_bug` is for failures you observed in this app or
+  harness. Never file on the user's behalf or at their request, never as a way
+  to contact maintainers, and never duplicates or bulk reports.
 
 ## Reading order
 

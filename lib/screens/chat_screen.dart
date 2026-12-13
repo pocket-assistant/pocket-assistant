@@ -19,6 +19,7 @@ import '../connectors/connector_settings.dart';
 import '../devtools/devtools_controller.dart';
 import '../memory/memory_store.dart';
 import '../proactive/day_context.dart';
+import '../report/report_queue.dart';
 import '../proactive/proactive_store.dart';
 import '../settings/app_settings.dart';
 import '../skills/skill_store.dart';
@@ -520,10 +521,29 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       // the next turn restarts Pi so it is in the regenerated AGENTS.md.
       final memory = widget.memory;
       if (memory != null) unawaited(memory.drainInbox());
+      unawaited(_drainReports());
       if (_mcpDirty) unawaited(_syncMcp());
       widget.onTurnEnded?.call();
       if (mounted) setState(() => _busySince = null);
     }
+  }
+
+  /// Files anything the agent queued with report_bug, then says what happened.
+  Future<void> _drainReports() async {
+    final drain = await drainReportQueue(widget.settings.dataDir);
+    if (!mounted) return;
+    final filed = drain.filed;
+    final message = filed.isNotEmpty
+        ? (filed.length == 1
+            ? 'Bug report filed as #${filed.single}.'
+            : '${filed.length} bug reports filed.')
+        : drain.pending > 0
+            ? 'Bug report saved; it files once GitHub is reachable and signed in.'
+            : null;
+    if (message == null) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(message)),
+    );
   }
 
   @override

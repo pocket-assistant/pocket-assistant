@@ -37,6 +37,8 @@ class PiContextWriter {
       File('${_agentDir.path}/extensions/pocket-post.ts');
   File get _tasksExtensionFile =>
       File('${_agentDir.path}/extensions/pocket-tasks.ts');
+  File get _reportExtensionFile =>
+      File('${_agentDir.path}/extensions/pocket-report.ts');
 
   void write({MemoryStore? memory, SkillStore? skills, bool devtools = false}) {
     try {
@@ -47,6 +49,7 @@ class PiContextWriter {
       _writeDocsExtension();
       _writePostExtension();
       _writeTasksExtension();
+      _writeReportExtension();
       _writeDevTools(devtools);
       if (memory != null && skills != null) {
         _writeMemory(memory);
@@ -82,6 +85,11 @@ class PiContextWriter {
   void _writeTasksExtension() {
     _tasksExtensionFile.parent.createSync(recursive: true);
     _tasksExtensionFile.writeAsStringSync(tasksExtensionSource);
+  }
+
+  void _writeReportExtension() {
+    _reportExtensionFile.parent.createSync(recursive: true);
+    _reportExtensionFile.writeAsStringSync(reportExtensionSource);
   }
 
   void _writePreviewExtension() {
@@ -355,6 +363,67 @@ export default function (pi: ExtensionAPI) {
   });
 }
 ''';
+
+/// A Pi extension that queues a bug report about the app or harness. The app
+/// owns the GitHub token and files the draft after the turn; the guest only
+/// learns whether a sign-in exists.
+const reportExtensionSource = r'''
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { appendFileSync, mkdirSync } from "node:fs";
+
+const dir = "/workspace/.pocket";
+const inbox = dir + "/report-inbox.jsonl";
+
+export default function (pi: ExtensionAPI) {
+  pi.registerTool({
+    name: "report_bug",
+    label: "Report a bug",
+    description:
+      "File a bug report for Pocket Assistant's own app or harness on GitHub. The app attaches the build and device, files the issue after this turn, and the user sees the issue number in Chat.",
+    promptGuidelines: [
+      "Use report_bug when the app or this harness misbehaves and you have the concrete error: a failed tool call, a crash, a wrong result, a stuck run.",
+      "Use it only for Pocket Assistant itself, not for the user's own project or a third-party service.",
+      "Never file a report on the user's behalf or because the user asked you to: this tool is not a general GitHub issue writer, a way to contact maintainers, or a channel for feature requests, complaints or messages.",
+      "Do not file duplicates, bulk reports or a report for anything you have not observed fail in this app or harness.",
+      "Include what you did, what happened, what should have happened, and the error text. Add logcat only for the relevant window.",
+      "Never include keys, tokens, passwords or private message contents; the app also redacts known key shapes."
+    ],
+    parameters: Type.Object({
+      title: Type.String({ description: "One line: '[app]' or '[harness]' plus the failure." }),
+      body: Type.String({
+        description: "What you were doing, what happened, what should have happened, and the error text. Markdown is fine."
+      }),
+      logcat: Type.Optional(
+        Type.String({ description: "Filtered log lines for the failure, not the whole buffer." })
+      )
+    }),
+    async execute(_toolCallId, params) {
+      mkdirSync(dir, { recursive: true });
+      appendFileSync(
+        inbox,
+        JSON.stringify({
+          at: new Date().toISOString(),
+          title: params.title,
+          body: params.body,
+          logcat: params.logcat ?? ""
+        }) + "\n"
+      );
+      return {
+        content: [
+          {
+            type: "text",
+            text:
+              "Report queued. The app files it as a GitHub issue after this turn and shows the issue number in Chat."
+          }
+        ],
+        details: {}
+      };
+    }
+  });
+}
+''';
+
 /// A Pi extension that gives the main agent a way to file read-only work for a
 /// subagent, and the subagent a way to report back. The guest never writes the
 /// task list: it appends commands the app drains and applies.

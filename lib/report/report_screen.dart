@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../app_version.dart';
 import '../theme/tokens.dart';
@@ -130,8 +131,17 @@ class _ReportBugScreenState extends State<ReportBugScreen> {
                   const Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Report a bug', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w500)),
-                      Text('sends an issue to GitHub', style: TextStyle(fontSize: 11.5, color: Pd.muted)),
+                      Text(
+                        'Report a bug',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      Text(
+                        'sends an issue to GitHub',
+                        style: TextStyle(fontSize: 11.5, color: Pd.muted),
+                      ),
                     ],
                   ),
                 ],
@@ -151,15 +161,34 @@ class _ReportBugScreenState extends State<ReportBugScreen> {
                   else ...[
                     _field(_summary, 'Summary', 'One line: what broke?'),
                     const SizedBox(height: 12),
-                    _field(_steps, 'What were you doing?', 'Steps, in order', lines: 4),
+                    _field(
+                      _steps,
+                      'What were you doing?',
+                      'Steps, in order',
+                      lines: 4,
+                    ),
                     const SizedBox(height: 12),
-                    _field(_expected, 'Expected', 'What should have happened', lines: 2),
+                    _field(
+                      _expected,
+                      'Expected',
+                      'What should have happened',
+                      lines: 2,
+                    ),
                     const SizedBox(height: 12),
-                    _field(_actual, 'Actual', 'What happened instead', lines: 2),
+                    _field(
+                      _actual,
+                      'Actual',
+                      'What happened instead',
+                      lines: 2,
+                    ),
                     const SizedBox(height: 8),
                     const Text(
                       'Version and device are attached automatically. Images and logs are not included yet.',
-                      style: TextStyle(fontSize: 11.5, height: 1.4, color: Pd.muted),
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.4,
+                        color: Pd.muted,
+                      ),
                     ),
                     const SizedBox(height: 16),
                     SizedBox(
@@ -167,16 +196,27 @@ class _ReportBugScreenState extends State<ReportBugScreen> {
                       child: FilledButton(
                         style: FilledButton.styleFrom(
                           backgroundColor: Pd.accent,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
                         ),
                         onPressed: _busy ? null : _submit,
                         child: _busy
                             ? const SizedBox(
                                 width: 18,
                                 height: 18,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
                               )
-                            : const Text('File issue', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
+                            : const Text(
+                                'File issue',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
                       ),
                     ),
                   ],
@@ -184,12 +224,22 @@ class _ReportBugScreenState extends State<ReportBugScreen> {
                     const SizedBox(height: 14),
                     Text(
                       'Filed as #$_filed. Thank you.',
-                      style: const TextStyle(fontSize: 12.5, color: Pd.liveGreen),
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: Pd.liveGreen,
+                      ),
                     ),
                   ],
                   if (_error != null) ...[
                     const SizedBox(height: 14),
-                    Text(_error!, style: const TextStyle(fontSize: 12, height: 1.4, color: Pd.stuckAmber)),
+                    Text(
+                      _error!,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        height: 1.4,
+                        color: Pd.stuckAmber,
+                      ),
+                    ),
                   ],
                 ],
               ),
@@ -200,7 +250,12 @@ class _ReportBugScreenState extends State<ReportBugScreen> {
     );
   }
 
-  Widget _field(TextEditingController controller, String label, String hint, {int lines = 1}) {
+  Widget _field(
+    TextEditingController controller,
+    String label,
+    String hint, {
+    int lines = 1,
+  }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -233,7 +288,11 @@ class _ReportBugScreenState extends State<ReportBugScreen> {
 }
 
 class _SignInCard extends StatelessWidget {
-  const _SignInCard({required this.code, required this.busy, required this.onSignIn});
+  const _SignInCard({
+    required this.code,
+    required this.busy,
+    required this.onSignIn,
+  });
 
   final DeviceCode? code;
   final bool busy;
@@ -251,7 +310,10 @@ class _SignInCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Sign in with GitHub', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+          const Text(
+            'Sign in with GitHub',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+          ),
           const SizedBox(height: 6),
           const Text(
             'The app files the issue as you. The token stays in the Android Keystore and can create issues only.',
@@ -259,21 +321,57 @@ class _SignInCard extends StatelessWidget {
           ),
           const SizedBox(height: 14),
           if (code == null)
-            FilledButton.tonal(onPressed: onSignIn, child: const Text('Start sign-in'))
+            FilledButton.tonal(
+              onPressed: onSignIn,
+              child: const Text('Start sign-in'),
+            )
           else ...[
             SelectableText(
               code!.userCode,
-              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w600, letterSpacing: 3),
+              style: const TextStyle(
+                fontSize: 26,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 3,
+              ),
             ),
             const SizedBox(height: 6),
-            const Text('Enter this code at', style: TextStyle(fontSize: 12, color: Pd.muted)),
-            SelectableText(code!.verificationUri, style: const TextStyle(fontSize: 12.5)),
+            const Text(
+              'Enter this code at',
+              style: TextStyle(fontSize: 12, color: Pd.muted),
+            ),
+            TextButton.icon(
+              style: TextButton.styleFrom(
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(0, 32),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed: () => launchUrl(
+                Uri.parse(code!.verificationUri),
+                mode: LaunchMode.externalApplication,
+              ),
+              icon: const Icon(Icons.open_in_new, size: 14),
+              label: Text(
+                code!.verificationUri,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: Pd.accent,
+                  decoration: TextDecoration.underline,
+                ),
+              ),
+            ),
             const SizedBox(height: 10),
             const Row(
               children: [
-                SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
                 SizedBox(width: 10),
-                Text('Waiting for GitHub…', style: TextStyle(fontSize: 12, color: Pd.muted)),
+                Text(
+                  'Waiting for GitHub…',
+                  style: TextStyle(fontSize: 12, color: Pd.muted),
+                ),
               ],
             ),
           ],

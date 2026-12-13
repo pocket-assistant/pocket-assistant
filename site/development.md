@@ -259,8 +259,8 @@ version, and `AGENTS.md` for the repo-specific traps.
 |---|---|
 | **Home** | The agent's A2UI board with the Pocket catalog. The app supplies the frame, empty state, composing state and action bridge. The date in the empty state is the app's; every card on a board is the agent's |
 | **Chat** | One persistent session: a status line while Pi works, then the final answer. No tool cards, ever. Home actions arrive as visible user turns; the composer is inert while a turn is in flight |
-| **Tasks** | A placeholder empty state today. The architecture says the agent files work and the user completes it; there is no task store yet |
-| **Proactivity** | The loop's controls: enabled, level (quiet/normal/eager), city, °C/°F, calendar permission, last outcome, **Run now** |
+| **Tasks** | The agent files tasks; a read-only subagent runs one at a time and reports back. The user can start, stop, delete and open a review prompt in Chat |
+| **Proactivity** | The loop's controls: enabled, interval chips, per-weekday off hours, city, °C/°F, calendar permission, last outcome, **Run now** |
 | **Settings → Providers** | Provider list and model picker. Choosing a provider starts its model fetch; the key stays on the Settings screen |
 | **Settings** | Provider/model/key, version, updates, runtime install. The key is written only to secure storage |
 | **Drawer pages** | Memory, Skills, Proactivity and Connectors are real screens. Schedules and About currently show "not built yet" |
@@ -293,7 +293,7 @@ PocketAssistantApp
 | Hidden preview | A second copy of Home behind the opaque stack, at 1% opacity. `IndexedStack` leaves offstage children unpainted, so the real Home cannot be screenshotted while Chat is open; this copy can |
 | Home polling | Every two seconds, `HomeController.reloadIfChanged()` re-reads `workspace/.pocket/home.json`; a new board repaints and the preview is rewritten |
 | Home reload on tab | Selecting Home calls `home.load()`, so a board written during Chat is visible on return |
-| `ProactiveController` | Owns the signal check and the separate `pocket-proactive` harness; runs on launch, resume, every 15 minutes and **Run now** |
+| `ProactiveController` | Owns the due check and the read-only harness in the `pocket` session; runs on launch, resume, a timer, WorkManager and **Run now** |
 | Drawer | The user's authority. The app chrome and the agent's stores are separate |
 
 ### Attachments

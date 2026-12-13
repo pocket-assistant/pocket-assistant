@@ -314,6 +314,70 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
+          const Text(
+            'Wireless debugging',
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Developer options → Wireless debugging → Pair device with pairing '
+            'code. Leave that dialog open: the app finds its port, then asks '
+            'you for the code.',
+            style: TextStyle(fontSize: 12, height: 1.45, color: Pd.muted),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton(
+                onPressed: _busy || _searching ? null : _beginPairing,
+                child: Text(_searching ? 'Searching…' : 'Pair this phone'),
+              ),
+              OutlinedButton(
+                onPressed: _openDeveloperOptions,
+                child: const Text('Open Developer options'),
+              ),
+            ],
+          ),
+          if (_pairStatus != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _pairStatus!,
+              style: const TextStyle(
+                fontSize: 12,
+                height: 1.45,
+                color: Pd.muted,
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _field(
+                  _code,
+                  '6-digit pairing code',
+                  keyboard: TextInputType.number,
+                  focus: _codeFocus,
+                  enabled: _pairPort > 0 && !_busy,
+                  formatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(6),
+                  ],
+                  onSubmitted: (_) => _submitCode(),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.tonal(
+                // Enabled with no port too: the press explains what is missing.
+                onPressed: _busy ? null : _submitCode,
+                child: const Text('Submit'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 28),
           ListenableBuilder(
             listenable: widget.devtools,
             builder: (context, _) {
@@ -467,70 +531,6 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
                 ),
               );
             },
-          ),
-          const SizedBox(height: 28),
-          const Text(
-            'Wireless debugging',
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            'Developer options → Wireless debugging → Pair device with pairing '
-            'code. Leave that dialog open: the app finds its port, then asks '
-            'you for the code.',
-            style: TextStyle(fontSize: 12, height: 1.45, color: Pd.muted),
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              FilledButton(
-                onPressed: _busy || _searching ? null : _beginPairing,
-                child: Text(_searching ? 'Searching…' : 'Pair this phone'),
-              ),
-              OutlinedButton(
-                onPressed: _openDeveloperOptions,
-                child: const Text('Open Developer options'),
-              ),
-            ],
-          ),
-          if (_pairStatus != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              _pairStatus!,
-              style: const TextStyle(
-                fontSize: 12,
-                height: 1.45,
-                color: Pd.muted,
-              ),
-            ),
-          ],
-          const SizedBox(height: 12),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: _field(
-                  _code,
-                  '6-digit pairing code',
-                  keyboard: TextInputType.number,
-                  focus: _codeFocus,
-                  enabled: _pairPort > 0 && !_busy,
-                  formatters: [
-                    FilteringTextInputFormatter.digitsOnly,
-                    LengthLimitingTextInputFormatter(6),
-                  ],
-                  onSubmitted: (_) => _submitCode(),
-                ),
-              ),
-              const SizedBox(width: 8),
-              FilledButton.tonal(
-                // Enabled with no port too: the press explains what is missing.
-                onPressed: _busy ? null : _submitCode,
-                child: const Text('Submit'),
-              ),
-            ],
           ),
           const SizedBox(height: 28),
           Theme(

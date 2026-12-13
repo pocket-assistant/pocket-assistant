@@ -331,10 +331,9 @@ Home updates in three ways:
 
 If the board is old while Chat is open, the poll should still catch a write. If
 it does not, check that `home.json`'s mtime actually changed and that the file
-is under the size cap. A proactive board can be a quarter of an hour old by
-design, and older when the budget, cooldown or quiet hours skipped a run; the
-loop is foreground-only and checks on launch, resume, a 15-minute tick and
-**Run now**.
+is under the size cap. A proactive board can be an interval old by design, and
+older when the off hours or the interval skipped a run; the loop checks on
+launch, resume, an in-app timer, a WorkManager wake and **Run now**.
 
 ### Clipped or cut off
 

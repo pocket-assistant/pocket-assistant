@@ -396,13 +396,16 @@ and Pi reloads its own session from disk.
 
 ### Proactive
 
-A separate process per run: `buildHarness(..., sessionId: 'pocket-proactive')`,
-the same memory, skills and `mcp.json`, and `dispose()` in a `finally`. It never
-writes into Chat's transcript. `ProactiveRunner` puts a 2-minute ceiling on the
-whole turn, well inside the harness's own 15-minute timeout.
+A separate process per run: `buildHarness(..., sessionId: 'pocket', readOnly:
+true)`, the same memory, skills and `mcp.json`, and `dispose()` in a `finally`.
+It shares Chat's session but has a read-only tool allowlist, so it cannot write
+the transcript; `post_to_chat` is its only message path. `ProactiveRunner` puts a
+2-minute ceiling on the whole turn, well inside the harness's own 15-minute
+timeout.
 
-The loop is foreground only: launch, resume, and a 15-minute tick while the app
-is open. A run is skipped while Chat is busy.
+The loop wakes on launch, on resume, on an in-app timer, and from a WorkManager
+worker when the app is closed, at the user's interval. A run is skipped while
+Chat is busy.
 
 ### When the harness is rebuilt
 

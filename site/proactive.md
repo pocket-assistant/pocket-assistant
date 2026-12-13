@@ -5,25 +5,23 @@ It reads the clock, the calendar the user allowed, weather for a saved city and
 what it remembers, then either composes a board or does nothing. Doing nothing
 is a valid, successful result.
 
-The loop runs in the foreground only. It checks on launch, on resume, and every
-15 minutes while the app is open. There is no background service, no WorkManager
-job and no notification in this release: if the app is closed, Chief is not
-running.
+The loop wakes on launch, on resume, on an in-app timer while the app is open,
+and from WorkManager while it is closed. The interval and the per-day off hours
+are the whole policy: there is no daily cap. WorkManager cannot schedule faster
+than 15 minutes and may delay a wake; the run decides for itself whether the
+interval has passed.
 
 ```
-launch / resume / 15-min tick / Run now
+launch / resume / timer / WorkManager / Run now
         │
         ▼
-budget: enabled · quiet hours · daily cap · cooldown
-        │
-        ▼
-pick a signal: morning · event within 2h · stale board · manual
+budget: enabled · today's off hours · interval since the last run
         │
         ▼
 DayContext: time · calendar · weather · memory · last outcome
         │
         ▼
-one Pi turn in the pocket-proactive session (read-only)
+one Pi turn in the pocket session (read-only)
         │
         ▼
 render_home → Home reloads, or nothing changes
@@ -35,50 +33,34 @@ render_home → Home reloads, or nothing changes
 |---|---|---|
 | Launch | `Shell.initState` → `ProactiveController.load()` then `maybeRun()` | one check after the store loads |
 | Resume | `Shell.didChangeAppLifecycleState` | reloads Home and calls `maybeRun()` |
-| Foreground tick | `Timer.periodic(const Duration(minutes: 15))` in `Shell` | catches a calendar item that comes into range |
-| Manual | `ProactiveController.runNow()` | `force: true`, bypasses the signal and budget checks |
+| Foreground timer | `Timer.periodic` in `Shell`, every `intervalMinutes` | catches a run that came due while the app was open |
+| WorkManager | `ProactiveWorker` → `BackgroundProactive.runTick()` | wakes a closed app; the platform floor is 15 minutes |
+| Manual | `ProactiveController.runNow()` | `force: true`, bypasses enabled, off hours and the interval |
 
 Two guards run before anything else: a run already in flight is skipped
-(`_running`), and a run is skipped while Chat is busy (`isChatBusy`), so a user
-turn always wins. The 15-minute tick is not an exact alarm and makes no promise
-about time while the process is dead.
+(`ProactiveGate`), and Chat busy skips a run (`isChatBusy`), so a user turn
+always wins. A WorkManager wake is not an exact alarm: the platform may delay
+it, and the run itself decides whether the interval has passed.
 
-## Signals
+## Interval and off hours
 
-`ProactiveController._signal` returns the first candidate that has not been seen,
-in this order:
+The interval is `intervalMinutes`, clamped to 15 minutes–24 hours; the
+Proactivity screen offers 15m, 30m, 1h, 2h and 4h. A run may start when:
 
-| Signal | Rule | Stable id |
-|---|---|---|
-| Morning | local time is 05:00–11:00 and no morning run today | `morning:<year>-<month>-<day>` |
-| Calendar soon | a non-all-day event starts within the next 2 hours (and not more than 5 minutes in the past) | `event:<event id>` |
-| Stale board | no run for 2 hours or more, including never | `stale:<year>-<month>-<day>-<two-hour bucket>` |
-| Manual | **Run now** was tapped | `manual` |
+- **Enabled.** The switch on the Proactivity screen must be on. **Run now** is
+  the explicit exception.
+- **Off hours.** Each weekday has its own window, default 10:00 PM–7:00 AM. A
+  window that starts later than it ends crosses midnight; a day can have no
+  window at all.
+- **Interval.** At least `intervalMinutes` must have passed since the last
+  recorded run. A dismiss updates that clock, so it snoozes the loop for one
+  interval.
 
-A candidate is only a proposal. The budget decides whether it may run:
+There is no daily cap: the interval is the cap. `runsToday` is recorded for the
+Activity line, not enforced.
 
-- **Enabled.** The switch on the Proactivity screen must be on.
-- **Quiet hours.** 22:00–07:00 local is closed to automatic runs, at every
-  level. **Run now** is the explicit exception.
-- **Daily cap.** Runs per local day are capped by the level.
-- **Cooldown.** The minimum gap since the last run is set by the level.
-- **Seen signals.** `recordRun` adds the signal id to a set capped at 60 ids,
-  dropping the oldest. A seen signal is never selected again, which is what
-  stops the same calendar event or morning from returning.
-
-On an automatic run the budget is checked once before reading the calendar and
-again after, because reading the device calendar is asynchronous and the clock
-moves. A manual run skips both checks and the signal, and records `manual`.
-
-| Level | Runs per day | Cooldown |
-|---|---|---|
-| Quiet | 1 | 6 hours |
-| Normal (default) | 3 | 45 minutes |
-| Eager | 6 | 15 minutes |
-
-A dismiss is a snooze for the whole loop: it sets the last run to now with the
-outcome `dismissed`, so the cooldown applies to every signal, not just the card
-that was dismissed.
+A manual run skips every check and records `manual`, which is also the trigger
+the prompt sees.
 
 ## The day snapshot
 
@@ -93,7 +75,7 @@ proactive turn may use.
 | `weather` | a `WeatherSnapshot`, or null when no city is saved or the fetch failed |
 | `memories` | the text of the app's memory entries |
 | `lastOutcome` | `updated`, `ran`, `failed` or `dismissed` from the previous run |
-| `trigger` | the signal id that started this run, or `chat` for a Chat-written snapshot |
+| `trigger` | `scheduled`, `manual`, or `chat` for a Chat-written snapshot |
 | `daypart` | `night` (<05), `morning` (<12), `afternoon` (<17), `evening` (<21), else `night` |
 
 ### day.json and read_day
@@ -158,17 +140,16 @@ snapshot's `summary` is what the agent maps to a `WeatherIcon` condition
 | Field | Meaning |
 |---|---|
 | `enabled` | the master switch; defaults to on |
-| `level` | `quiet`, `normal` or `eager`; supplies cap and cooldown |
+| `intervalMinutes` | how often a run may start, 15–1440 |
+| `offHours` | weekday → window; a missing weekday is never off |
 | `city` | the saved weather city, trimmed; empty means no weather |
 | `fahrenheit` | the chosen unit |
-| `lastRunAt` | when the last run was recorded, also the cooldown clock |
+| `lastRunAt` | when the last run was recorded; also the interval clock |
 | `lastOutcome` | `updated`, `ran`, `failed` or `dismissed` |
-| `runsToday` / `runsDate` | the daily counter, rolled over at local midnight |
-| `seen` | signal ids already used, capped at 60 |
+| `runsToday` / `runsDate` | the run counter, shown on Activity and not enforced |
 
-`canRun(now)` answers only the budget question: on, outside quiet hours, under
-the daily cap, past the cooldown. Whether a signal exists is a separate
-decision.
+`canRun(now)` answers only the budget question: on, outside today's off hours,
+past the interval.
 
 `dismiss()` sets `lastRunAt` to now and the outcome to `dismissed`; it does not
 clear the board (the dismiss action in Home does that separately). `clearHistory()`
@@ -179,8 +160,9 @@ delete Home.
 
 `lib/proactive/proactive_runner.dart` performs exactly one agent turn.
 
-- It builds a harness with `sessionId: 'pocket-proactive'`. Proactive runs never
-  write into the user's Chat transcript.
+- It builds a read-only harness with `sessionId: 'pocket'`, the same session
+  as Chat, so a run already knows the conversation. It cannot write into the
+  transcript; `post_to_chat` is the only way a run speaks to the user.
 - It shares the app's memory, skills and generated extensions, and it is built
   without connectors, so it never receives the git/gh proxy.
 - It shares the app-wide `ProviderProxy`. The proxy belongs to the app, not to a
@@ -202,9 +184,9 @@ now" with `dismiss_home`; never invent an event, person, time, price or forecast
 this run is read-only — do not send, pay, delete, book or change anything; if
 nothing is worth showing, do not call `render_home` and reply exactly `NOTHING`.
 
-Read-only is a rule in the prompt, not a sandbox. The run uses the same Pi tool
-allowlist as Chat, and there is no approval gate yet: the rule rests on what the
-model is told, and the app's only delivery path for a run is Home.
+Read-only is enforced by the tool allowlist, not only by the prompt: the run
+has no shell, edits or writes, and its outputs are Home and one optional
+`post_to_chat` line. There is still no approval gate for consequential actions.
 
 ## ProactiveController
 
@@ -214,13 +196,13 @@ the outcome. `maybeRun` works in this order:
 1. Skip if a run is in flight or Chat is busy.
 2. Check `store.canRun(now)` unless forced.
 3. Read the calendar through `CalendarAccess`.
-4. Pick the first unseen signal; stop if there is none.
-5. Re-check the budget, because time passed during the calendar read.
-6. Set `running` and status `Reading your day…`.
-7. Build the `DayContext`, fetching weather with the 30-minute cache.
-8. Write `day.json`, then run one turn.
-9. Reload Home; a successful run may have written a board.
-10. Record the run and its outcome, then publish a status.
+4. Set `running` and status `Reading your day…`.
+5. Build the `DayContext`, fetching weather with the 30-minute cache.
+6. Write `day.json`, then run one turn.
+7. Drain `chat-post.jsonl` into Chat; nothing posts unless the run called
+   `post_to_chat`.
+8. Reload Home; a successful run may have written a board.
+9. Record the run and its outcome, then publish a status.
 
 The status values the UI can show:
 
@@ -249,14 +231,15 @@ read-only in spirit: it can pause and tune the loop, not let it act.
 | Section | Control | Effect |
 |---|---|---|
 | Proactivity | switch | `store.setEnabled`; off shows `paused` |
-| Proactivity | level chips | quiet / normal / eager, with the cap shown in the subtitle |
+| Proactivity | interval chips | 15m / 30m / 1h / 2h / 4h; `setInterval` also reschedules WorkManager |
+| Off hours | one row per weekday | a switch and a start/end time picker; the default window is 10:00 PM–7:00 AM |
 | The day | weather city | `store.setCity` on submit or tap-outside; a name is enough |
 | The day | °C / °F | `store.setFahrenheit`; the default follows the locale |
 | The day | Calendar | probes `CalendarAccess.status()` on open and resume; **Allow** requests `READ_CALENDAR` |
 | Activity | status / last run | live `controller.status`, or `no run yet`; then date, 12-hour time and outcome |
 | Activity | **Run now** | `controller.runNow()`, disabled while a run is in flight |
 | Activity | **Clear Home** | deletes the board through `HomeController.clear()` and snoozes the loop |
-| Activity | **Reset** | `store.clearHistory()`: seen signals, today's count, last run and outcome |
+| Activity | **Reset** | `store.clearHistory()`: today's count, last run and outcome |
 
 The header reads "Proactivity — what Chief may do on its own", and the intro
 states the sources and the limit: it may update Home on its own, but it cannot
@@ -268,26 +251,23 @@ send, pay, book or delete anything.
   consequential becomes a question on Home; the user answers, and Chat carries
   the action with them present.
 - **One question, no duplicates.** The prompt asks for at most one
-  `QuestionCard`; the store enforces quiet hours, the daily cap, the cooldown and
-  the seen-signal set.
+  `QuestionCard`; the store enforces the off hours and the interval.
 - **No invented facts.** Every time, name, place and forecast must come from
   `read_day` / the day snapshot. If the calendar is not allowed, the prompt says
   so; it never fills the gap with a plausible event.
 - **Sensitive data.** A Home card may say that a finance or health item needs a
   decision. The payload stays on the device until the model call; the Proactivity
   screen states the sources.
-- **Home only.** A proactive run does not send a notification and does not
-  interrupt. It writes Home, or it leaves it alone.
+- **Home, or one line.** A proactive run does not send a notification and does
+  not interrupt. It writes Home, or it leaves it alone; `post_to_chat` can add
+  one short message.
 - **Failure is contained.** A failed turn is recorded and does not retry in a
   loop. The previous board stays.
 
 What is not built yet:
 
-- **Closed-app scheduling.** WorkManager, exact alarms for calendar events,
-  notifications and battery/data budgets are the next slice. Today the loop
-  exists only while the app process is alive.
-- **Tasks.** The Tasks screen is a placeholder, so due and overdue items are not
-  a signal yet.
+- **Exact timing.** WorkManager may delay a run, and there are no exact alarms
+  for calendar events or notification triggers yet.
 - **Mail and messages.** Nango connectors exist, but proactive runs do not use
   them; a second harness racing Chat over `mcp.json` and the git/gh proxy is not
   worth the risk until a run can be isolated properly.

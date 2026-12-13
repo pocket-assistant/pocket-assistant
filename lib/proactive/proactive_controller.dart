@@ -13,9 +13,9 @@ import 'proactive_store.dart';
 
 /// Decides whether the day is worth a Home update, and runs one turn if it is.
 ///
-/// This release runs in the foreground: on launch, on resume, and on a slow
-/// timer while the app is open. WorkManager is the next step, not a half-working
-/// service now.
+/// A run starts when the interval is due and the day's off hours allow it: on
+/// launch, on resume, on an in-app timer, and from WorkManager while the app is
+/// closed.
 class ProactiveController extends ChangeNotifier {
   ProactiveController({
     required this.settings,
