@@ -146,7 +146,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     color: Pd.muted,
                                   ),
                                 ),
-                                contentPadding: EdgeInsets.zero,
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 14),
                               ),
                               _Row(
                                 label: 'ADB bridge',
@@ -335,12 +335,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                settings.modelsFetchedAt == null
-                                    ? (settings.lastFetchError ??
-                                          (fetches
-                                              ? 'not fetched yet'
-                                              : 'built in'))
-                                    : '${list.length} models · fetched just now',
+                                settings.lastFetchError ??
+                                    (settings.modelsFetchedAt != null
+                                        ? '${list.length} models'
+                                        : fetches ? 'not fetched yet' : 'built in'),
                                 style: TextStyle(
                                   fontSize: 11,
                                   color: settings.lastFetchError == null
@@ -367,7 +365,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               padding: const EdgeInsets.all(24),
                               child: Text(
                                 fetches
-                                    ? 'No models yet. Tap Refresh — the key is already stored.'
+                                    ? 'No models yet. Tap Refresh to load the list.'
                                     : 'No models built in for this provider.',
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(
@@ -516,7 +514,7 @@ class _SectionLabel extends StatelessWidget {
       style: const TextStyle(
         fontSize: 9.5,
         letterSpacing: 0.9,
-        color: Pd.faint,
+        color: Pd.muted,
         fontWeight: FontWeight.w500,
       ),
     ),
@@ -530,11 +528,12 @@ class _Card extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Pd.surface,
+    return Material(
+      color: Pd.surface,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Pd.hairline),
+        side: const BorderSide(color: Pd.hairline),
       ),
       child: Column(
         children: [
@@ -576,7 +575,7 @@ class _Row extends StatelessWidget {
         child: Row(
           children: [
             Expanded(child: Text(label, style: const TextStyle(fontSize: 13))),
-            Flexible(
+            Expanded(
               child: Text(
                 value,
                 maxLines: 1,
@@ -588,10 +587,11 @@ class _Row extends StatelessWidget {
                 ),
               ),
             ),
-            if (onTap != null) ...[
-              const SizedBox(width: 6),
-              const Icon(Icons.chevron_right, size: 18, color: Pd.faint),
-            ],
+            const SizedBox(width: 6),
+            if (onTap != null)
+              const Icon(Icons.chevron_right, size: 18, color: Pd.faint)
+            else
+              const SizedBox(width: 18),
           ],
         ),
       ),

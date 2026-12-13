@@ -125,7 +125,7 @@ class _Section extends StatelessWidget {
         child: Text(
           label,
           style: const TextStyle(
-              fontSize: 9.5, letterSpacing: 0.9, color: Pd.faint, fontWeight: FontWeight.w500),
+              fontSize: 9.5, letterSpacing: 0.9, color: Pd.muted, fontWeight: FontWeight.w500),
         ),
       );
 }

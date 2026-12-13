@@ -24,6 +24,7 @@ import '../settings/app_settings.dart';
 import '../skills/skill_store.dart';
 import '../theme/tokens.dart';
 import '../widgets/chief_pill.dart';
+import '../widgets/menu_button.dart';
 import '../widgets/empty_state.dart';
 
 /// One persistent session. A status line while the agent works, then the answer.
@@ -636,55 +637,12 @@ class _ChatHeader extends StatelessWidget {
     // The keyboard can leave less height than the full portrait header. Drop to
     // the menu row so the composer and the thread never overflow.
     final compact = MediaQuery.viewInsetsOf(context).bottom > 0;
-    if (compact) {
-      return SizedBox(
-        height: 56,
-        child: Align(
-          alignment: Alignment.centerLeft,
-          child: Padding(
-            padding: const EdgeInsets.only(left: 16),
-            child: SizedBox(
-              width: 40,
-              height: 40,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(20),
-                onTap: () => Scaffold.of(context).openDrawer(),
-                child: Center(
-                  child: SvgPicture.asset(
-                    'assets/figma/menu.svg',
-                    width: 24,
-                    height: 24,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
+    if (compact) return const ScreenMenu();
     return SizedBox(
       height: 145,
       child: Stack(
         children: [
-          Positioned(
-            left: 16,
-            top: 32,
-            child: SizedBox(
-              width: 40,
-              height: 40,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(20),
-                onTap: () => Scaffold.of(context).openDrawer(),
-                child: Center(
-                  child: SvgPicture.asset(
-                    'assets/figma/menu.svg',
-                    width: 24,
-                    height: 24,
-                  ),
-                ),
-              ),
-            ),
-          ),
+          const ScreenMenu(),
           Positioned(
             top: 32,
             left: 0,
@@ -955,7 +913,6 @@ class _Composer extends StatelessWidget {
                   ),
                 ),
               Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Semantics(
                     button: true,

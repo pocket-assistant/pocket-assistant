@@ -189,9 +189,11 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
             child: const Text('Pair'),
           ),
           const SizedBox(height: 24),
-          _field(
-            _connectAddress,
-            'Connect address (found automatically after pairing)',
+          _field(_connectAddress, 'Connect address (IP:port)'),
+          const SizedBox(height: 4),
+          const Text(
+            'Found automatically after pairing.',
+            style: TextStyle(fontSize: 12, color: Pd.muted),
           ),
           const SizedBox(height: 8),
           Wrap(

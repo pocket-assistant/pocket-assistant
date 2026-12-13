@@ -1,14 +1,36 @@
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pocketassistant/a2ui/home_controller.dart';
 import 'package:pocketassistant/proactive/day_context.dart';
+import 'package:pocketassistant/proactive/proactive_controller.dart';
 import 'package:pocketassistant/proactive/proactive_store.dart';
+import 'package:pocketassistant/screens/proactive_screen.dart';
+import 'package:pocketassistant/settings/app_settings.dart';
 
 void main() {
   late Directory data;
 
   setUp(() => data = Directory.systemTemp.createTempSync('proactive-'));
   tearDown(() => data.deleteSync(recursive: true));
+
+  testWidgets('persisted dismissal is activity even without a live status', (tester) async {
+    tester.view.physicalSize = const Size(384, 832);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final home = HomeController(dataDir: data);
+    final controller = ProactiveController(settings: AppSettings(dataDir: data), home: home);
+    await tester.runAsync(() async {
+      await ProactiveStore(dataDir: data).dismiss(at: DateTime(2026, 12, 12, 14, 34));
+      await controller.load();
+    });
+    await tester.pumpWidget(MaterialApp(home: ProactiveScreen(controller: controller, home: home)));
+    await tester.pumpAndSettle();
+    expect(find.text('No run yet'), findsNothing);
+    expect(find.text('Last activity'), findsOneWidget);
+    expect(find.textContaining('2:34 PM · dismissed'), findsOneWidget);
+  });
 
   test('the daily cap stops runs and resets the next day', () async {
     final store = ProactiveStore(dataDir: data);

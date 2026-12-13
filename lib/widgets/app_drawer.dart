@@ -91,7 +91,7 @@ class AppDrawer extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
               child: Text(
                 'v$appVersion',
-                style: const TextStyle(fontSize: 11, color: Pd.faint),
+                style: const TextStyle(fontSize: 11, color: Pd.muted),
               ),
             ),
           ],
@@ -238,7 +238,7 @@ class _Section extends StatelessWidget {
           fontSize: 11,
           fontWeight: FontWeight.w500,
           letterSpacing: 1.1,
-          color: Pd.faint,
+          color: Pd.muted,
         ),
       ),
     );

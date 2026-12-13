@@ -128,13 +128,13 @@ class _ProactiveScreenState extends State<ProactiveScreen> with WidgetsBindingOb
                                   isCollapsed: true,
                                   border: InputBorder.none,
                                   hintText: 'e.g. Austin',
-                                  hintStyle: TextStyle(fontSize: 13, color: Pd.faint),
+                                  hintStyle: TextStyle(fontSize: 13, color: Pd.muted),
                                 ),
                                 style: const TextStyle(fontSize: 13, color: Pd.ink),
                               ),
                               const Text(
                                 'A city name is enough. No location permission is used.',
-                                style: TextStyle(fontSize: 11, color: Pd.faint),
+                                style: TextStyle(fontSize: 11, color: Pd.muted),
                               ),
                               const SizedBox(height: 8),
                               Row(
@@ -184,20 +184,25 @@ class _ProactiveScreenState extends State<ProactiveScreen> with WidgetsBindingOb
                         ListTile(
                           contentPadding: const EdgeInsets.symmetric(horizontal: 14),
                           title: Text(
-                            controller.running ? 'working…' : (controller.status ?? 'No run yet'),
+                            controller.running
+                                ? 'Working…'
+                                : controller.status ??
+                                    (store.lastRunAt == null ? 'No run yet' : 'Last activity'),
                             style: const TextStyle(fontSize: 13, color: Pd.ink),
                           ),
                           subtitle: Text(
                             store.lastRunAt == null
                                 ? 'Chief has not run a proactive turn yet.'
-                                : 'last run ${formatDayLong(store.lastRunAt!)} at ${formatClock(store.lastRunAt!)}'
+                                : '${formatDayLong(store.lastRunAt!)} at ${formatClock(store.lastRunAt!)}'
                                     '${store.lastOutcome == null ? '' : ' · ${store.lastOutcome}'}',
                             style: const TextStyle(fontSize: 11.5, color: Pd.muted),
                           ),
                         ),
                         Padding(
                           padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
-                          child: Row(
+                          child: Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            spacing: 8,
                             children: [
                               FilledButton(
                                 onPressed: controller.running ? null : controller.runNow,
@@ -207,7 +212,6 @@ class _ProactiveScreenState extends State<ProactiveScreen> with WidgetsBindingOb
                                 ),
                                 child: const Text('Run now'),
                               ),
-                              const SizedBox(width: 8),
                               TextButton(
                                 onPressed: () async {
                                   await widget.home.clear();
@@ -215,7 +219,6 @@ class _ProactiveScreenState extends State<ProactiveScreen> with WidgetsBindingOb
                                 },
                                 child: const Text('Clear Home'),
                               ),
-                              const Spacer(),
                               TextButton(
                                 onPressed: store.clearHistory,
                                 child: const Text('Reset'),
@@ -249,12 +252,14 @@ class _Header extends StatelessWidget {
             onPressed: () => Navigator.of(context).maybePop(),
             icon: const Icon(Icons.chevron_left, color: Pd.ink),
           ),
-          const Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Proactivity', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w500)),
-              Text('what Chief may do on its own', style: TextStyle(fontSize: 11.5, color: Pd.muted)),
-            ],
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Proactivity', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w500)),
+                Text('what Chief may do on its own', style: TextStyle(fontSize: 11.5, color: Pd.muted)),
+              ],
+            ),
           ),
         ],
       ),
@@ -275,7 +280,7 @@ class _Section extends StatelessWidget {
           style: const TextStyle(
             fontSize: 9.5,
             letterSpacing: 0.9,
-            color: Pd.faint,
+            color: Pd.muted,
             fontWeight: FontWeight.w500,
           ),
         ),
@@ -289,11 +294,12 @@ class _Card extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Pd.surface,
+    return Material(
+      color: Pd.surface,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Pd.hairline),
+        side: const BorderSide(color: Pd.hairline),
       ),
       child: Column(children: children),
     );

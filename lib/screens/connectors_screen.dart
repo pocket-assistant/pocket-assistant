@@ -359,7 +359,7 @@ class _SectionLabel extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: inline ? const EdgeInsets.fromLTRB(14, 10, 14, 6) : const EdgeInsets.only(left: 4, bottom: 8),
         child: Text(text.toUpperCase(),
-            style: const TextStyle(fontSize: 9.5, letterSpacing: 0.9, color: Pd.faint, fontWeight: FontWeight.w500)),
+            style: const TextStyle(fontSize: 9.5, letterSpacing: 0.9, color: Pd.muted, fontWeight: FontWeight.w500)),
       );
 }
 
@@ -490,7 +490,7 @@ class _CatalogRow extends StatelessWidget {
             Icon(Icons.grid_view_rounded, size: 18, color: Pd.accent),
             SizedBox(width: 12),
             Expanded(child: Text('Catalog', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500))),
-            Text('1,600 apps', style: TextStyle(fontSize: 11, color: Pd.faint)),
+            Text('1,600 apps', style: TextStyle(fontSize: 11, color: Pd.muted)),
             SizedBox(width: 4),
             Icon(Icons.chevron_right, size: 18, color: Pd.faint),
           ],

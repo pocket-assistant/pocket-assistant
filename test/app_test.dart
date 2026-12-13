@@ -2,13 +2,37 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pocketassistant/settings/app_settings.dart';
 import 'package:pocketassistant/app.dart';
+import 'package:pocketassistant/app_version.dart';
+import 'package:pocketassistant/screens/settings_screen.dart';
+import 'package:pocketassistant/settings/app_settings.dart';
+import 'package:pocketassistant/settings/model_catalog.dart';
 
 AppSettings settings() =>
     AppSettings(dataDir: Directory.systemTemp.createTempSync('pocket-app-'));
 
 void main() {
+  testWidgets('model sheet reports cached models and subsequent refresh errors', (tester) async {
+    final app = settings()
+      ..models = const [ModelInfo(id: 'a', name: 'Alpha'), ModelInfo(id: 'b', name: 'Beta')]
+      ..modelsFetchedAt = DateTime(2025);
+    await tester.pumpWidget(MaterialApp(home: SettingsScreen(settings: app)));
+    await tester.pumpAndSettle();
+    final valueEdge = tester.getTopRight(find.text('fetch models')).dx;
+    expect(tester.getTopRight(find.text('not set').first).dx, valueEdge);
+    expect(tester.getTopRight(find.text(appVersion)).dx, valueEdge);
+    await tester.tap(find.text('Model'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 models'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Alpha'))).pop();
+    await tester.pumpAndSettle();
+    app.lastFetchError = 'Refresh failed';
+    await tester.tap(find.text('Model'));
+    await tester.pumpAndSettle();
+    expect(find.text('Refresh failed'), findsOneWidget);
+    expect(find.text('Alpha'), findsOneWidget);
+  });
+
   testWidgets('the shell shows three tabs and starts on Home', (tester) async {
     await tester.pumpWidget(PocketAssistantApp(settingsOverride: settings()));
     await tester.pumpAndSettle();
@@ -65,11 +89,14 @@ void main() {
 
     await tester.pumpWidget(PocketAssistantApp(settingsOverride: settings()));
     await tester.pumpAndSettle();
+    final menu = tester.getCenter(find.byTooltip('Menu'));
     await tester.tap(find.text('Chat'));
     await tester.pumpAndSettle();
+    expect(tester.getCenter(find.byTooltip('Menu')), menu);
 
     tester.view.viewInsets = const FakeViewPadding(bottom: 400);
     await tester.pumpAndSettle();
+    expect(tester.getCenter(find.byTooltip('Menu')), menu);
 
     expect(tester.takeException(), isNull);
   });

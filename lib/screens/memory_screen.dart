@@ -344,7 +344,7 @@ class _SearchField extends StatelessWidget {
                 border: InputBorder.none,
                 contentPadding: EdgeInsets.symmetric(vertical: 13),
                 hintText: 'Search memory',
-                hintStyle: TextStyle(fontSize: 13, color: Pd.faint),
+                hintStyle: TextStyle(fontSize: 13, color: Pd.muted),
               ),
             ),
           ),
@@ -365,7 +365,7 @@ class _Section extends StatelessWidget {
         child: Text(
           label,
           style: const TextStyle(
-              fontSize: 9.5, letterSpacing: 0.9, color: Pd.faint, fontWeight: FontWeight.w500),
+              fontSize: 9.5, letterSpacing: 0.9, color: Pd.muted, fontWeight: FontWeight.w500),
         ),
       );
 }

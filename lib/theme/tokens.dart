@@ -31,6 +31,8 @@ ThemeData buildTheme() {
     scaffoldBackgroundColor: Pd.canvas,
     colorScheme: base.colorScheme.copyWith(
       primary: Pd.accent,
+      secondaryContainer: Pd.accentSoft,
+      onSecondaryContainer: Pd.accentInk,
       surface: Pd.surface,
       onSurface: Pd.ink,
     ),
@@ -38,6 +40,7 @@ ThemeData buildTheme() {
       bodyColor: Pd.ink,
       displayColor: Pd.ink,
     ),
+    chipTheme: const ChipThemeData(backgroundColor: Pd.surface),
     dividerColor: Pd.hairline,
   );
 }

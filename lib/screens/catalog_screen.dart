@@ -190,7 +190,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                           border: InputBorder.none,
                           contentPadding: EdgeInsets.symmetric(vertical: 13),
                           hintText: 'Search 1,600 apps',
-                          hintStyle: TextStyle(fontSize: 13, color: Pd.faint),
+                          hintStyle: TextStyle(fontSize: 13, color: Pd.muted),
                         ),
                       ),
                     ),

@@ -50,8 +50,8 @@ class SkillRow extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     skill.description,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
+                    maxLines: skill.bundled ? null : 3,
+                    overflow: skill.bundled ? TextOverflow.clip : TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 11, height: 1.35, color: Pd.muted),
                   ),
                 ],

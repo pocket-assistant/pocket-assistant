@@ -92,6 +92,9 @@ void main() {
     await tester.pumpAndSettle();
 
     final before = tester.getSize(find.byType(TextField)).height;
+    final center = tester.getCenter(find.byType(TextField)).dy;
+    expect(tester.getCenter(find.byKey(const Key('chat-attach'))).dy, center);
+    expect(tester.getCenter(find.byKey(const Key('chat-send'))).dy, center);
     await tester.enterText(find.byType(TextField), 'one\ntwo\nthree');
     await tester.pumpAndSettle();
     final after = tester.getSize(find.byType(TextField)).height;
