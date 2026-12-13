@@ -18,8 +18,7 @@ class HomeController extends ChangeNotifier {
   List<Map<String, Object?>> _messages = const [];
   int _revision = 0;
   String? _error;
-  DateTime? _modified;
-  int? _length;
+  int? _hash;
 
   List<Map<String, Object?>> get messages => _messages;
   int get revision => _revision;
@@ -32,68 +31,94 @@ class HomeController extends ChangeNotifier {
     try {
       final file = _file;
       if (!file.existsSync()) {
-        _modified = null;
-        _length = null;
+        _hash = null;
         _messages = const [];
         _error = null;
         _revision++;
         notifyListeners();
         return;
       }
-      final stat = file.statSync();
-      _modified = stat.modified;
-      _length = stat.size;
-      if (file.lengthSync() > maxBytes) {
-        _error = 'Home surface is too large';
-        notifyListeners();
-        return;
-      }
-      final decoded = jsonDecode(file.readAsStringSync());
-      if (decoded is! List) {
-        _error = 'Home surface is not a list';
-        notifyListeners();
-        return;
-      }
-      final messages = decoded
-          .whereType<Map>()
-          .take(maxMessages)
-          .map((entry) => _normalize(Map<String, Object?>.from(entry)))
-          .toList(growable: false);
-      final hasBoard = messages.any((message) {
-        final update = message['updateComponents'];
-        if (update is! Map) return false;
-        final components = update['components'];
-        return components is List && components.isNotEmpty;
-      });
-      if (!hasBoard) {
-        _messages = const [];
-        _error = 'Home surface has no components';
-        _revision++;
-        notifyListeners();
-        return;
-      }
-      _messages = messages;
-      _error = null;
-      _revision++;
-      notifyListeners();
+      final bytes = file.readAsBytesSync();
+      _apply(bytes, bytes.length);
     } catch (e) {
-      _error = 'Home surface could not be read';
-      debugPrint('home: $e');
-      notifyListeners();
+      _fail(e);
     }
   }
 
   /// A cheap poll while the app is open: Chat can write Home without a tab
   /// switch, and the preview needs the new board.
+  ///
+  /// The hash, not the stat, is the change signal: the guest can rewrite the
+  /// board with the same length inside the filesystem's mtime tick, which the
+  /// old size+modified comparison missed. An unchanged file costs one read and
+  /// no decode.
   Future<void> reloadIfChanged() async {
-    final file = _file;
-    if (!file.existsSync()) {
-      if (_messages.isNotEmpty) await load();
+    try {
+      final file = _file;
+      if (!file.existsSync()) {
+        if (_messages.isNotEmpty) await load();
+        return;
+      }
+      final bytes = file.readAsBytesSync();
+      if (_hash != null && _hash == _fnv(bytes)) return;
+      _apply(bytes, bytes.length);
+    } catch (e) {
+      _fail(e);
+    }
+  }
+
+  void _apply(Uint8List bytes, int size) {
+    _hash = _fnv(bytes);
+    if (size > maxBytes) {
+      _error = 'Home surface is too large';
+      notifyListeners();
       return;
     }
-    final stat = file.statSync();
-    if (stat.modified == _modified && stat.size == _length) return;
-    await load();
+    final decoded = jsonDecode(utf8.decode(bytes));
+    if (decoded is! List) {
+      _error = 'Home surface is not a list';
+      notifyListeners();
+      return;
+    }
+    final messages = decoded
+        .whereType<Map>()
+        .take(maxMessages)
+        .map((entry) => _normalize(Map<String, Object?>.from(entry)))
+        .toList(growable: false);
+    final hasBoard = messages.any((message) {
+      final update = message['updateComponents'];
+      if (update is Map) {
+        final components = update['components'];
+        return components is List && components.isNotEmpty;
+      }
+      return false;
+    });
+    if (!hasBoard) {
+      _messages = const [];
+      _error = 'Home surface has no components';
+      _revision++;
+      notifyListeners();
+      return;
+    }
+    _messages = messages;
+    _error = null;
+    _revision++;
+    notifyListeners();
+  }
+
+  void _fail(Object e) {
+    _error = 'Home surface could not be read';
+    debugPrint('home: $e');
+    notifyListeners();
+  }
+
+  /// 32-bit FNV-1a: cheap enough to run on every 2-second poll.
+  static int _fnv(List<int> bytes) {
+    var hash = 0x811c9dc5;
+    for (final byte in bytes) {
+      hash = ((hash ^ byte) * 0x01000193) & 0xffffffff;
+    }
+    return hash;
   }
 
   /// The guest writes this file, so the surface and catalog are app decisions,
@@ -131,8 +156,7 @@ class HomeController extends ChangeNotifier {
     } on FileSystemException {
       // Already gone is the desired state.
     }
-    _modified = null;
-    _length = null;
+    _hash = null;
     _messages = const [];
     _error = null;
     _revision++;

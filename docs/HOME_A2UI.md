@@ -82,8 +82,10 @@ finishes.
 ## Seeing the board
 
 `lib/a2ui/home_preview.dart` captures the real painted `RepaintBoundary` to
-`workspace/.pocket/home.png` after Home loads. The `pocket-preview.ts` extension
-exposes `preview_home`, which returns the latest PNG as an image plus its path.
+`workspace/.pocket/home.png` (with `home.png.meta.json` alongside) after Home
+loads. The `pocket-preview.ts` extension exposes `preview_home`, which asks the
+app for a capture through `preview-request.json`, waits for the matching meta id,
+and returns the PNG as an image plus its path and capture time.
 The agent can then judge hierarchy, spacing, wrapping and empty space from the
 actual dashboard rather than from its JSON.
 

@@ -881,8 +881,8 @@ The agent should not guess what its JSON looks like. `lib/a2ui/home_preview.dart
 captures the real painted surface and hands it back as an image.
 
 - `HomePreviewController` holds a `GlobalKey` on a `RepaintBoundary` and captures
-  it at `pixelRatio: 2`, then writes `workspace/.pocket/home.png` through a temp
-  file and rename.
+  it at `pixelRatio: 2`, then writes `workspace/.pocket/home.png` and its sidecar
+  `home.png.meta.json` through a temp file and rename.
 - The boundary is in the hidden `HomePreviewSurface` behind the opaque tab
   stack, not a headless renderer: the actual layout, wrapping, padding and safe
   area are what the user sees, even while Chat is in front.
@@ -893,13 +893,21 @@ captures the real painted surface and hands it back as an image.
   live painted layer.
 - Every accepted load notifies `HomeController`; the shell captures on the next
   frame. The 2-second `reloadIfChanged()` tick is what keeps that flow moving
-  while the app is open with Chat in front.
+  while the app is open with Chat in front. It hashes the file, so a rewrite with
+  the same length inside the mtime tick is still seen.
+- `preview_home` does not just read the PNG. It writes
+  `workspace/.pocket/preview-request.json` with an id, and the app's
+  `HomePreviewRequest` ticker (250 ms) forces a load, waits for the frame and
+  captures. The meta file carries that id, so the extension can tell a fresh
+  capture from the previous board.
 
-The `pocket-preview.ts` extension exposes `preview_home`. It reads the latest PNG
-and returns two content parts: a text line with the capture time and path, and
-the PNG itself as an image. If no preview exists it says so and asks the user to
-open Home once. A capture failure is swallowed: a design aid must never fail a
-turn.
+The `pocket-preview.ts` extension exposes `preview_home`. It asks for a capture
+and polls `home.png.meta.json` for its own id (100 ms, up to 4 s), then returns
+two content parts: a text line with the capture time, revision and path, and the
+PNG itself as an image. If the app does not answer in time it still returns the
+image, but the text starts with `stale:` so the agent does not describe an old
+board as current. If no preview exists it says so and asks the user to open Home
+once. A capture failure is swallowed: a design aid must never fail a turn.
 
 This closes the visual loop. The agent renders the real surface, looks at the
 screenshot, and fixes hierarchy, spacing, wrapping and empty space — rather than
@@ -3031,6 +3039,11 @@ Things that are working as intended:
   menu, the Chief pill or the tab bar.
 - The app captures after a `HomeController` change. If no painted frame exists
   yet, the capture returns null and leaves the old PNG in place.
+- `preview_home` does not read whatever PNG happens to exist: it asks the app
+  for a capture and waits for `home.png.meta.json` to carry its request id. A
+  reply that starts with `stale:` means the app never finished that capture
+  (closed, paused in the background, or the board never painted), so the image
+  in the same reply is the previous board.
 - The hidden copy has the same width, padding and safe area as Home. It is
   behind the opaque tab stack at 1% opacity, so it keeps painting.
 - The poll is every 2 seconds while the app is alive. Nothing captures while
@@ -3040,11 +3053,11 @@ If the image is old:
 
 1. Open Home once. That forces the visible board to paint, and the next capture
    writes a fresh PNG.
-2. Wait for one poll after `render_home`; the model may have read the image
-   before the app repainted.
-3. Check `home.png`'s mtime against `home.json`'s. If `home.json` is newer, the
-   app has not repainted or the capture failed.
-4. Ask the agent to call `preview_home` again; it reports the PNG's timestamp.
+2. Read the `stale:` line before the image: if it says stale, the app was not
+   running or not painting, and the PNG is the previous board.
+3. Check `home.png.meta.json`'s `capturedAt` and `revision` against `home.json`'s
+   mtime.
+4. Call `preview_home` again; each call asks for a fresh capture.
 
 The capture is a design aid. A failed capture never fails a turn; it just leaves
 the previous image.
@@ -3264,6 +3277,7 @@ All paths below are relative to the app support directory unless marked guest.
 | `changelog.json` | The last version whose release notes were shown |
 | `workspace/.pocket/home.json` | The A2UI board written by `render_home` |
 | `workspace/.pocket/home.png` | The latest captured Home preview |
+| `workspace/.pocket/home.png.meta.json` | That capture's request id, time, board revision and size |
 | `workspace/.pocket/day.json` | The calendar/weather snapshot `read_day` returns |
 | `workspace/.pocket/memory-inbox.jsonl` | Facts the agent asked to remember, not yet drained |
 | `workspace/.pocket/docs.md` | The bundled handbook copied from `assets/agent_docs.md` |

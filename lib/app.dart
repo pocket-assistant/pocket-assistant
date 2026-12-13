@@ -276,6 +276,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   final _chatKey = GlobalKey<ChatScreenState>();
   late final HomeController _home;
   late final HomePreviewController _preview;
+  late final HomePreviewRequest _previewRequest;
   late final ProactiveController _proactive;
   late final TaskController _tasks;
   Timer? _timer;
@@ -288,6 +289,11 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _home = HomeController(dataDir: widget.settings.dataDir);
     _preview = HomePreviewController();
+    _previewRequest = HomePreviewRequest(
+      preview: _preview,
+      home: _home,
+      dataDir: widget.settings.dataDir,
+    )..start();
     _home.addListener(_captureHome);
     unawaited(_home.load());
     _proactive = ProactiveController(
@@ -341,9 +347,15 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
 
   /// After the board paints, leave the agent a PNG of exactly what the user
   /// sees. Offstage Home has no painted layer; the next visible frame writes it.
+  /// A pending `preview_home` request captures on its own and owns the meta
+  /// file until it answers, so this one stands down.
   void _captureHome() {
+    if (_previewRequest.busy) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_preview.write(widget.settings.dataDir));
+      if (!mounted || _previewRequest.busy) return;
+      unawaited(
+        _preview.write(widget.settings.dataDir, revision: _home.revision),
+      );
     });
   }
 
@@ -353,6 +365,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     _homeTicker?.cancel();
     _taskTicker?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    _previewRequest.dispose();
     _home.removeListener(_captureHome);
     _home.dispose();
     _proactive.dispose();

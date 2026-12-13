@@ -50,6 +50,8 @@ void main() {
     final preview = File('${data.path}/rootfs/root/.pi/agent/extensions/pocket-preview.ts');
     expect(preview.existsSync(), isTrue);
     expect(preview.readAsStringSync(), contains('preview_home'));
+    expect(preview.readAsStringSync(), contains('preview-request.json'));
+    expect(preview.readAsStringSync(), contains('home.png.meta.json'));
 
     final docs = File('${data.path}/rootfs/root/.pi/agent/extensions/pocket-docs.ts');
     expect(docs.existsSync(), isTrue);

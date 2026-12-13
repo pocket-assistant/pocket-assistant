@@ -5,6 +5,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pocketassistant/a2ui/home_controller.dart';
 import 'package:pocketassistant/a2ui/pocket_catalog.dart';
 
+String board(String text) => jsonEncode([
+  {
+    'version': '1.0',
+    'createSurface': {'surfaceId': 'home', 'catalogId': pocketCatalogId},
+  },
+  {
+    'version': '1.0',
+    'updateComponents': {
+      'surfaceId': 'home',
+      'components': [
+        {'id': 'root', 'component': 'Text', 'text': text},
+      ],
+    },
+  },
+]);
+
 void main() {
   late Directory data;
   late File file;
@@ -51,5 +67,39 @@ void main() {
 
     expect(home.isEmpty, isTrue);
     expect(home.error, isNotNull);
+  });
+
+  test('a same-size rewrite within the same mtime is detected', () async {
+    file.writeAsStringSync(board('AAAA'));
+    final home = HomeController(dataDir: data);
+    await home.load();
+    final revision = home.revision;
+    final modified = file.lastModifiedSync();
+    final length = file.lengthSync();
+
+    // 'AAAA' -> 'BBBB': same length, and the mtime is forced back.
+    file.writeAsStringSync(board('BBBB'));
+    file.setLastModifiedSync(modified);
+
+    expect(file.lengthSync(), length);
+    expect(file.lastModifiedSync(), modified);
+
+    await home.reloadIfChanged();
+
+    expect(home.revision, greaterThan(revision));
+    final components =
+        (home.messages.last['updateComponents'] as Map)['components'] as List;
+    expect((components.single as Map)['text'], 'BBBB');
+  });
+
+  test('an unchanged file is not reloaded on the poll', () async {
+    file.writeAsStringSync(board('AAAA'));
+    final home = HomeController(dataDir: data);
+    await home.load();
+    final revision = home.revision;
+
+    await home.reloadIfChanged();
+
+    expect(home.revision, revision);
   });
 }

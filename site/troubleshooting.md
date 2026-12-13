@@ -367,6 +367,11 @@ Things that are working as intended:
   menu, the Chief pill or the tab bar.
 - The app captures after a `HomeController` change. If no painted frame exists
   yet, the capture returns null and leaves the old PNG in place.
+- `preview_home` does not read whatever PNG happens to exist: it asks the app
+  for a capture and waits for `home.png.meta.json` to carry its request id. A
+  reply that starts with `stale:` means the app never finished that capture
+  (closed, paused in the background, or the board never painted), so the image
+  in the same reply is the previous board.
 - The hidden copy has the same width, padding and safe area as Home. It is
   behind the opaque tab stack at 1% opacity, so it keeps painting.
 - The poll is every 2 seconds while the app is alive. Nothing captures while
@@ -376,11 +381,11 @@ If the image is old:
 
 1. Open Home once. That forces the visible board to paint, and the next capture
    writes a fresh PNG.
-2. Wait for one poll after `render_home`; the model may have read the image
-   before the app repainted.
-3. Check `home.png`'s mtime against `home.json`'s. If `home.json` is newer, the
-   app has not repainted or the capture failed.
-4. Ask the agent to call `preview_home` again; it reports the PNG's timestamp.
+2. Read the `stale:` line before the image: if it says stale, the app was not
+   running or not painting, and the PNG is the previous board.
+3. Check `home.png.meta.json`'s `capturedAt` and `revision` against `home.json`'s
+   mtime.
+4. Call `preview_home` again; each call asks for a fresh capture.
 
 The capture is a design aid. A failed capture never fails a turn; it just leaves
 the previous image.
@@ -600,6 +605,7 @@ All paths below are relative to the app support directory unless marked guest.
 | `changelog.json` | The last version whose release notes were shown |
 | `workspace/.pocket/home.json` | The A2UI board written by `render_home` |
 | `workspace/.pocket/home.png` | The latest captured Home preview |
+| `workspace/.pocket/home.png.meta.json` | That capture's request id, time, board revision and size |
 | `workspace/.pocket/day.json` | The calendar/weather snapshot `read_day` returns |
 | `workspace/.pocket/memory-inbox.jsonl` | Facts the agent asked to remember, not yet drained |
 | `workspace/.pocket/docs.md` | The bundled handbook copied from `assets/agent_docs.md` |

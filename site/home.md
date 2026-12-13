@@ -234,8 +234,8 @@ The agent should not guess what its JSON looks like. `lib/a2ui/home_preview.dart
 captures the real painted surface and hands it back as an image.
 
 - `HomePreviewController` holds a `GlobalKey` on a `RepaintBoundary` and captures
-  it at `pixelRatio: 2`, then writes `workspace/.pocket/home.png` through a temp
-  file and rename.
+  it at `pixelRatio: 2`, then writes `workspace/.pocket/home.png` and its sidecar
+  `home.png.meta.json` through a temp file and rename.
 - The boundary is in the hidden `HomePreviewSurface` behind the opaque tab
   stack, not a headless renderer: the actual layout, wrapping, padding and safe
   area are what the user sees, even while Chat is in front.
@@ -246,13 +246,21 @@ captures the real painted surface and hands it back as an image.
   live painted layer.
 - Every accepted load notifies `HomeController`; the shell captures on the next
   frame. The 2-second `reloadIfChanged()` tick is what keeps that flow moving
-  while the app is open with Chat in front.
+  while the app is open with Chat in front. It hashes the file, so a rewrite with
+  the same length inside the mtime tick is still seen.
+- `preview_home` does not just read the PNG. It writes
+  `workspace/.pocket/preview-request.json` with an id, and the app's
+  `HomePreviewRequest` ticker (250 ms) forces a load, waits for the frame and
+  captures. The meta file carries that id, so the extension can tell a fresh
+  capture from the previous board.
 
-The `pocket-preview.ts` extension exposes `preview_home`. It reads the latest PNG
-and returns two content parts: a text line with the capture time and path, and
-the PNG itself as an image. If no preview exists it says so and asks the user to
-open Home once. A capture failure is swallowed: a design aid must never fail a
-turn.
+The `pocket-preview.ts` extension exposes `preview_home`. It asks for a capture
+and polls `home.png.meta.json` for its own id (100 ms, up to 4 s), then returns
+two content parts: a text line with the capture time, revision and path, and the
+PNG itself as an image. If the app does not answer in time it still returns the
+image, but the text starts with `stale:` so the agent does not describe an old
+board as current. If no preview exists it says so and asks the user to open Home
+once. A capture failure is swallowed: a design aid must never fail a turn.
 
 This closes the visual loop. The agent renders the real surface, looks at the
 screenshot, and fixes hierarchy, spacing, wrapping and empty space — rather than

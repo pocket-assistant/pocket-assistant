@@ -584,44 +584,91 @@ export default function (pi: ExtensionAPI) {
 }
 ''';
 
-/// A Pi extension that returns the latest Home screenshot. The app captures the
-/// real Flutter surface, so the agent checks the actual dashboard rather than a
+/// A Pi extension that returns a screenshot of Home. The app captures the real
+/// Flutter surface, so the agent checks the actual dashboard rather than a
 /// second rendering of its own JSON.
+///
+/// A bare read of `home.png` raced the app's 2-second poll, so `preview_home`
+/// asks for a capture and waits for the app to answer with the same id.
 const previewExtensionSource = r'''
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 
 const file = "/workspace/.pocket/home.png";
+const metaFile = "/workspace/.pocket/home.png.meta.json";
+const requestFile = "/workspace/.pocket/preview-request.json";
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+type PreviewMeta = {
+  id?: string | null;
+  capturedAt?: string;
+  revision?: number;
+  width?: number;
+  height?: number;
+};
+
+function readMeta(): PreviewMeta | null {
+  try {
+    return JSON.parse(readFileSync(metaFile, "utf8")) as PreviewMeta;
+  } catch {
+    return null;
+  }
+}
 
 export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: "preview_home",
     label: "Preview Home",
     description:
-      "Return the latest rendered screenshot of Home so you can check hierarchy, spacing, wrapping and empty space. Open Home once if no preview exists.",
+      "Capture Home as it is rendered now and return the image, so you can check hierarchy, spacing, wrapping and empty space. Open Home once if no preview exists.",
     promptGuidelines: [
       "Use preview_home after rendering Home or when the user says Home looks wrong.",
-      "Use the image to fix layout; do not guess what the board looks like."
+      "Use the image to fix layout; do not guess what the board looks like.",
+      "If the result says the capture is stale, say so instead of describing the old image as current."
     ],
     parameters: Type.Object({}),
     async execute() {
+      const id = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+      let asked = true;
+      try {
+        writeFileSync(requestFile, JSON.stringify({ id, requestedAt: new Date().toISOString() }));
+      } catch {
+        asked = false;
+      }
+      let meta = readMeta();
+      // The app checks the request every 250 ms; 100 ms for 4 s leaves room for
+      // a load, a frame and the PNG write.
+      for (let i = 0; asked && i < 40 && !(meta && meta.id === id); i++) {
+        await wait(100);
+        meta = readMeta();
+      }
+      const fresh = !!(meta && meta.id === id);
+
       if (!existsSync(file)) {
         return {
           content: [
             {
               type: "text",
-              text: "No Home preview yet. Ask the user to open Home once, then try again."
+              text: fresh
+                ? "The app captured Home but wrote no image. Ask the user to open Home once, then try again."
+                : "No Home preview yet. Ask the user to open Home once, then try again."
             }
           ],
           details: {}
         };
       }
       const data = readFileSync(file).toString("base64");
-      const at = statSync(file).mtime.toISOString();
+      const at = meta && meta.capturedAt ? meta.capturedAt : statSync(file).mtime.toISOString();
+      const size = meta && meta.width && meta.height ? ` (${meta.width}x${meta.height})` : "";
       return {
         content: [
-          { type: "text", text: "Latest Home screenshot at " + at + ": /workspace/.pocket/home.png" },
+          {
+            type: "text",
+            text: fresh
+              ? `Fresh Home screenshot from ${at}, board revision ${meta?.revision}${size}: /workspace/.pocket/home.png`
+              : `stale: the app did not finish a fresh capture, so this image is from ${at}${size}. Make sure the app is open, then call preview_home again.`
+          },
           { type: "image", data, mimeType: "image/png" }
         ],
         details: {}
