@@ -17,6 +17,16 @@ class ProactiveWorker(context: Context, params: WorkerParameters) :
     Worker(context, params) {
 
     override fun doWork(): Result {
+        // A killed process takes the relay with it; sharing is still on, so put
+        // the service back before the turn.
+        val prefs = applicationContext.getSharedPreferences("pocket", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("remote_service", false)) {
+            runCatching {
+                applicationContext.startForegroundService(
+                    android.content.Intent(applicationContext, AgentService::class.java),
+                )
+            }
+        }
         val engine = FlutterEngineCache.getInstance().get(App.ENGINE_ID)
             ?: return Result.success()
         val done = CountDownLatch(1)

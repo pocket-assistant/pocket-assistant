@@ -28,17 +28,19 @@ class AgentService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notification: Notification =
             Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle("Chief is working")
-                .setContentText("The agent keeps running while you are away.")
+                .setContentTitle("Pocket Assistant is reachable")
+                .setContentText("Remote device access stays on until you switch sharing off.")
                 .setSmallIcon(R.drawable.ic_stat_agent)
                 .setOngoing(true)
                 .build()
         startForeground(
             NOTIFICATION_ID,
             notification,
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
         )
-        return START_NOT_STICKY
+        // The relay and the tool server live in this process; ask the system to
+        // bring it back after a kill instead of waiting for the next launch.
+        return START_STICKY
     }
 
     companion object {

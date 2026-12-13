@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../agent/background.dart';
 import '../agent/harness_factory.dart';
 import '../pocketd/executor.dart';
 import '../pocketd/pocketd.dart';
@@ -100,7 +101,12 @@ class DevToolsController extends ChangeNotifier {
       await connectShizuku();
       unawaited(ensureConnected());
     }
-    if (settings.share) unawaited(_queued(_applyShare));
+    if (settings.share) {
+      // A process restarted by the worker has no UI state; sharing still owns
+      // the service.
+      unawaited(BackgroundWork.setRemote(true));
+      unawaited(_queued(_applyShare));
+    }
   }
 
   Future<void> setEnabled(bool value) async {
@@ -142,6 +148,8 @@ class DevToolsController extends ChangeNotifier {
       return;
     }
     await settings.setShare(value);
+    // Remote access owns the service, not just the turn that happens to run.
+    await BackgroundWork.setRemote(value);
     if (!value) {
       await _server?.setTailnet(null);
       relayStatus = 'Off';
@@ -393,6 +401,7 @@ class DevToolsController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     unawaited(_stopServer());
+    unawaited(BackgroundWork.setRemote(false));
     super.dispose();
   }
 }

@@ -18,4 +18,12 @@ class BackgroundWork {
       await _channel.invokeMethod('stop');
     } catch (_) {}
   }
+
+  /// The device tools are shared: keep the process (and the relay) alive until
+  /// the user turns sharing off, not only while a turn runs.
+  static Future<void> setRemote(bool on) async {
+    try {
+      await _channel.invokeMethod('remote', {'on': on});
+    } catch (_) {}
+  }
 }
