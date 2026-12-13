@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pocketassistant/update/release_channel.dart';
 import 'package:pocketassistant/update/updater.dart';
 
 void main() {
@@ -13,6 +14,7 @@ void main() {
   String? manifestSha;
   int? manifestSize;
   var rawManifest = '';
+  var releases = <Map<String, Object?>>[];
 
   setUp(() async {
     cache = await Directory.systemTemp.createTemp('updater-test');
@@ -21,10 +23,14 @@ void main() {
     manifestSha = null;
     manifestSize = null;
     rawManifest = '';
+    releases = [];
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
+      final path = request.uri.path;
       request.response.headers.contentType = ContentType.json;
-      if (request.uri.path == '/version.json') {
+      if (path == '/releases') {
+        request.response.write(jsonEncode(releases));
+      } else if (path.endsWith('/version.json')) {
         if (rawManifest.isNotEmpty) {
           request.response.write(rawManifest);
         } else {
@@ -35,7 +41,7 @@ void main() {
             'size': manifestSize ?? apkBytes.length,
           }));
         }
-      } else if (request.uri.path == '/pocket-assistant.apk') {
+      } else if (path.endsWith('/pocket-assistant.apk')) {
         request.response.add(apkBytes);
       } else {
         request.response.statusCode = HttpStatus.notFound;
@@ -51,19 +57,26 @@ void main() {
 
   Updater build({
     int installed = 17,
+    ReleaseChannel channel = ReleaseChannel.stable,
     Future<String> Function({
       required File file,
       required String sha256,
       required int versionCode,
     })? install,
   }) {
+    final base = 'http://127.0.0.1:${server.port}';
+    // Canary must resolve its tag, so it gets no fixed asset URLs.
+    final fixed = channel == ReleaseChannel.stable;
     final updater = Updater(
       installedVersionCode: () async => installed,
       install: install ?? ({required file, required sha256, required versionCode}) async => 'started',
       openInstallSettings: () async {},
       cacheDirectory: () async => cache,
-      manifestUrl: 'http://127.0.0.1:${server.port}/version.json',
-      downloadUrl: 'http://127.0.0.1:${server.port}/pocket-assistant.apk',
+      channel: channel,
+      manifestUrl: fixed ? '$base/version.json' : null,
+      downloadUrl: fixed ? '$base/pocket-assistant.apk' : null,
+      releasesApiUrl: '$base/releases?per_page=10',
+      releaseAssetBase: '$base/releases/download',
     );
     addTearDown(updater.dispose);
     return updater;
@@ -131,6 +144,46 @@ void main() {
 
     expect(updater.stage, UpdateStage.available);
     expect(updater.error, contains('incomplete'));
+  });
+
+  test('canary installs from the newest prerelease tag', () async {
+    releases = [
+      {'tag_name': 'v0.5.0', 'prerelease': false},
+      {'tag_name': 'v0.5.0-pre+2', 'prerelease': true},
+      {'tag_name': 'v0.5.0-pre+1', 'prerelease': true},
+    ];
+    releasedCode = 19;
+    final installedVersions = <int>[];
+    final updater = build(
+      channel: ReleaseChannel.canary,
+      install: ({required file, required sha256, required versionCode}) async {
+        installedVersions.add(versionCode);
+        expect(await file.readAsBytes(), apkBytes);
+        return 'started';
+      },
+    );
+
+    expect(await updater.check(), isTrue);
+    expect(updater.release?.versionCode, 19);
+    expect(updater.versionUrl, endsWith('/releases/download/v0.5.0-pre+2/version.json'));
+    expect(updater.apkUrl, endsWith('/releases/download/v0.5.0-pre+2/pocket-assistant.apk'));
+
+    await updater.download();
+    expect(updater.stage, UpdateStage.downloaded);
+
+    expect(await updater.install(), 'started');
+    expect(installedVersions, [19]);
+  });
+
+  test('canary stays quiet when there is no prerelease', () async {
+    releases = [
+      {'tag_name': 'v0.5.0', 'prerelease': false},
+    ];
+    final updater = build(channel: ReleaseChannel.canary);
+
+    expect(await updater.check(), isFalse);
+    expect(updater.release, isNull);
+    expect(updater.stage, UpdateStage.idle);
   });
 
   test('a malformed manifest is ignored instead of offered', () async {

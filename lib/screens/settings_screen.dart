@@ -197,13 +197,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     : null,
                 onTap: () => Navigator.of(sheet).pop(option),
               ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 6, 16, 18),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 18),
               child: Text(
-                'Canary follows main and updates on every push. Android will not '
-                'downgrade a version code, so switching back to Stable installs '
-                'the next daily stable release.',
-                style: TextStyle(fontSize: 11, height: 1.4, color: Pd.faint),
+                '${ReleaseChannel.canary.label} follows main and updates on every '
+                'push. Android will not downgrade a version code, so switching '
+                'back to Stable installs the next daily stable release.',
+                style: const TextStyle(fontSize: 11, height: 1.4, color: Pd.faint),
               ),
             ),
           ],

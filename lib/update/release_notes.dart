@@ -70,7 +70,7 @@ class ReleaseNotesStore {
   ) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
-      final request = await client.getUrl(Uri.parse(channel.notesUrl));
+      final request = await client.getUrl(Uri.parse(channel.notesUrlFor(version)));
       request.headers
         ..set(HttpHeaders.acceptHeader, 'application/vnd.github+json')
         ..set(HttpHeaders.userAgentHeader, 'PocketAssistant/$version')

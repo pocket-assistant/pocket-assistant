@@ -25,10 +25,16 @@ class Updater extends ChangeNotifier {
     ReleaseChannel channel = ReleaseChannel.stable,
     String? manifestUrl,
     String? downloadUrl,
+    String? releasesApiUrl,
+    String? releaseAssetBase,
     HttpClient? http,
   })  : _channel = channel,
-        versionUrl = manifestUrl ?? channel.versionUrl,
-        apkUrl = downloadUrl ?? channel.apkUrl,
+        // Canary has no fixed URLs; check() fills them from the newest prerelease.
+        versionUrl = manifestUrl ?? channel.versionUrl ?? '',
+        apkUrl = downloadUrl ?? channel.apkUrl ?? '',
+        _fixedUrls = manifestUrl != null || downloadUrl != null,
+        _releasesApiUrl = releasesApiUrl ?? channel.releasesApi,
+        _assetBase = releaseAssetBase ?? _defaultAssetBase,
         _installedVersionCode = installedVersionCode ?? platform.installedVersionCode,
         _install = install ?? platform.installApk,
         _openInstallSettings = openInstallSettings ?? platform.openInstallSettings,
@@ -44,10 +50,17 @@ class Updater extends ChangeNotifier {
   final Future<void> Function() _openInstallSettings;
   final Future<Directory> Function() _cacheDirectory;
   final HttpClient _http;
+  final bool _fixedUrls;
+  final String? _releasesApiUrl;
+  final String _assetBase;
   String versionUrl;
   String apkUrl;
   ReleaseChannel _channel;
   bool _checkAgain = false;
+  bool _resolved = false;
+
+  static const _defaultAssetBase =
+      'https://github.com/pocket-assistant/pocket-assistant/releases/download';
 
   ReleaseChannel get channel => _channel;
 
@@ -56,8 +69,9 @@ class Updater extends ChangeNotifier {
   void useChannel(ReleaseChannel channel) {
     if (_channel == channel) return;
     _channel = channel;
-    versionUrl = channel.versionUrl;
-    apkUrl = channel.apkUrl;
+    versionUrl = channel.versionUrl ?? '';
+    apkUrl = channel.apkUrl ?? '';
+    _resolved = false;
     // A download cannot be cancelled; let it finish and check the new channel
     // when the process is free again.
     if (_busy || stage == UpdateStage.downloading || stage == UpdateStage.installing) {
@@ -105,6 +119,9 @@ class Updater extends ChangeNotifier {
         stage = UpdateStage.idle;
         return false;
       }
+      if (_channel.isCanary && !_fixedUrls && !_resolved) {
+        await _resolvePrerelease();
+      }
       final request = await _http.getUrl(Uri.parse(versionUrl)).timeout(_timeout);
       final response = await request.close().timeout(_timeout);
       if (response.statusCode != HttpStatus.ok) {
@@ -139,6 +156,34 @@ class Updater extends ChangeNotifier {
         unawaited(check());
       }
     }
+  }
+
+  /// Canary publishes a new prerelease per push, so its tag is read once from
+  /// the releases list and its asset URLs are built from that tag.
+  Future<void> _resolvePrerelease() async {
+    final request = await _http.getUrl(Uri.parse(_releasesApiUrl!)).timeout(_timeout);
+    request.headers
+      ..set(HttpHeaders.acceptHeader, 'application/vnd.github+json')
+      ..set(HttpHeaders.userAgentHeader, 'PocketAssistant')
+      ..set('X-GitHub-Api-Version', '2022-11-28');
+    final response = await request.close().timeout(_timeout);
+    if (response.statusCode != HttpStatus.ok) {
+      throw HttpException('HTTP ${response.statusCode}');
+    }
+    final decoded = jsonDecode(await utf8.decodeStream(response).timeout(_timeout));
+    if (decoded is! List) throw const FormatException('releases is not a list');
+    String? tag;
+    for (final entry in decoded) {
+      if (entry is Map && entry['prerelease'] == true) {
+        final name = entry['tag_name'];
+        if (name is String && name.isNotEmpty) tag = name;
+        break;
+      }
+    }
+    if (tag == null) throw const FormatException('no prerelease');
+    versionUrl = '$_assetBase/$tag/version.json';
+    apkUrl = '$_assetBase/$tag/pocket-assistant.apk';
+    _resolved = true;
   }
 
   Future<void> download() async {

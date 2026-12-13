@@ -1,8 +1,9 @@
-name: Canary build
+name: Pre-release build
 
-# Every push to main becomes the rolling `canary` prerelease. Stable releases
-# use GitHub's `latest` and ignore prereleases, so this never changes the stable
-# channel. The two asset names are fixed, so the app's canary URLs never move.
+# Every push to main publishes its own prerelease, tagged v<base>-pre+<n>:
+# v0.11.2-pre+1, v0.11.2-pre+2, ... Each one carries the commits since the
+# previous pre-release. Stable releases keep GitHub's `latest`; the app's
+# pre-release channel resolves the newest prerelease through the releases API.
 on:
   push:
     branches: [main]
@@ -15,9 +16,11 @@ on:
 permissions:
   contents: write
 
+# Publishing two releases at once would reuse the same n; serialise and never
+# cancel a run that is already publishing.
 concurrency:
-  group: canary
-  cancel-in-progress: true
+  group: pre-release
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -26,6 +29,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+          # Tags decide the next n and the commit range for the notes.
+          fetch-depth: 0
 
       - uses: actions/setup-java@v4
         with:
@@ -73,28 +78,38 @@ jobs:
           keyPassword=$KEY_PASSWORD
           EOF
 
-      - name: Canary version
+      - name: Pre-release version
         id: version
         run: |
           set -euo pipefail
-          base=$(sed -n 's/^version: //p' pubspec.yaml)
-          name=${base%%+*}
-          # One clock for both channels: seconds since 2017-07-14. Every build,
-          # stable or canary, outranks every earlier build, so a canary pushed
-          # after a stable still installs. Fits the 32-bit code until 2084.
-          # shortcut: two builds starting in the same second share a code; the
-          # second is not offered. Rare enough to accept.
+          version=$(sed -n 's/^version: //p' pubspec.yaml)
+          base=${version%%+*}
+          git fetch --tags --force --quiet
+          prev=$(git tag --list "v${base}-pre+*" --sort=-v:refname | head -1)
+          n=$(( $(git tag --list "v${base}-pre+*" | wc -l) + 1 ))
+          name="${base}-pre+${n}"
+          tag="v${name}"
+          if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
+            echo "tag ${tag} already exists; refusing to reuse a version" >&2
+            exit 1
+          fi
+          # One clock for every channel: seconds since 2017-07-14. A later build,
+          # stable or pre-release, always outranks an earlier one.
           code=$(( $(date -u +%s) - 1500000000 ))
-          echo "name=${name}+${{ github.run_number }}" >> "$GITHUB_OUTPUT"
-          echo "code=${code}" >> "$GITHUB_OUTPUT"
+          {
+            echo "name=${name}"
+            echo "tag=${tag}"
+            echo "code=${code}"
+            echo "prev=${prev}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Fetch adb payload
         run: bash ./tool/fetch_adb.sh /tmp/adb-rt
 
-      - name: Bundle adb into the canary APK
+      - name: Bundle adb into the pre-release APK
         run: bash ./tool/bundle_adb.sh /tmp/adb-rt
 
-      - name: Build canary APK
+      - name: Build pre-release APK
         run: |
           flutter build apk --release --target-platform android-arm64 \
             --build-name "${{ steps.version.outputs.name }}" \
@@ -117,17 +132,38 @@ jobs:
           "$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | \
             grep -q '96f38faa81f8d7f9e08f5a9df8e002e8c3e8929436a06e4c4545b98d16fc9be3'
 
-      - name: Publish canary
+      - name: Write notes
+        run: |
+          set -euo pipefail
+          prev="${{ steps.version.outputs.prev }}"
+          if [ -n "$prev" ]; then
+            range="${prev}..HEAD"
+            heading="Since ${prev}"
+          else
+            last_stable=$(git tag --list 'v*' --sort=-creatordate | grep -v -- '-pre+' | head -1 || true)
+            range="${last_stable:+${last_stable}..HEAD}"
+            heading="Since ${last_stable:-the first commit}"
+          fi
+          {
+            echo "## What changed"
+            echo
+            echo "_${heading}._"
+            echo
+            git log --no-merges -40 --format='- %s (`%h`)' ${range}
+            echo
+            echo "Pre-release of ${{ steps.version.outputs.name }}. Stable users do not see it."
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
+      - name: Publish pre-release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          notes="Rolling canary v${{ steps.version.outputs.name }} · ${GITHUB_SHA::7} · $(date -u +%FT%TZ)"
-          if ! gh release view canary -R pocket-assistant/pocket-assistant >/dev/null 2>&1; then
-            gh release create canary -R pocket-assistant/pocket-assistant \
-              --prerelease --title "Canary" --notes "$notes"
-          else
-            gh release edit canary -R pocket-assistant/pocket-assistant --notes "$notes"
-          fi
-          gh release upload canary -R pocket-assistant/pocket-assistant \
-            dist/pocket-assistant.apk dist/version.json --clobber
+          tag="${{ steps.version.outputs.tag }}"
+          gh release create "$tag" -R pocket-assistant/pocket-assistant \
+            --prerelease \
+            --title "v${{ steps.version.outputs.name }}" \
+            --notes-file "$RUNNER_TEMP/notes.md"
+          gh release upload "$tag" -R pocket-assistant/pocket-assistant \
+            dist/pocket-assistant.apk dist/version.json

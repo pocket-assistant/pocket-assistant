@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag, for example v0.7.0
+        description: Release tag, for example v0.11.2
         required: true
       code:
         description: Version code override (empty uses YYMMDD*1000)
@@ -24,6 +24,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+          # The notes fall back to commits when there is no pre-release.
+          fetch-depth: 0
 
       - uses: actions/setup-java@v4
         with:
@@ -94,7 +96,8 @@ jobs:
         run: |
           flutter build apk --release --target-platform android-arm64 \
             --build-number "${{ steps.version.outputs.code }}" \
-            --dart-define=APP_VERSION="${{ steps.version.outputs.name }}"
+            --dart-define=APP_VERSION="${{ steps.version.outputs.name }}" \
+            --dart-define=DEVTOOLS=true
 
       - name: Make updater assets
         run: |
@@ -110,10 +113,41 @@ jobs:
           "$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | \
             grep -q '96f38faa81f8d7f9e08f5a9df8e002e8c3e8929436a06e4c4545b98d16fc9be3'
 
-      - name: Upload to the release
+      - name: Aggregate pre-release notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          gh release upload "${{ inputs.tag }}" dist/pocket-assistant.apk dist/version.json \
+          # Every pre-release since the last stable, oldest first. This is the
+          # daily release's body; nothing else is written by hand.
+          gh api "repos/pocket-assistant/pocket-assistant/releases?per_page=100" \
+            > "$RUNNER_TEMP/releases.json"
+          last_stable=$(jq -r '[.[] | select(.prerelease == false)] | sort_by(.created_at) | last | .created_at // ""' "$RUNNER_TEMP/releases.json")
+          notes=$(jq -r --arg after "$last_stable" '
+            [.[] | select(.prerelease and (.created_at > $after))] | sort_by(.created_at)
+            | .[] | "### \(.tag_name)\n\n\(.body)\n"' "$RUNNER_TEMP/releases.json")
+          if [ -z "$notes" ]; then
+            range=$(git tag --list 'v*' --sort=-creatordate | grep -v -- '-pre+' | head -1 || true)
+            notes=$(git log --no-merges -40 --format='- %s (`%h`)' ${range:+"${range}..HEAD"})
+          fi
+          {
+            echo "## ${{ inputs.tag }}"
+            echo
+            echo "$notes"
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="${{ inputs.tag }}"
+          if ! gh release view "$tag" -R pocket-assistant/pocket-assistant >/dev/null 2>&1; then
+            gh release create "$tag" -R pocket-assistant/pocket-assistant \
+              --title "$tag" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+          gh release edit "$tag" -R pocket-assistant/pocket-assistant \
+            --notes-file "$RUNNER_TEMP/notes.md"
+          gh release upload "$tag" dist/pocket-assistant.apk dist/version.json \
             --clobber -R pocket-assistant/pocket-assistant

@@ -3,8 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
-/// Canary builds opt into Developer Tools until the release gate exists. The
-/// stable workflow does not set this, so a stable APK never creates the bridge.
+/// Every release build sets this, and debug builds always have it; only a
+/// hand-built APK without the define can ship without the bridge.
 const bool devToolsBuild = bool.fromEnvironment(
   'DEVTOOLS',
   defaultValue: false,

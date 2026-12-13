@@ -287,8 +287,8 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
                   SelectableText(
                     'The phone relay listens on ${AdbBridge.serverPort}. On the LA '
                     'node set PHONE_PORT=${AdbBridge.serverPort} when that is not '
-                    'the default 5038. The phone must run a canary/DEVTOOLS build: '
-                    'a stable release has no relay.',
+                    'the default 5038. The phone must run a build with Developer '
+                    'Tools: every release and debug build has it.',
                     style: const TextStyle(
                       fontSize: 12,
                       height: 1.45,
