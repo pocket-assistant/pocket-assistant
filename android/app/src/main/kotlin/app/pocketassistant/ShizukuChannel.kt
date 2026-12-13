@@ -72,6 +72,7 @@ class ShizukuChannel(private val context: Context) {
             "granted" to granted,
             "preV11" to preV11,
             "version" to version,
+            "lastError" to (lastError ?: ""),
         )
     }
 
@@ -161,7 +162,15 @@ class ShizukuChannel(private val context: Context) {
     private var remote: IRemoteService? = null
     private var binding = false
 
-    private val death = IBinder.DeathRecipient { resetService() }
+    /// The last bind failure, shown on the Developer card so a device can be
+    /// diagnosed without adb. Cleared by a successful connection.
+    @Volatile
+    private var lastError: String? = null
+
+    private val death = IBinder.DeathRecipient {
+        lastError = "service died"
+        resetService()
+    }
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -171,12 +180,16 @@ class ShizukuChannel(private val context: Context) {
                 binding = false
                 if (service != null && next != null) {
                     runCatching { service.linkToDeath(death, 0) }
+                    lastError = null
                 }
                 changed.signalAll()
             }
         }
 
-        override fun onServiceDisconnected(name: ComponentName?) = resetService()
+        override fun onServiceDisconnected(name: ComponentName?) {
+            lastError = "service disconnected"
+            resetService()
+        }
     }
 
     private fun resetService() {
@@ -203,6 +216,7 @@ class ShizukuChannel(private val context: Context) {
                 )
             } catch (e: Throwable) {
                 binding = false
+                lastError = "bind failed: ${reason(e)}"
                 throw e
             }
         }
@@ -211,6 +225,7 @@ class ShizukuChannel(private val context: Context) {
             if (left <= 0) {
                 // A callback may still arrive; the next exec binds if not.
                 binding = false
+                lastError = "bind timed out after ${BIND_TIMEOUT_MS}ms"
                 return@withLock null
             }
             left = try {
@@ -264,7 +279,7 @@ class ShizukuChannel(private val context: Context) {
         private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
         private const val PROCESS_SUFFIX = "shizuku"
         private const val SERVICE_VERSION = 1
-        private const val BIND_TIMEOUT_MS = 10000
+        private const val BIND_TIMEOUT_MS = 20000
         private const val DEFAULT_TIMEOUT_MS = 30000
         private const val MAX_TIMEOUT_MS = 30000
     }

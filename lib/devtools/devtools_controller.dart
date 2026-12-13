@@ -78,6 +78,9 @@ class DevToolsController extends ChangeNotifier {
   /// not installed / stopped / permission needed / ready, from the bridge.
   String shizukuStatus = 'unknown';
   bool shizukuReady = false;
+
+  /// The bridge's own last bind failure, shown on the Developer card.
+  String? shizukuError;
   bool busy = false;
   Future<void>? _connecting;
   DateTime? _lastAttempt;
@@ -257,6 +260,7 @@ class DevToolsController extends ChangeNotifier {
     await server?.stop();
     shizukuReady = false;
     shizukuStatus = 'unknown';
+    shizukuError = null;
   }
 
   /// Connects to a running Shizuku and asks for the grant. Called on launch,
@@ -277,6 +281,8 @@ class DevToolsController extends ChangeNotifier {
   /// Reads the bridge's own state; the Developer screen calls this on a timer.
   Future<void> refreshShizuku() async {
     final map = await ShizukuExecutor().status();
+    final lastError = (map['lastError'] as String?)?.trim();
+    shizukuError = (lastError == null || lastError.isEmpty) ? null : lastError;
     final available = map['available'] != false;
     final running = map['running'] == true;
     final installed = map['installed'] == true;

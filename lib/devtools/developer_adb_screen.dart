@@ -241,6 +241,17 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
                         color: Pd.muted,
                       ),
                     ),
+                    if (devtools.shizukuError != null) ...[
+                      const SizedBox(height: 8),
+                      SelectableText(
+                        'Last bridge error: ${devtools.shizukuError}',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          height: 1.4,
+                          color: Pd.stuckAmber,
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 12),
                     const Text(
                       'Tailnet URL',
