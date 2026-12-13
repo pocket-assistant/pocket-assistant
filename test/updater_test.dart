@@ -16,6 +16,7 @@ void main() {
   var rawManifest = '';
   var releases = <Map<String, Object?>>[];
   var manifestHits = 0;
+  var releasesHits = 0;
 
   setUp(() async {
     cache = await Directory.systemTemp.createTemp('updater-test');
@@ -26,11 +27,13 @@ void main() {
     rawManifest = '';
     releases = [];
     manifestHits = 0;
+    releasesHits = 0;
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
       final path = request.uri.path;
       request.response.headers.contentType = ContentType.json;
       if (path == '/releases') {
+        releasesHits++;
         request.response.write(jsonEncode(releases));
       } else if (path.endsWith('/version.json')) {
         manifestHits++;
@@ -227,6 +230,21 @@ void main() {
       updater.versionUrl,
       endsWith('/releases/download/v0.5.0-pre+2/version.json'),
     );
+  });
+
+  test('every canary check re-resolves the tag', () async {
+    releases = [
+      {
+        'tag_name': 'v0.5.0-pre+1',
+        'prerelease': true,
+        'published_at': '2026-12-13T12:00:00Z',
+      },
+    ];
+    final updater = build(channel: ReleaseChannel.canary);
+    await updater.check();
+    await updater.check();
+    // A cached tag hid releases published after launch.
+    expect(releasesHits, 2);
   });
 
   test('canary stays quiet when there is no prerelease', () async {

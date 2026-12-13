@@ -57,7 +57,6 @@ class Updater extends ChangeNotifier {
   String apkUrl;
   ReleaseChannel _channel;
   bool _checkAgain = false;
-  bool _resolved = false;
 
   static const _defaultAssetBase =
       'https://github.com/pocket-assistant/pocket-assistant/releases/download';
@@ -71,7 +70,6 @@ class Updater extends ChangeNotifier {
     _channel = channel;
     versionUrl = channel.versionUrl ?? '';
     apkUrl = channel.apkUrl ?? '';
-    _resolved = false;
     // A download cannot be cancelled; let it finish and check the new channel
     // when the process is free again.
     if (_busy || stage == UpdateStage.downloading || stage == UpdateStage.installing) {
@@ -136,7 +134,9 @@ class Updater extends ChangeNotifier {
         stage = UpdateStage.idle;
         return false;
       }
-      if (_channel.isCanary && !_fixedUrls && !_resolved) {
+      if (_channel.isCanary && !_fixedUrls) {
+        // Always resolve: a cached tag meant a release published after launch
+        // was invisible until the channel was toggled.
         await _resolvePrerelease();
       }
       final request = await _http.getUrl(Uri.parse(versionUrl)).timeout(_timeout);
@@ -204,7 +204,6 @@ class Updater extends ChangeNotifier {
     if (tag == null) throw const FormatException('no prerelease');
     versionUrl = '$_assetBase/$tag/version.json';
     apkUrl = '$_assetBase/$tag/pocket-assistant.apk';
-    _resolved = true;
   }
 
   Future<void> download() async {
