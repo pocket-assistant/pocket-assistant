@@ -458,7 +458,8 @@ export default function (pi: ExtensionAPI) {
       "File a task for a subagent that works read-only: it can read and report, never run a shell, edit or write. The app starts it after this turn ends.",
     promptGuidelines: [
       "Use create_task when the work is self-contained and the conversation should stay with the user.",
-      "The goal must stand on its own: the subagent sees only the title and the goal, and cannot ask a question."
+      "The goal must stand on its own: the subagent sees only the title and the goal, and cannot ask a question.",
+      "A task runs on the Task model from Settings when the user set one, otherwise on the chat model."
     ],
     parameters: Type.Object({
       title: Type.String({ description: "One line the user sees on the Tasks list." }),
@@ -470,7 +471,7 @@ export default function (pi: ExtensionAPI) {
         })
       ),
       skills: Type.Optional(Type.Array(Type.String(), { description: "Skill ids the task relies on." })),
-      model: Type.Optional(Type.String({ description: "Provider model id; omit for the chat model." }))
+      model: Type.Optional(Type.String({ description: "Provider model id; overrides the Task model from Settings for this task." }))
     }),
     async execute(_toolCallId, params) {
       const id = "t-" + Date.now();

@@ -92,7 +92,7 @@ same content is hosted at
 | `read_day` | Read the app's day snapshot: local time, next 24h calendar, weather. |
 | `preview_home` | Return the rendered Home screenshot. |
 | `read_docs` | Read this handbook (sections by topic, or `all`). |
-| `create_task`, `start_task`, `check_tasks` | File read-only work for a subagent, start it now, and read the results. |
+| `create_task`, `start_task`, `check_tasks` | File read-only work for a subagent, start it now, and read the results. A task runs on the Task model from Settings unless `create_task` passes a model. |
 | `post_to_chat` | One short message to Chat from a proactive or task run; nothing posts otherwise. |
 | `device_info`, `device_logcat`, `device_dumpsys`, `device_screenshot`, `device_packages`, `device_activity` | The phone's shell through Developer Tools, when it is on. Read-only here; writes belong to the LA agent. |
 | `report_bug` | Queue a report for this app or harness; the app attaches the build and files a GitHub issue through the sign-in in Settings → Report a bug. |

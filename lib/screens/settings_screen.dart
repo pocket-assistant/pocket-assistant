@@ -83,6 +83,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           accent: settings.model.isEmpty,
                           onTap: () => _pickModel(context),
                         ),
+                        // Empty is a real choice here: the Chat model is the
+                        // fallback, so no accent for "not set".
+                        _Row(
+                          label: 'Task model',
+                          value: settings.taskModel.isEmpty
+                              ? 'same as Chat'
+                              : settings.taskModel,
+                          onTap: () => _pickModel(context, task: true),
+                        ),
                         _Row(
                           label: 'API key',
                           value: settings.hasKey ? 'in Keystore' : 'not set',
@@ -309,11 +318,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<void> _pickModel(BuildContext context) async {
+  /// One sheet for both models. `task` adds a "same as Chat" entry and saves
+  /// through `selectTaskModel`; Chat keeps `selectModel` and has no empty choice.
+  Future<void> _pickModel(BuildContext context, {bool task = false}) async {
     final settings = widget.settings;
     if (!settings.provider.canFetchModels && settings.provider.models.isEmpty) {
       return;
     }
+    final current = task ? settings.taskModel : settings.model;
+    Future<void> pick(String value) => task
+        ? settings.selectTaskModel(value)
+        : settings.selectModel(value);
 
     await showModalBottomSheet<void>(
       context: context,
@@ -375,6 +390,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ),
                   const Divider(height: 1, color: Pd.hairline),
+                  if (task)
+                    ListTile(
+                      title: const Text(
+                        'Same as Chat',
+                        style: TextStyle(fontSize: 13.5),
+                      ),
+                      trailing: current.isEmpty
+                          ? const Icon(Icons.check, color: Pd.accent)
+                          : null,
+                      onTap: () async {
+                        await pick('');
+                        if (context.mounted) Navigator.of(context).pop();
+                      },
+                    ),
                   Expanded(
                     child: list.isEmpty
                         ? Center(
@@ -412,11 +441,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                           color: Pd.muted,
                                         ),
                                       ),
-                                trailing: m.id == settings.model
+                                trailing: m.id == current
                                     ? const Icon(Icons.check, color: Pd.accent)
                                     : null,
                                 onTap: () async {
-                                  await settings.selectModel(m.id);
+                                  await pick(m.id);
                                   if (context.mounted) {
                                     Navigator.of(context).pop();
                                   }

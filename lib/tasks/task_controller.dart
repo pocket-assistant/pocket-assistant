@@ -61,10 +61,17 @@ class TaskController extends ChangeNotifier {
   /// costs one command, never the batch.
   Future<bool> drain() async {
     final file = _commands;
-    if (!file.existsSync()) return false;
+    // Claim the file before reading: a command appended between the read and
+    // the delete is left for the next drain instead of being deleted unread.
+    final claimed = File('${file.path}.drain');
+    try {
+      file.renameSync(claimed.path);
+    } on FileSystemException {
+      return false;
+    }
     var changed = false;
     try {
-      for (final line in file.readAsLinesSync()) {
+      for (final line in claimed.readAsLinesSync()) {
         if (line.trim().isEmpty) continue;
         try {
           final decoded = jsonDecode(line);
@@ -76,7 +83,7 @@ class TaskController extends ChangeNotifier {
           // One malformed line costs one command, not the batch.
         }
       }
-      file.deleteSync();
+      claimed.deleteSync();
     } on FileSystemException catch (e) {
       debugPrint('tasks: could not drain commands: $e');
     }
@@ -158,7 +165,20 @@ class TaskController extends ChangeNotifier {
       task.status = TaskStatus.running;
       task.updatedAt = DateTime.now();
       store.upsert(task);
-      await _runner.run(task);
+      // The subagent files its done or blocked command from inside a turn that
+      // can run for minutes, so keep reading while it works.
+      final watch = Stopwatch()..start();
+      final ticker = Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => unawaited(drain()),
+      );
+      try {
+        await _runner.run(task);
+      } finally {
+        ticker.cancel();
+        watch.stop();
+        debugPrint('tasks: run ${watch.elapsedMilliseconds}ms');
+      }
       await drain();
       final current = store.byId(task.id) ?? task;
       // The subagent's own commands decide done and blocked. A turn that ended
@@ -199,10 +219,16 @@ class TaskController extends ChangeNotifier {
       harness = choice.harness;
       ran = true;
       try {
-        await harness
-            .send(buildReviewPrompt(task))
-            .forEach((event) {})
-            .timeout(const Duration(minutes: 2));
+        final watch = Stopwatch()..start();
+        try {
+          await harness
+              .send(buildReviewPrompt(task))
+              .forEach((event) {})
+              .timeout(const Duration(minutes: 2));
+        } finally {
+          watch.stop();
+          debugPrint('tasks: review ${watch.elapsedMilliseconds}ms');
+        }
       } on TimeoutException {
         // The review is best effort; the task is finished either way.
       } catch (e) {

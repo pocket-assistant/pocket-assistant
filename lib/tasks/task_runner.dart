@@ -10,6 +10,13 @@ import '../settings/app_settings.dart';
 import '../skills/skill_store.dart';
 import 'task.dart';
 
+/// Which model a task turn runs on: the task's own choice, else the Task model
+/// from Settings, else null so the harness falls back to the Chat model.
+String? taskModelFor(Task task, AppSettings settings) {
+  if (task.model?.isNotEmpty ?? false) return task.model;
+  return settings.taskModel.isEmpty ? null : settings.taskModel;
+}
+
 /// One task subagent turn. It runs in its own Pi session with no shell and no
 /// edits: the subagent can read and report, not change the phone. Completion is
 /// a command the controller applies; the turn itself only says it ended.
@@ -59,7 +66,7 @@ class TaskRunner {
           sessionId: 'task-${task.id}',
           onlyTools: task.tools,
           extraTools: const ['complete_task', 'block_task'],
-          model: task.model,
+          model: taskModelFor(task, settings),
         );
         if (!choice.real) {
           await choice.harness.dispose();

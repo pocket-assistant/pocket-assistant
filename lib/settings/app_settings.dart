@@ -85,6 +85,10 @@ class AppSettings extends ChangeNotifier {
 
   String providerId = 'opencode-go';
   String model = '';
+
+  /// The model a task subagent runs on. Empty means the Chat model, which is
+  /// slower but always exists.
+  String taskModel = '';
   String? baseUrl;
   bool hasKey = false;
   List<ModelInfo> models = const [];
@@ -108,6 +112,7 @@ class AppSettings extends ChangeNotifier {
         if (decoded is Map<String, dynamic>) {
           providerId = (decoded['providerId'] as String?) ?? providerId;
           model = (decoded['model'] as String?) ?? model;
+          taskModel = (decoded['taskModel'] as String?) ?? taskModel;
           baseUrl = decoded['baseUrl'] as String?;
           releaseChannel = ReleaseChannel.fromName(decoded['releaseChannel']);
           final raw = decoded['models'];
@@ -129,11 +134,15 @@ class AppSettings extends ChangeNotifier {
     if (!providerCatalog.any((p) => p.id == providerId)) {
       providerId = providerCatalog.first.id;
       model = '';
+      taskModel = '';
       baseUrl = null;
     }
     // A model we did not fetch is a guess, and a guessed id fails at the first
     // request. If this provider can fetch, an empty cache means no model yet.
-    if (provider.canFetchModels && models.isEmpty) model = '';
+    if (provider.canFetchModels && models.isEmpty) {
+      model = '';
+      taskModel = '';
+    }
     try {
       final stored = await _storage
           .read(key: _keyName)
@@ -152,6 +161,8 @@ class AppSettings extends ChangeNotifier {
     providerId = option.id;
     baseUrl = option.baseUrl;
     model = option.models.isNotEmpty ? option.models.first : '';
+    // The old provider's task model id means nothing here.
+    taskModel = '';
     models = const [];
     modelsFetchedAt = null;
     lastFetchError = null;
@@ -162,6 +173,12 @@ class AppSettings extends ChangeNotifier {
 
   Future<void> selectModel(String value) async {
     model = value;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> selectTaskModel(String value) async {
+    taskModel = value;
     notifyListeners();
     await _save();
   }
@@ -227,6 +244,7 @@ class AppSettings extends ChangeNotifier {
       jsonEncode({
         'providerId': providerId,
         'model': model,
+        'taskModel': taskModel,
         'releaseChannel': releaseChannel.name,
         if (baseUrl != null) 'baseUrl': baseUrl,
         if (modelsFetchedAt != null)

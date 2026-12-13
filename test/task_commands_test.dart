@@ -81,6 +81,31 @@ void main() {
     expect(store.byId('t-1')!.status, TaskStatus.running);
   });
 
+  test('a claim left by an interrupted drain is not read again', () async {
+    store.upsert(
+      Task(
+        id: 't-1',
+        title: 'Read',
+        goal: 'Read it',
+        createdAt: DateTime(2026, 12, 13, 9),
+        updatedAt: DateTime(2026, 12, 13, 9),
+      ),
+    );
+    final stale = jsonEncode({'op': 'done', 'id': 't-1', 'result': 'stale'});
+    final claim = File('${commands.path}.drain')
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('$stale\n');
+
+    expect(await controller.drain(), isFalse);
+    expect(store.byId('t-1')!.status, TaskStatus.todo);
+
+    // A fresh append takes the claim's place and is read.
+    write([jsonEncode({'op': 'start', 'id': 't-1'})]);
+    expect(await controller.drain(), isTrue);
+    expect(store.byId('t-1')!.status, TaskStatus.running);
+    expect(claim.existsSync(), isFalse);
+  });
+
   test('drops unknown ids and malformed lines without losing the rest', () async {
     write([
       'not json',

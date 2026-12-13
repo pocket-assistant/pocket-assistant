@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -151,6 +152,48 @@ void main() {
     await controller.pump();
 
     expect(store.byId('t-1')!.status, TaskStatus.done);
+    controller.dispose();
+  });
+
+  test('a done command lands while the turn is still running', () async {
+    final store = TaskStore(dataDir: data);
+    await store.load();
+    store.upsert(task('t-1'));
+    final started = Completer<void>();
+    final release = Completer<void>();
+    final runner = TaskRunner(
+      settings: settings,
+      harnessOverride: () => _CommandHarness(() async {
+        started.complete();
+        await release.future;
+      }),
+    );
+    final controller = TaskController(
+      settings: settings,
+      store: store,
+      runner: runner,
+    );
+
+    final pump = controller.pump();
+    await started.future;
+    await writeCommand({'op': 'done', 'result': 'Read the repo.'});
+
+    // The turn is still blocked on the gate; only the drain timer can see it.
+    final deadline = DateTime.now().add(const Duration(seconds: 5));
+    while (store.byId('t-1')!.status != TaskStatus.done &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(release.isCompleted, isFalse);
+    expect(store.byId('t-1')!.status, TaskStatus.done);
+
+    release.complete();
+    await pump;
+
+    final finished = store.byId('t-1')!;
+    expect(finished.status, TaskStatus.done);
+    expect(finished.result, 'Read the repo.');
+    expect(finished.reviewed, isTrue);
     controller.dispose();
   });
 
