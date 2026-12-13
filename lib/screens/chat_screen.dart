@@ -33,6 +33,7 @@ class ChatScreen extends StatefulWidget {
   const ChatScreen({
     required this.settings,
     this.onBeforeSend,
+    this.onTurnEnded,
     this.connectors,
     this.harness,
     this.memory,
@@ -48,6 +49,10 @@ class ChatScreen extends StatefulWidget {
   /// Called before every turn; the shell uses it to stop a proactive run that
   /// would otherwise touch the same Pi session.
   final Future<void> Function()? onBeforeSend;
+
+  /// Called once a turn is over and the gate is free; the shell uses it to
+  /// start work the agent filed during the turn.
+  final VoidCallback? onTurnEnded;
   final ConnectorSettings? connectors;
   final MemoryStore? memory;
   final SkillStore? skills;
@@ -516,6 +521,7 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       final memory = widget.memory;
       if (memory != null) unawaited(memory.drainInbox());
       if (_mcpDirty) unawaited(_syncMcp());
+      widget.onTurnEnded?.call();
       if (mounted) setState(() => _busySince = null);
     }
   }

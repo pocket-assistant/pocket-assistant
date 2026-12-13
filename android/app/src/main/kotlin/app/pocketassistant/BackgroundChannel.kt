@@ -26,6 +26,11 @@ class BackgroundChannel(private val context: Context) {
                         context.stopService(Intent(context, AgentService::class.java))
                         result.success(true)
                     }
+                    "scheduleProactive" -> {
+                        val minutes = (call.argument<Number>("minutes") ?: 60).toLong()
+                        ProactiveScheduler.setInterval(context, minutes)
+                        result.success(true)
+                    }
                     else -> result.notImplemented()
                 }
             }

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../a2ui/home_controller.dart';
+import '../background/proactive_schedule.dart';
 import '../proactive/day_context.dart';
 import '../proactive/proactive_controller.dart';
 import '../proactive/proactive_store.dart';
@@ -49,6 +50,34 @@ class _ProactiveScreenState extends State<ProactiveScreen> with WidgetsBindingOb
     if (mounted) setState(() => _calendar = granted);
   }
 
+  static String _intervalLabel(int minutes) {
+    if (minutes % 60 == 0) {
+      final hours = minutes ~/ 60;
+      return hours == 1 ? '1h' : '${hours}h';
+    }
+    return '${minutes}m';
+  }
+
+  Future<void> _editOffHours(ProactiveStore store, int day) async {
+    final current = store.offHours[day] ?? const OffHours(22 * 60, 7 * 60);
+    final start = await showTimePicker(
+      context: context,
+      helpText: 'Off from',
+      initialTime: TimeOfDay(hour: current.start ~/ 60, minute: current.start % 60),
+    );
+    if (start == null || !mounted) return;
+    final end = await showTimePicker(
+      context: context,
+      helpText: 'Back on at',
+      initialTime: TimeOfDay(hour: current.end ~/ 60, minute: current.end % 60),
+    );
+    if (end == null || !mounted) return;
+    await store.setOffHours(
+      day,
+      OffHours(start.hour * 60 + start.minute, end.hour * 60 + end.minute),
+    );
+  }
+
   Future<void> _allowCalendar() async {
     await CalendarAccess.request();
     await Future<void>.delayed(const Duration(milliseconds: 600));
@@ -86,7 +115,9 @@ class _ProactiveScreenState extends State<ProactiveScreen> with WidgetsBindingOb
                           title: const Text('Update Home through the day',
                               style: TextStyle(fontSize: 15, color: Pd.ink)),
                           subtitle: Text(
-                            store.enabled ? 'on · ${store.level.detail}' : 'paused',
+                            store.enabled
+                                ? 'every ${_intervalLabel(store.intervalMinutes)}'
+                                : 'paused',
                             style: const TextStyle(fontSize: 12, color: Pd.muted),
                           ),
                           value: store.enabled,
@@ -98,15 +129,35 @@ class _ProactiveScreenState extends State<ProactiveScreen> with WidgetsBindingOb
                             spacing: 8,
                             runSpacing: 8,
                             children: [
-                              for (final level in ProactiveLevel.values)
+                              for (final minutes in const [15, 30, 60, 120, 240])
                                 ChoiceChip(
-                                  label: Text(level.label),
-                                  selected: store.level == level,
-                                  onSelected: (_) => store.setLevel(level),
+                                  label: Text(_intervalLabel(minutes)),
+                                  selected: store.intervalMinutes == minutes,
+                                  onSelected: (_) async {
+                                    await store.setInterval(minutes);
+                                    await scheduleProactive(store.intervalMinutes);
+                                  },
                                 ),
                             ],
                           ),
                         ),
+                      ]),
+                      const SizedBox(height: 20),
+                      const _Section('OFF HOURS'),
+                      _Card(children: [
+                        for (var day = 1; day <= 7; day++) ...[
+                          if (day > 1)
+                            const Divider(height: 1, indent: 14, endIndent: 14, color: Pd.hairline),
+                          _DayHours(
+                            day: day,
+                            hours: store.offHours[day],
+                            onToggle: (on) => store.setOffHours(
+                              day,
+                              on ? const OffHours(22 * 60, 7 * 60) : null,
+                            ),
+                            onEdit: () => _editOffHours(store, day),
+                          ),
+                        ],
                       ]),
                       const SizedBox(height: 20),
                       const _Section('THE DAY'),
@@ -234,6 +285,59 @@ class _ProactiveScreenState extends State<ProactiveScreen> with WidgetsBindingOb
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+const _dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+class _DayHours extends StatelessWidget {
+  const _DayHours({
+    required this.day,
+    required this.hours,
+    required this.onToggle,
+    required this.onEdit,
+  });
+
+  final int day;
+  final OffHours? hours;
+  final ValueChanged<bool> onToggle;
+  final VoidCallback onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = _dayNames[day - 1];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 2, 8, 2),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 42,
+            child: Text(name, style: const TextStyle(fontSize: 13, color: Pd.ink)),
+          ),
+          Expanded(
+            child: TextButton(
+              style: TextButton.styleFrom(
+                alignment: Alignment.centerLeft,
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(0, 40),
+              ),
+              onPressed: hours == null ? null : onEdit,
+              child: Text(
+                hours?.label ?? 'No off hours',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: hours == null ? Pd.muted : Pd.accentInk,
+                ),
+              ),
+            ),
+          ),
+          Switch(
+            value: hours != null,
+            onChanged: onToggle,
+          ),
+        ],
       ),
     );
   }

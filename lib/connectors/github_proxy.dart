@@ -152,11 +152,15 @@ class GitHubProxy {
 
   /// Environment Pi and its shell inherit. GH_HOST is an enterprise host, which
   /// is why gh uses GH_ENTERPRISE_TOKEN; both tokens here are the launch token.
+  ///
+  /// Only gh needs the certificate: git is rewritten to the plain-HTTP proxy in
+  /// .gitconfig, so a CA there is both unnecessary and a trap — once the proxy
+  /// is cleared the file is gone and every git command dies with "Problem with
+  /// the SSL CA cert" instead of falling back to the system store.
   Map<String, String> get environment => {
         'GH_HOST': apiHost,
         'GH_ENTERPRISE_TOKEN': launchToken,
         'SSL_CERT_FILE': '/root/.pocket/gh-cert.pem',
-        'GIT_SSL_CAINFO': '/root/.pocket/gh-cert.pem',
       };
 
   String get gitConfig => '''

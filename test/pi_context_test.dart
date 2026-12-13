@@ -54,6 +54,11 @@ void main() {
     final docs = File('${data.path}/rootfs/root/.pi/agent/extensions/pocket-docs.ts');
     expect(docs.existsSync(), isTrue);
     expect(docs.readAsStringSync(), contains('read_docs'));
+
+    final tasks = File('${data.path}/rootfs/root/.pi/agent/extensions/pocket-tasks.ts');
+    expect(tasks.existsSync(), isTrue);
+    expect(tasks.readAsStringSync(), contains('create_task'));
+    expect(tasks.readAsStringSync(), contains('complete_task'));
   });
 
   test('memory off removes the generated context and extension, not the skills', () async {

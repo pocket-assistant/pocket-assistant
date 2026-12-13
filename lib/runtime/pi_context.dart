@@ -35,6 +35,8 @@ class PiContextWriter {
       File('${_agentDir.path}/extensions/pocket-devtools.ts');
   File get _postExtensionFile =>
       File('${_agentDir.path}/extensions/pocket-post.ts');
+  File get _tasksExtensionFile =>
+      File('${_agentDir.path}/extensions/pocket-tasks.ts');
 
   void write({MemoryStore? memory, SkillStore? skills, bool devtools = false}) {
     try {
@@ -44,6 +46,7 @@ class PiContextWriter {
       _writePreviewExtension();
       _writeDocsExtension();
       _writePostExtension();
+      _writeTasksExtension();
       _writeDevTools(devtools);
       if (memory != null && skills != null) {
         _writeMemory(memory);
@@ -72,6 +75,13 @@ class PiContextWriter {
   void _writePostExtension() {
     _postExtensionFile.parent.createSync(recursive: true);
     _postExtensionFile.writeAsStringSync(chatPostExtensionSource);
+  }
+
+  /// Task filing and completion are core to the Tasks screen, so the extension
+  /// is present on every build; the app allowlists only the tools the run needs.
+  void _writeTasksExtension() {
+    _tasksExtensionFile.parent.createSync(recursive: true);
+    _tasksExtensionFile.writeAsStringSync(tasksExtensionSource);
   }
 
   void _writePreviewExtension() {
@@ -345,6 +355,165 @@ export default function (pi: ExtensionAPI) {
   });
 }
 ''';
+/// A Pi extension that gives the main agent a way to file read-only work for a
+/// subagent, and the subagent a way to report back. The guest never writes the
+/// task list: it appends commands the app drains and applies.
+const tasksExtensionSource = r'''
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+
+const dir = "/workspace/.pocket";
+const commands = dir + "/task-commands.jsonl";
+const store = dir + "/tasks.json";
+const current = dir + "/task-current";
+
+function append(command: Record<string, unknown>) {
+  mkdirSync(dir, { recursive: true });
+  appendFileSync(commands, JSON.stringify(command) + "\n");
+}
+
+function currentId(): string {
+  try {
+    return existsSync(current) ? readFileSync(current, "utf8").trim() : "";
+  } catch {
+    return "";
+  }
+}
+
+export default function (pi: ExtensionAPI) {
+  pi.registerTool({
+    name: "create_task",
+    label: "Create task",
+    description:
+      "File a task for a subagent that works read-only: it can read and report, never run a shell, edit or write. The app starts it after this turn ends.",
+    promptGuidelines: [
+      "Use create_task when the work is self-contained and the conversation should stay with the user.",
+      "The goal must stand on its own: the subagent sees only the title and the goal, and cannot ask a question."
+    ],
+    parameters: Type.Object({
+      title: Type.String({ description: "One line the user sees on the Tasks list." }),
+      goal: Type.String({ description: "What to do, in enough detail to finish without asking." }),
+      tools: Type.Optional(
+        Type.Array(Type.String(), {
+          description:
+            "A subset of: read, grep, find, ls, codemode, read_day, preview_home, read_docs, post_to_chat. Writes are refused."
+        })
+      ),
+      skills: Type.Optional(Type.Array(Type.String(), { description: "Skill ids the task relies on." })),
+      model: Type.Optional(Type.String({ description: "Provider model id; omit for the chat model." }))
+    }),
+    async execute(_toolCallId, params) {
+      const id = "t-" + Date.now();
+      append({
+        op: "create",
+        id,
+        title: params.title,
+        goal: params.goal,
+        tools: Array.isArray(params.tools) ? params.tools : [],
+        skills: Array.isArray(params.skills) ? params.skills : [],
+        model: params.model
+      });
+      return {
+        content: [{ type: "text", text: "Task filed: " + id }],
+        details: {}
+      };
+    }
+  });
+
+  pi.registerTool({
+    name: "start_task",
+    label: "Start task",
+    description: "Start a todo task now instead of waiting for the next queue pump.",
+    parameters: Type.Object({
+      id: Type.String({ description: "The task id, as returned by create_task." })
+    }),
+    async execute(_toolCallId, params) {
+      append({ op: "start", id: params.id });
+      return {
+        content: [{ type: "text", text: "Task " + params.id + " queued to start." }],
+        details: {}
+      };
+    }
+  });
+
+  pi.registerTool({
+    name: "check_tasks",
+    label: "Check tasks",
+    description:
+      "Read the task list with status, result and block reason, so you can review what the subagents did.",
+    promptGuidelines: [
+      "Use check_tasks before telling the user a task is finished, and after a review request."
+    ],
+    parameters: Type.Object({}),
+    async execute() {
+      let tasks: unknown = [];
+      try {
+        tasks = existsSync(store) ? JSON.parse(readFileSync(store, "utf8")) : [];
+      } catch {
+        tasks = [];
+      }
+      if (!Array.isArray(tasks) || tasks.length === 0) {
+        return { content: [{ type: "text", text: "No tasks yet." }], details: {} };
+      }
+      const summary = tasks.map((task: any) => ({
+        id: task.id,
+        title: task.title,
+        status: task.status,
+        result: task.result ?? null,
+        blockReason: task.blockReason ?? null
+      }));
+      return {
+        content: [{ type: "text", text: JSON.stringify(summary) }],
+        details: {}
+      };
+    }
+  });
+
+  pi.registerTool({
+    name: "complete_task",
+    label: "Complete task",
+    description:
+      "Finish the task you are running and report the result. Only a task subagent has a current task.",
+    parameters: Type.Object({
+      result: Type.String({ description: "What you found or produced, in a few sentences." })
+    }),
+    async execute(_toolCallId, params) {
+      const id = currentId();
+      if (!id) {
+        return {
+          content: [{ type: "text", text: "No task is running, so there is nothing to complete." }],
+          details: {}
+        };
+      }
+      append({ op: "done", id, result: params.result });
+      return { content: [{ type: "text", text: "Task completed." }], details: {} };
+    }
+  });
+
+  pi.registerTool({
+    name: "block_task",
+    label: "Block task",
+    description:
+      "Stop the task you are running because it cannot be finished, and say why.",
+    parameters: Type.Object({
+      reason: Type.String({ description: "What stopped you, in one or two sentences." })
+    }),
+    async execute(_toolCallId, params) {
+      const id = currentId();
+      if (!id) {
+        return {
+          content: [{ type: "text", text: "No task is running, so there is nothing to block." }],
+          details: {}
+        };
+      }
+      append({ op: "blocked", id, reason: params.reason });
+      return { content: [{ type: "text", text: "Task blocked." }], details: {} };
+    }
+  });
+}
+''';
+
 /// A Pi extension that returns the latest Home screenshot. The app captures the
 /// real Flutter surface, so the agent checks the actual dashboard rather than a
 /// second rendering of its own JSON.

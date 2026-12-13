@@ -3,44 +3,58 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
-enum ProactiveLevel { quiet, normal, eager }
+/// One day's quiet window, in minutes since midnight. A window that starts
+/// later than it ends runs past midnight, which is the normal case: 22:00–07:00.
+@immutable
+class OffHours {
+  const OffHours(this.start, this.end);
 
-extension ProactiveLevelLabel on ProactiveLevel {
-  String get label => switch (this) {
-        ProactiveLevel.quiet => 'Quiet',
-        ProactiveLevel.normal => 'Normal',
-        ProactiveLevel.eager => 'Eager',
-      };
+  final int start;
+  final int end;
 
-  String get detail => switch (this) {
-        ProactiveLevel.quiet => 'one card a day',
-        ProactiveLevel.normal => 'up to three cards a day',
-        ProactiveLevel.eager => 'up to six cards a day',
-      };
+  bool get crossesMidnight => start > end;
+  bool get allDay => start == end;
 
-  int get dailyCap => switch (this) {
-        ProactiveLevel.quiet => 1,
-        ProactiveLevel.normal => 3,
-        ProactiveLevel.eager => 6,
-      };
+  bool contains(DateTime at) {
+    if (allDay) return true;
+    final minute = at.hour * 60 + at.minute;
+    return crossesMidnight
+        ? minute >= start || minute < end
+        : minute >= start && minute < end;
+  }
 
-  Duration get cooldown => switch (this) {
-        ProactiveLevel.quiet => const Duration(hours: 6),
-        ProactiveLevel.normal => const Duration(minutes: 45),
-        ProactiveLevel.eager => const Duration(minutes: 15),
-      };
+  String get label => '${_clock(start)}–${_clock(end)}';
+
+  static String _clock(int minutes) {
+    final h = (minutes ~/ 60) % 24;
+    final m = minutes % 60;
+    final hour = h % 12 == 0 ? 12 : h % 12;
+    final suffix = h < 12 ? 'AM' : 'PM';
+    return '$hour:${m.toString().padLeft(2, '0')} $suffix';
+  }
+
+  Map<String, int> toJson() => {'start': start, 'end': end};
+
+  static OffHours? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final start = (value['start'] as num?)?.toInt();
+    final end = (value['end'] as num?)?.toInt();
+    if (start == null || end == null) return null;
+    if (start < 0 || start > 1439 || end < 0 || end > 1439) return null;
+    return OffHours(start, end);
+  }
 }
 
-/// What the app remembers about proactive runs. The cap, cooldown and seen
-/// signals are the difference between a useful board and the same question
-/// every time the app opens.
+/// The proactive loop's settings and its last run. There is no daily cap: the
+/// interval and the per-day off hours are the whole policy. The store still
+/// remembers what it did so the Activity card and the day snapshot can say.
 class ProactiveStore extends ChangeNotifier {
   ProactiveStore({required Directory dataDir, bool? fahrenheit})
       : _directory = dataDir,
-        fahrenheit = fahrenheit ?? _localeUsesFahrenheit();
+        fahrenheit = fahrenheit ?? _localeUsesFahrenheit() {
+    _offHours.addAll(_defaultOffHours());
+  }
 
-  /// US locales expect °F; everyone else starts in °C. The Proactivity screen
-  /// makes it an explicit choice after that.
   static bool _localeUsesFahrenheit() {
     try {
       return Platform.localeName.toLowerCase().contains('_us');
@@ -50,12 +64,20 @@ class ProactiveStore extends ChangeNotifier {
   }
 
   static const _fileName = 'proactive.json';
-  static const _maxSeen = 60;
+
+  /// 15 minutes is the floor work can be scheduled at anyway.
+  static const minIntervalMinutes = 15;
+  static const maxIntervalMinutes = 24 * 60;
+
+  static Map<int, OffHours> _defaultOffHours() => {
+        for (var day = 1; day <= 7; day++) day: const OffHours(22 * 60, 7 * 60),
+      };
 
   final Directory _directory;
-  final Set<String> _seen = {};
+  final Map<int, OffHours> _offHours = {};
+
   bool enabled = true;
-  ProactiveLevel level = ProactiveLevel.normal;
+  int intervalMinutes = 60;
   String city = '';
   bool fahrenheit;
   DateTime? lastRunAt;
@@ -65,7 +87,9 @@ class ProactiveStore extends ChangeNotifier {
 
   int get runsToday => _runsToday;
   DateTime? get runsDate => _runsDate;
-  Set<String> get seen => Set.unmodifiable(_seen);
+
+  /// DateTime.weekday (1 = Monday) to its off window. Missing means "not off".
+  Map<int, OffHours> get offHours => Map.unmodifiable(_offHours);
 
   File get _file => File('${_directory.path}/$_fileName');
 
@@ -76,10 +100,11 @@ class ProactiveStore extends ChangeNotifier {
         final decoded = jsonDecode(file.readAsStringSync());
         if (decoded is Map) {
           enabled = decoded['enabled'] != false;
-          level = ProactiveLevel.values.firstWhere(
-            (value) => value.name == decoded['level'],
-            orElse: () => ProactiveLevel.normal,
-          );
+          // Older files carried level + a daily cap. Map them once so an
+          // upgrade does not silently reset the loop.
+          final interval = (decoded['intervalMinutes'] as num?)?.toInt();
+          intervalMinutes = (interval ?? _legacyInterval(decoded['level']))
+              .clamp(minIntervalMinutes, maxIntervalMinutes);
           city = (decoded['city'] as String?)?.trim() ?? '';
           if (decoded['fahrenheit'] is bool) {
             fahrenheit = decoded['fahrenheit'] as bool;
@@ -88,9 +113,13 @@ class ProactiveStore extends ChangeNotifier {
           lastOutcome = decoded['lastOutcome'] as String?;
           _runsToday = (decoded['runs'] as num?)?.toInt() ?? 0;
           _runsDate = DateTime.tryParse((decoded['runsDate'] ?? '').toString());
-          final seen = decoded['seen'];
-          if (seen is List) {
-            _seen.addAll(seen.whereType<String>());
+          final hours = decoded['offHours'];
+          if (hours is Map) {
+            _offHours.clear();
+            for (var day = 1; day <= 7; day++) {
+              final parsed = OffHours.fromJson(hours['$day']);
+              if (parsed != null) _offHours[day] = parsed;
+            }
           }
         }
       }
@@ -101,22 +130,32 @@ class ProactiveStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool inQuietHours([DateTime? at]) {
-    final hour = (at ?? DateTime.now()).hour;
-    return hour >= 22 || hour < 7;
+  static int _legacyInterval(Object? level) => switch (level) {
+        'quiet' => 360,
+        'eager' => 15,
+        _ => 60,
+      };
+
+  /// True while the current day's window, or the tail of yesterday's
+  /// cross-midnight window, covers [at].
+  bool inOffHours(DateTime at) {
+    final today = _offHours[at.weekday];
+    if (today != null && today.contains(at)) return true;
+    final yesterday = _offHours[at.weekday == 1 ? 7 : at.weekday - 1];
+    if (yesterday != null && yesterday.crossesMidnight) {
+      final minute = at.hour * 60 + at.minute;
+      if (minute < yesterday.end) return true;
+    }
+    return false;
   }
 
-  /// Whether a new run is allowed right now. A signal also has to be present;
-  /// this only answers the budget question.
+  /// No cap: a run is due when the loop is on, the day is not off, and the
+  /// interval has passed since the last run.
   bool canRun(DateTime now) {
-    if (!enabled || inQuietHours(now)) return false;
-    _rollDay(now);
-    if (_runsToday >= level.dailyCap) return false;
+    if (!enabled || inOffHours(now)) return false;
     final last = lastRunAt;
-    return last == null || now.difference(last) >= level.cooldown;
+    return last == null || now.difference(last) >= Duration(minutes: intervalMinutes);
   }
-
-  bool hasSeen(String signal) => _seen.contains(signal);
 
   Future<void> recordRun({
     required String signal,
@@ -125,19 +164,14 @@ class ProactiveStore extends ChangeNotifier {
   }) async {
     final now = at ?? DateTime.now();
     _rollDay(now);
-    _seen.add(signal);
     _runsToday++;
     lastRunAt = now;
     lastOutcome = outcome;
-    while (_seen.length > _maxSeen) {
-      _seen.remove(_seen.first);
-    }
     notifyListeners();
     await _save();
   }
 
-  /// Dismissing the card snoozes the whole loop: the same question must not
-  /// return on the next resume.
+  /// Dismissing the card snoozes the loop for one interval.
   Future<void> dismiss({DateTime? at}) async {
     lastRunAt = at ?? DateTime.now();
     lastOutcome = 'dismissed';
@@ -151,8 +185,18 @@ class ProactiveStore extends ChangeNotifier {
     await _save();
   }
 
-  Future<void> setLevel(ProactiveLevel value) async {
-    level = value;
+  Future<void> setInterval(int minutes) async {
+    intervalMinutes = minutes.clamp(minIntervalMinutes, maxIntervalMinutes);
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setOffHours(int weekday, OffHours? hours) async {
+    if (hours == null) {
+      _offHours.remove(weekday);
+    } else {
+      _offHours[weekday] = hours;
+    }
     notifyListeners();
     await _save();
   }
@@ -170,7 +214,6 @@ class ProactiveStore extends ChangeNotifier {
   }
 
   Future<void> clearHistory() async {
-    _seen.clear();
     _runsToday = 0;
     _runsDate = null;
     lastRunAt = null;
@@ -195,14 +238,14 @@ class ProactiveStore extends ChangeNotifier {
       _directory.createSync(recursive: true);
       final encoded = jsonEncode({
         'enabled': enabled,
-        'level': level.name,
+        'intervalMinutes': intervalMinutes,
+        'offHours': {for (final entry in _offHours.entries) '${entry.key}': entry.value.toJson()},
         'city': city,
         'fahrenheit': fahrenheit,
         if (lastRunAt != null) 'lastRunAt': lastRunAt!.toIso8601String(),
         if (lastOutcome != null) 'lastOutcome': lastOutcome,
         'runs': _runsToday,
         if (_runsDate != null) 'runsDate': _runsDate!.toIso8601String(),
-        'seen': _seen.toList(),
       });
       final temp = File('${_file.path}.tmp');
       temp.writeAsStringSync(encoded);

@@ -28,6 +28,9 @@ void main() {
     });
     await tester.pumpWidget(MaterialApp(home: ProactiveScreen(controller: controller, home: home)));
     await tester.pumpAndSettle();
+    // The off-hours card sits above Activity; scroll it into view.
+    await tester.drag(find.byType(ListView), const Offset(0, -900));
+    await tester.pumpAndSettle();
     expect(find.text('No run yet'), findsNothing);
     expect(find.text('Last activity'), findsOneWidget);
     expect(find.textContaining('2:34 PM · dismissed'), findsOneWidget);
@@ -44,32 +47,55 @@ void main() {
     expect(await drainChatPosts(data), isEmpty);
   });
 
-  test('the daily cap stops runs and resets the next day', () async {
+  test('the interval is the whole budget; there is no daily cap', () async {
     final store = ProactiveStore(dataDir: data);
     await store.load();
     final at = DateTime(2026, 12, 11, 9);
 
     expect(store.canRun(at), isTrue);
-    for (var i = 0; i < 3; i++) {
+    await store.recordRun(signal: 's', outcome: 'updated', at: at);
+    expect(store.canRun(at.add(const Duration(minutes: 30))), isFalse);
+    expect(store.canRun(at.add(const Duration(minutes: 61))), isTrue);
+
+    // A busy day still runs: nothing counts cards.
+    for (var i = 0; i < 6; i++) {
       await store.recordRun(
         signal: 's$i',
         outcome: 'updated',
-        at: at.add(Duration(minutes: 60 * i)),
+        at: at.add(Duration(hours: i)),
       );
     }
-
-    expect(store.canRun(at.add(const Duration(hours: 4))), isFalse);
-    expect(store.canRun(DateTime(2026, 12, 12, 9)), isTrue);
-    expect(store.runsToday, 0);
+    expect(store.canRun(at.add(const Duration(hours: 7))), isTrue);
   });
 
-  test('quiet hours and a paused loop block a run', () async {
+  test('off hours are per day and wrap past midnight', () async {
     final store = ProactiveStore(dataDir: data);
     await store.load();
 
-    expect(store.canRun(DateTime(2026, 12, 11, 23)), isFalse);
+    // Monday 22:00–07:00 by default.
+    expect(store.canRun(DateTime(2026, 12, 14, 23)), isFalse); // Mon night
+    expect(store.canRun(DateTime(2026, 12, 15, 1)), isFalse); // Tue, tail of Mon
+    expect(store.canRun(DateTime(2026, 12, 15, 9)), isTrue);
+
+    // A day with no window is free, once the previous night is over.
+    await store.setOffHours(DateTime.tuesday, null);
+    expect(store.canRun(DateTime(2026, 12, 22, 9)), isTrue);
+  });
+
+  test('a paused loop blocks a run, and the legacy level migrates', () async {
+    final store = ProactiveStore(dataDir: data);
+    await store.load();
     await store.setEnabled(false);
     expect(store.canRun(DateTime(2026, 12, 11, 9)), isFalse);
+
+    File('${data.path}/proactive.json').writeAsStringSync(
+      '{"enabled":true,"level":"eager","city":"Fresno"}',
+    );
+    final migrated = ProactiveStore(dataDir: data);
+    await migrated.load();
+    expect(migrated.intervalMinutes, 15);
+    expect(migrated.offHours.length, 7);
+    expect(migrated.city, 'Fresno');
   });
 
   test('the prompt carries the day and the Home contract', () {

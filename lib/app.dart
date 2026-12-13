@@ -20,6 +20,7 @@ import 'devtools/devtools_controller.dart';
 import 'devtools/devtools_settings.dart';
 import 'settings/app_settings.dart';
 import 'skills/skill_store.dart';
+import 'tasks/task_controller.dart';
 import 'theme/tokens.dart';
 import 'update/release_channel.dart';
 import 'update/release_notes.dart';
@@ -276,8 +277,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   late final HomeController _home;
   late final HomePreviewController _preview;
   late final ProactiveController _proactive;
+  late final TaskController _tasks;
   Timer? _timer;
   Timer? _homeTicker;
+  Timer? _taskTicker;
 
   @override
   void initState() {
@@ -301,8 +304,16 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         if (mounted) unawaited(_proactive.maybeRun());
       }),
     );
-    // A slow foreground tick catches a calendar item that comes into range
-    // while the app is open. Closed-app runs are the next release.
+    _tasks = TaskController(
+      settings: widget.settings,
+      memory: widget.memory,
+      skills: widget.skills,
+      onPost: (text) => _chatKey.currentState?.post(text),
+      onSessionChanged: () => _chatKey.currentState?.markSessionChanged(),
+    );
+    unawaited(_tasks.load().then((_) => _tasks.pump()));
+    // The in-app tick is the fallback: WorkManager wakes a closed app, and the
+    // store's interval and off hours decide whether either one runs.
     _timer = Timer.periodic(
       const Duration(minutes: 15),
       (_) => unawaited(_proactive.maybeRun()),
@@ -313,6 +324,11 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       const Duration(seconds: 2),
       (_) => unawaited(_home.reloadIfChanged()),
     );
+    // Tasks advance while the tab is open; a hidden tab waits for resume or a
+    // Chat turn instead of polling in the background.
+    _taskTicker = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (_index == 2) unawaited(_tasks.pump());
+    });
   }
 
   @override
@@ -320,6 +336,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     if (state != AppLifecycleState.resumed) return;
     unawaited(_home.load());
     unawaited(_proactive.maybeRun());
+    unawaited(_tasks.pump());
   }
 
   /// After the board paints, leave the agent a PNG of exactly what the user
@@ -334,10 +351,12 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   void dispose() {
     _timer?.cancel();
     _homeTicker?.cancel();
+    _taskTicker?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _home.removeListener(_captureHome);
     _home.dispose();
     _proactive.dispose();
+    _tasks.dispose();
     super.dispose();
   }
 
@@ -369,8 +388,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     final next = index.clamp(0, 2).toInt();
     if (next == _index) return;
     setState(() => _index = next);
-    // The agent may have written a new board while Chat was open.
+    // The agent may have written a new board or filed work while Chat was open.
     if (next == 0) unawaited(_home.load());
+    if (next == 2) unawaited(_tasks.pump());
   }
 
   /// A flick, or a long drag, moves one tab. The distance check keeps a slow
@@ -444,8 +464,17 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                             skills: widget.skills,
                             devtools: widget.devtools,
                             dayStore: _proactive.store,
+                            onTurnEnded: () => unawaited(_tasks.pump()),
                           ),
-                          TasksScreen(settings: widget.settings),
+                          TasksScreen(
+                            controller: _tasks,
+                            onAsk: (prompt) {
+                              setState(() => _index = 1);
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                _chatKey.currentState?.ask(prompt);
+                              });
+                            },
+                          ),
                         ],
                       ),
                     ),

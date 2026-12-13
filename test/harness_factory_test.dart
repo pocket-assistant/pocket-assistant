@@ -61,6 +61,24 @@ void main() {
     expect(tools, containsAll(['read', 'grep', 'find', 'ls', 'codemode', 'render_home', 'read_docs', 'post_to_chat']));
   });
 
+  test('a task can narrow the read-only tools but never escape them', () {
+    final settings = AppSettings(dataDir: Directory.systemTemp)
+      ..providerId = 'opencode-go'
+      ..model = 'deepseek-v4.1-flash';
+
+    final args = buildPiArgs(
+      settings,
+      readOnly: true,
+      onlyTools: const ['read', 'grep', 'bash', 'write'],
+      extraTools: const ['complete_task', 'block_task'],
+    );
+    final tools = args[args.indexOf('--tools') + 1].split(',');
+    expect(tools, containsAll(['read', 'grep', 'complete_task', 'block_task']));
+    expect(tools, isNot(contains('bash')));
+    expect(tools, isNot(contains('write')));
+    expect(tools, isNot(contains('render_home')));
+  });
+
   test('remember is only in the allowlist when memory is on', () {
     final settings = AppSettings(dataDir: Directory.systemTemp)
       ..providerId = 'opencode-go'
@@ -71,6 +89,36 @@ void main() {
 
     final on = buildPiArgs(settings, memoryTool: true);
     expect(on[on.indexOf('--tools') + 1].split(','), containsAll(['remember', 'recall']));
+  });
+
+  test('a task run appends its tools and overrides the chat model', () {
+    final settings = AppSettings(dataDir: Directory.systemTemp)
+      ..providerId = 'opencode-go'
+      ..model = 'chat-model';
+
+    final args = buildPiArgs(
+      settings,
+      readOnly: true,
+      sessionId: 'task-t-1',
+      extraTools: const ['complete_task', 'block_task'],
+      model: 'task-model',
+    );
+
+    expect(args[args.indexOf('--session-id') + 1], 'task-t-1');
+    expect(args[args.indexOf('--model') + 1], 'task-model');
+    final tools = args[args.indexOf('--tools') + 1].split(',');
+    expect(tools, containsAll(['complete_task', 'block_task']));
+
+    final chat = buildPiArgs(settings);
+    final chatTools = chat[chat.indexOf('--tools') + 1].split(',');
+    expect(chatTools, containsAll(['create_task', 'start_task', 'check_tasks']));
+    expect(chatTools, isNot(contains('complete_task')));
+
+    final proactive = buildPiArgs(settings, readOnly: true);
+    expect(
+      proactive[proactive.indexOf('--tools') + 1].split(','),
+      isNot(contains('create_task')),
+    );
   });
 
   test('no stored key returns a harness that fails before Pi starts', () async {

@@ -87,8 +87,9 @@ class ProactiveController extends ChangeNotifier {
     if (!force && !store.canRun(now)) return;
 
     final calendar = await CalendarAccess.read();
-    final signal = _signal(now, calendar.events, force);
-    if (signal == null) return;
+    // The interval is the trigger now: every due turn runs, and the prompt
+    // still lets the agent reply NOTHING without touching Home.
+    final signal = force ? 'manual' : 'scheduled';
     if (!force && !store.canRun(DateTime.now())) return;
 
     _running = true;
@@ -143,29 +144,6 @@ class ProactiveController extends ChangeNotifier {
   Future<void> dismiss() => store.dismiss();
 
   Future<void> runNow() => maybeRun(force: true);
-
-  String? _signal(DateTime now, List<CalendarEvent> events, bool force) {
-    if (force) return 'manual';
-    if (now.hour >= 5 && now.hour < 11) {
-      final key = 'morning:${now.year}-${now.month}-${now.day}';
-      if (!store.hasSeen(key)) return key;
-    }
-    final soon = now.add(const Duration(hours: 2));
-    for (final event in events) {
-      if (event.allDay) continue;
-      if (event.start.isBefore(now.subtract(const Duration(minutes: 5)))) continue;
-      if (event.start.isAfter(soon)) continue;
-      final key = 'event:${event.id}';
-      if (!store.hasSeen(key)) return key;
-    }
-    // A board left alone all afternoon goes stale. Refresh it at most every
-    // two hours; the daily cap and cooldown still decide whether it may run.
-    final last = store.lastRunAt;
-    if (last == null || now.difference(last) >= const Duration(hours: 2)) {
-      return 'stale:${now.year}-${now.month}-${now.day}-${now.hour ~/ 2}';
-    }
-    return null;
-  }
 
   Future<WeatherSnapshot?> _weatherFor(String city) async {
     if (city.isEmpty) return null;

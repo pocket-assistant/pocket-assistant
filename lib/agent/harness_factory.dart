@@ -88,6 +88,9 @@ List<String> buildPiArgs(
   bool devtools = false,
   bool readOnly = false,
   String sessionId = 'pocket',
+  List<String> extraTools = const [],
+  List<String>? onlyTools,
+  String? model,
 }) {
   final deviceTools = devtools
       ? ',device_info,device_logcat,device_dumpsys,device_screenshot,device_packages,device_activity'
@@ -95,9 +98,48 @@ List<String> buildPiArgs(
   // Read-only runs share the Chat session but get no shell, no edits and no
   // file writes. Home, the day snapshot and an explicit chat post are its only
   // outputs, and it cannot touch the device tools.
-  final tools = readOnly
-      ? 'read,grep,find,ls,codemode,render_home,read_day,preview_home,read_docs,post_to_chat'
-      : 'read,bash,edit,write,grep,find,ls,codemode,render_home,read_day,preview_home,read_docs';
+  //
+  // A task names the tools it needs; only names in this set survive, so a main
+  // agent cannot widen a subagent into bash or edits by asking for them.
+  const readOnlyNames = {
+    'read',
+    'grep',
+    'find',
+    'ls',
+    'codemode',
+    'render_home',
+    'read_day',
+    'preview_home',
+    'read_docs',
+    'post_to_chat',
+  };
+  final requested = onlyTools
+      ?.where((name) => readOnlyNames.contains(name))
+      .toList(growable: false);
+  final base = readOnly
+      ? (requested == null || requested.isEmpty
+          ? readOnlyNames.toList(growable: false)
+          : requested)
+      : const [
+          'read',
+          'bash',
+          'edit',
+          'write',
+          'grep',
+          'find',
+          'ls',
+          'codemode',
+          'render_home',
+          'read_day',
+          'preview_home',
+          'read_docs',
+          'create_task',
+          'start_task',
+          'check_tasks',
+        ];
+  final tools = base.join(',');
+  // A task subagent adds only the two tools it needs to report back.
+  final extra = extraTools.isEmpty ? '' : ',${extraTools.join(',')}';
   final args = <String>[
     '--mode', 'rpc',
     '--session-dir', '/workspace/.pi/sessions',
@@ -105,10 +147,11 @@ List<String> buildPiArgs(
     // --tools is an allowlist. An extension tool that is not named here is
     // registered but disabled, so remember only appears when memory is on.
     '--tools',
-    '$tools${memoryTool ? ',remember,recall' : ''}${readOnly ? '' : deviceTools}',
+    '$tools${memoryTool ? ',remember,recall' : ''}${readOnly ? '' : deviceTools}$extra',
     '--provider', settings.providerId,
   ];
-  if (settings.model.isNotEmpty) args.addAll(['--model', settings.model]);
+  final chosenModel = model ?? settings.model;
+  if (chosenModel.isNotEmpty) args.addAll(['--model', chosenModel]);
   return args;
 }
 
@@ -125,6 +168,9 @@ Future<HarnessChoice> buildHarness(
   bool devtools = false,
   bool readOnly = false,
   String sessionId = 'pocket',
+  List<String> extraTools = const [],
+  List<String>? onlyTools,
+  String? model,
 }) async {
   // Credentials come before the runtime: launching Pi without a key only turns
   // a Settings omission into a process that fails later, less clearly.
@@ -137,7 +183,8 @@ Future<HarnessChoice> buildHarness(
     );
   }
 
-  if (settings.model.isEmpty) {
+  final chosenModel = model ?? settings.model;
+  if (chosenModel.isEmpty) {
     return HarnessChoice(
       FakeHarness(),
       real: false,
@@ -234,6 +281,9 @@ Future<HarnessChoice> buildHarness(
           devtools: devtools,
           readOnly: readOnly,
           sessionId: sessionId,
+          extraTools: extraTools,
+          onlyTools: onlyTools,
+          model: chosenModel,
         ),
       ]),
       workingDirectory: layout.dataDir.path,
@@ -247,7 +297,7 @@ Future<HarnessChoice> buildHarness(
       managed,
       real: true,
       reason:
-          'pi · ${settings.providerId} · ${settings.model}'
+          'pi · ${settings.providerId} · $chosenModel'
           '${proxy == null ? "" : " · key held by the app"}'
           '${git == null ? "" : " · git via app proxy"}',
     );
