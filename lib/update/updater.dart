@@ -185,12 +185,18 @@ class Updater extends ChangeNotifier {
     }
     final decoded = jsonDecode(await utf8.decodeStream(response).timeout(_timeout));
     if (decoded is! List) throw const FormatException('releases is not a list');
+    // The releases list is sorted by tag name, so pre+9 sits above pre+10
+    // (string order). Newest means most recently published, not first.
     String? tag;
+    DateTime? newest;
     for (final entry in decoded) {
-      if (entry is Map && entry['prerelease'] == true) {
-        final name = entry['tag_name'];
-        if (name is String && name.isNotEmpty) tag = name;
-        break;
+      if (entry is! Map || entry['prerelease'] != true) continue;
+      final name = entry['tag_name'];
+      if (name is! String || name.isEmpty) continue;
+      final published = DateTime.tryParse('${entry['published_at']}');
+      if (tag == null || (published != null && (newest == null || published.isAfter(newest)))) {
+        tag = name;
+        newest = published;
       }
     }
     if (tag == null) throw const FormatException('no prerelease');

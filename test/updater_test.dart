@@ -187,6 +187,25 @@ void main() {
     expect(installedVersions, [19]);
   });
 
+  test('the newest prerelease is by publication, not tag order', () async {
+    releases = [
+      {
+        'tag_name': 'v0.5.0-pre+9',
+        'prerelease': true,
+        'published_at': '2026-12-13T12:00:00Z',
+      },
+      {
+        'tag_name': 'v0.5.0-pre+10',
+        'prerelease': true,
+        'published_at': '2026-12-13T15:00:00Z',
+      },
+    ];
+    releasedCode = 20;
+    final updater = build(channel: ReleaseChannel.canary);
+    expect(await updater.check(), isTrue);
+    expect(updater.release?.versionCode, 20);
+  });
+
   test('canary stays quiet when there is no prerelease', () async {
     releases = [
       {'tag_name': 'v0.5.0', 'prerelease': false},
