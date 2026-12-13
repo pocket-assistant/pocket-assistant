@@ -32,6 +32,7 @@ import '../widgets/empty_state.dart';
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
     required this.settings,
+    this.onBeforeSend,
     this.connectors,
     this.harness,
     this.memory,
@@ -43,6 +44,10 @@ class ChatScreen extends StatefulWidget {
   });
 
   final AppSettings settings;
+
+  /// Called before every turn; the shell uses it to stop a proactive run that
+  /// would otherwise touch the same Pi session.
+  final Future<void> Function()? onBeforeSend;
   final ConnectorSettings? connectors;
   final MemoryStore? memory;
   final SkillStore? skills;
@@ -72,6 +77,7 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Timer? _ticker;
   ChatStore? _store;
   bool _restored = false;
+  bool _sessionDirty = false;
   bool _mcpDirty = false;
   bool _mcpSyncing = false;
 
@@ -428,7 +434,15 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// A proactive message, added without a turn.
+  void post(String text) => _conversation?.post(text);
+
+  /// The background run appended to Pi's session; the live process is stale.
+  void markSessionChanged() => _sessionDirty = true;
+
   Future<void> _send() async {
+    // A background run shares this session; stop it before a live turn.
+    await widget.onBeforeSend?.call();
     // Facts the agent remembered last turn are in the inbox; the next process
     // must read the regenerated AGENTS.md. _resolveIfChanged restarts only when
     // a store revision actually moved.
@@ -455,6 +469,12 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (!mounted) return;
     final conversation = _conversation;
     if (conversation == null || conversation.busy || _attaching) return;
+    if (_sessionDirty) {
+      // Pi resumes its session from disk; the live process predates the
+      // background turn, so recycle it before appending the user's prompt.
+      _sessionDirty = false;
+      await conversation.restart();
+    }
     final text = _input.text;
     final attachments = List<Attachment>.of(_pending);
     if (text.trim().isEmpty && attachments.isEmpty) return;

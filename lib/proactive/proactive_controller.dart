@@ -22,6 +22,8 @@ class ProactiveController extends ChangeNotifier {
     this.memory,
     this.skills,
     this.isChatBusy,
+    this.onPost,
+    this.onRunComplete,
     ProactiveStore? store,
     WeatherClient? weather,
     ProactiveRunner? runner,
@@ -39,6 +41,13 @@ class ProactiveController extends ChangeNotifier {
   final MemoryStore? memory;
   final SkillStore? skills;
   final bool Function()? isChatBusy;
+
+  /// A message the run chose to post to Chat. Nothing is posted automatically.
+  final void Function(String text)? onPost;
+
+  /// The run wrote into the Chat session; Chat must reload Pi's session before
+  /// its next turn so it sees what the background run learned.
+  final void Function()? onRunComplete;
   final ProactiveStore store;
   final WeatherClient _weatherClient;
   final ProactiveRunner _runner;
@@ -57,6 +66,9 @@ class ProactiveController extends ChangeNotifier {
     await store.load();
     notifyListeners();
   }
+
+  /// Stop a background turn because the user is about to use Chat.
+  Future<void> cancel() => _runner.cancel();
 
   Future<void> maybeRun({bool force = false}) async {
     if (_running) return;
@@ -86,6 +98,11 @@ class ProactiveController extends ChangeNotifier {
       // a follow-up question starts from the day the board was built from.
       await writeDayContext(context, dataDir: settings.dataDir);
       final outcome = await _runner.run(context);
+      // Only a run that called post_to_chat writes here; the file is the seam
+      // between the guest and the transcript.
+      for (final text in await drainChatPosts(settings.dataDir)) {
+        onPost?.call(text);
+      }
       if (outcome == 'unavailable') {
         _status = 'Add an API key and install the runtime to use proactive Home.';
         return;
@@ -105,6 +122,8 @@ class ProactiveController extends ChangeNotifier {
       debugPrint('proactive: $e');
       _status = 'The run failed; Home is unchanged.';
     } finally {
+      // Even a failed run may have appended to the session.
+      onRunComplete?.call();
       _running = false;
       notifyListeners();
     }

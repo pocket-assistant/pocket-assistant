@@ -47,6 +47,20 @@ void main() {
     expect(proactive[proactive.indexOf('--session-id') + 1], 'pocket-proactive');
   });
 
+  test('read-only runs share the Chat session without write tools', () {
+    final settings = AppSettings(dataDir: Directory.systemTemp)
+      ..providerId = 'opencode-go'
+      ..model = 'deepseek-v4.1-flash';
+
+    final args = buildPiArgs(settings, readOnly: true);
+    expect(args[args.indexOf('--session-id') + 1], 'pocket');
+    final tools = args[args.indexOf('--tools') + 1].split(',');
+    expect(tools, isNot(contains('bash')));
+    expect(tools, isNot(contains('edit')));
+    expect(tools, isNot(contains('write')));
+    expect(tools, containsAll(['read', 'grep', 'find', 'ls', 'codemode', 'render_home', 'read_docs', 'post_to_chat']));
+  });
+
   test('remember is only in the allowlist when memory is on', () {
     final settings = AppSettings(dataDir: Directory.systemTemp)
       ..providerId = 'opencode-go'

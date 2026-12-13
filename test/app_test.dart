@@ -105,10 +105,10 @@ void main() {
     await tester.pumpWidget(PocketAssistantApp(settingsOverride: settings()));
     await tester.pumpAndSettle();
 
-    int? index() => tester.widget<IndexedStack>(find.byType(IndexedStack)).index;
+    int? index() => tester.widget<TabStack>(find.byType(TabStack)).index;
 
     expect(index(), 0);
-    await tester.fling(find.byType(IndexedStack), const Offset(-320, 0), 900);
+    await tester.fling(find.byType(TabStack), const Offset(-320, 0), 900);
     await tester.pumpAndSettle();
     expect(index(), 1);
 

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pocketassistant/agent/agent_harness.dart';
+import 'package:pocketassistant/agent/conversation.dart';
 import 'package:pocketassistant/agent/fake_harness.dart';
 import 'package:pocketassistant/screens/chat_screen.dart';
 import 'package:pocketassistant/settings/app_settings.dart';
@@ -50,6 +51,14 @@ Future<void> runTurn(WidgetTester tester) async {
 }
 
 void main() {
+  test('a posted message lands in the transcript without a turn', () {
+    final conversation = Conversation(FakeHarness());
+    conversation.post('Leaving in 20 minutes.');
+    expect(conversation.messages.single.text, 'Leaving in 20 minutes.');
+    expect(conversation.busy, isFalse);
+    addTearDown(conversation.dispose);
+  });
+
   testWidgets('a turn shows your message, a status line, then the answer', (tester) async {
     await tester.pumpWidget(chat());
     await tester.pumpAndSettle();

@@ -292,6 +292,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       memory: widget.memory,
       skills: widget.skills,
       isChatBusy: () => _chatKey.currentState?.busy ?? false,
+      onPost: (text) => _chatKey.currentState?.post(text),
+      onRunComplete: () => _chatKey.currentState?.markSessionChanged(),
     );
     unawaited(
       _proactive.load().then((_) {
@@ -357,6 +359,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     });
   }
 
+
   void _openChat() => _select(1);
 
   double _dragDx = 0;
@@ -419,7 +422,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                       onHorizontalDragUpdate: (details) =>
                           _dragDx += details.delta.dx,
                       onHorizontalDragEnd: _swipeEnd,
-                      child: IndexedStack(
+                      child: TabStack(
                         index: _index,
                         children: [
                           HomeScreen(
@@ -431,6 +434,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                           ChatScreen(
                             key: _chatKey,
                             settings: widget.settings,
+                            onBeforeSend: _proactive.cancel,
                             connectors: widget.connectors,
                             memory: widget.memory,
                             skills: widget.skills,
@@ -449,6 +453,89 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// The three tabs, all kept alive, with a short cross-slide between them.
+///
+/// An IndexedStack swaps instantly; this keeps the same liveness (state
+/// survives) but lets the leaving and arriving pages share the frame for
+/// 280 ms, so a tab change reads as movement instead of a cut.
+class TabStack extends StatefulWidget {
+  const TabStack({required this.index, required this.children, super.key});
+
+  final int index;
+  final List<Widget> children;
+
+  @override
+  State<TabStack> createState() => _TabStackState();
+}
+
+class _TabStackState extends State<TabStack> with SingleTickerProviderStateMixin {
+  late final AnimationController _slide = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 280),
+    value: 1,
+  );
+  int _from = 0;
+  int _direction = 1;
+
+  @override
+  void didUpdateWidget(TabStack old) {
+    super.didUpdateWidget(old);
+    if (old.index == widget.index) return;
+    _from = old.index;
+    _direction = widget.index > old.index ? 1 : -1;
+    _slide.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _slide.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    // The arriving page paints last so it is on top of the one leaving.
+    final order = [
+      for (var i = 0; i < widget.children.length; i++)
+        if (i != widget.index) i,
+      widget.index,
+    ];
+    return AnimatedBuilder(
+      animation: _slide,
+      builder: (context, _) {
+        final t = Curves.easeOutCubic.transform(_slide.value);
+        return Stack(
+          fit: StackFit.expand,
+          children: [for (final i in order) _page(i, width, t)],
+        );
+      },
+    );
+  }
+
+  Widget _page(int i, double width, double t) {
+    final active = i == widget.index;
+    final leaving = !active && i == _from && _slide.value < 1;
+    final opacity = active ? t : (leaving ? 1 - t : 0.0);
+    final dx = active
+        ? width * 0.06 * _direction * (1 - t)
+        : (leaving ? -width * 0.06 * _direction * t : 0.0);
+    return Offstage(
+      offstage: !active && !leaving,
+      child: IgnorePointer(
+        ignoring: !active,
+        child: Opacity(
+          opacity: opacity.clamp(0.0, 1.0),
+          child: Transform.translate(
+            offset: Offset(dx, 0),
+            child: widget.children[i],
+          ),
+        ),
       ),
     );
   }

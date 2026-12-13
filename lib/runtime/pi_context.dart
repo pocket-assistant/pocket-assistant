@@ -33,6 +33,8 @@ class PiContextWriter {
       File('${_agentDir.path}/extensions/pocket-docs.ts');
   File get _devtoolsExtensionFile =>
       File('${_agentDir.path}/extensions/pocket-devtools.ts');
+  File get _postExtensionFile =>
+      File('${_agentDir.path}/extensions/pocket-post.ts');
 
   void write({MemoryStore? memory, SkillStore? skills, bool devtools = false}) {
     try {
@@ -41,6 +43,7 @@ class PiContextWriter {
       _writeDayExtension();
       _writePreviewExtension();
       _writeDocsExtension();
+      _writePostExtension();
       _writeDevTools(devtools);
       if (memory != null && skills != null) {
         _writeMemory(memory);
@@ -64,6 +67,11 @@ class PiContextWriter {
   void _writeDayExtension() {
     _dayExtensionFile.parent.createSync(recursive: true);
     _dayExtensionFile.writeAsStringSync(dayExtensionSource);
+  }
+
+  void _writePostExtension() {
+    _postExtensionFile.parent.createSync(recursive: true);
+    _postExtensionFile.writeAsStringSync(chatPostExtensionSource);
   }
 
   void _writePreviewExtension() {
@@ -303,6 +311,40 @@ export default function (pi: ExtensionAPI) {
   });
 }''';
 
+/// A Pi extension that lets a proactive run post one message to Chat. It
+/// appends to a file the app drains; the app owns the transcript.
+const chatPostExtensionSource = r'''
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { appendFileSync, mkdirSync } from "node:fs";
+
+const dir = "/workspace/.pocket";
+const file = dir + "/chat-post.jsonl";
+
+export default function (pi: ExtensionAPI) {
+  pi.registerTool({
+    name: "post_to_chat",
+    label: "Post to chat",
+    description:
+      "Send one short message to the user's Chat transcript. Use only when a proactive run found something the user should read now; otherwise say nothing.",
+    promptGuidelines: [
+      "Post at most one message per run, one or two sentences, no greeting.",
+      "Do not post status updates, a restatement of the Home board, or anything the user did not ask to be told."
+    ],
+    parameters: Type.Object({
+      text: Type.String({ description: "The message, in Chief's voice." })
+    }),
+    async execute(_toolCallId, params) {
+      mkdirSync(dir, { recursive: true });
+      appendFileSync(file, JSON.stringify({ text: params.text }) + "\n");
+      return {
+        content: [{ type: "text", text: "Posted to Chat." }],
+        details: {}
+      };
+    }
+  });
+}
+''';
 /// A Pi extension that returns the latest Home screenshot. The app captures the
 /// real Flutter surface, so the agent checks the actual dashboard rather than a
 /// second rendering of its own JSON.

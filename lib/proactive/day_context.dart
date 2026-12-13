@@ -372,6 +372,9 @@ String buildProactivePrompt(DayContext context) {
     ..writeln('- Never invent an event, person, time, price or forecast.')
     ..writeln('- Write times as 9:30 AM, never 09:30 or 18:00. Use 12-hour time everywhere.')
     ..writeln('- This run is read-only. Do not send, pay, delete, book or change anything.')
+    ..writeln('- You are in the same session as Chat: you already know what the user told it.')
+    ..writeln('- Call post_to_chat only when the user should read something now: one short sentence,')
+    ..writeln('  at most one per run, never a restatement of the board. Silence is the default.')
     ..writeln('- If nothing is worth putting on Home, do not call render_home. Reply exactly NOTHING.');
   return buffer.toString();
 }

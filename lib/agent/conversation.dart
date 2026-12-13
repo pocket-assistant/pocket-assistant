@@ -117,6 +117,15 @@ class Conversation extends ChangeNotifier {
     return completer.future;
   }
 
+  /// A message the agent chose to send outside a turn (right now: a proactive
+  /// run). It never interrupts a live turn.
+  void post(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty || _busy) return;
+    _messages.add(ChatMessage(role: Role.chief, text: trimmed));
+    notifyListeners();
+  }
+
   void _finish(ChatMessage reply, Completer<void> completer) {
     reply.streaming = false;
     if (reply.text.trim().isEmpty) {

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pocketassistant/a2ui/home_controller.dart';
 import 'package:pocketassistant/proactive/day_context.dart';
 import 'package:pocketassistant/proactive/proactive_controller.dart';
+import 'package:pocketassistant/proactive/proactive_runner.dart';
 import 'package:pocketassistant/proactive/proactive_store.dart';
 import 'package:pocketassistant/screens/proactive_screen.dart';
 import 'package:pocketassistant/settings/app_settings.dart';
@@ -30,6 +31,17 @@ void main() {
     expect(find.text('No run yet'), findsNothing);
     expect(find.text('Last activity'), findsOneWidget);
     expect(find.textContaining('2:34 PM · dismissed'), findsOneWidget);
+  });
+
+  test('a posted message is drained once', () async {
+    final dir = Directory('${data.path}/workspace/.pocket')
+      ..createSync(recursive: true);
+    File('${dir.path}/chat-post.jsonl').writeAsStringSync(
+      '{"text":"Leaving in 20."}\nnot json\n{"text":"Second."}\n',
+    );
+    expect(await drainChatPosts(data), ['Leaving in 20.', 'Second.']);
+    expect(File('${dir.path}/chat-post.jsonl').existsSync(), isFalse);
+    expect(await drainChatPosts(data), isEmpty);
   });
 
   test('the daily cap stops runs and resets the next day', () async {

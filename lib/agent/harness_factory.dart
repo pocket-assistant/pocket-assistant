@@ -86,11 +86,18 @@ List<String> buildPiArgs(
   AppSettings settings, {
   bool memoryTool = false,
   bool devtools = false,
+  bool readOnly = false,
   String sessionId = 'pocket',
 }) {
   final deviceTools = devtools
       ? ',device_info,device_logcat,device_dumpsys,device_screenshot,device_packages,device_activity'
       : '';
+  // Read-only runs share the Chat session but get no shell, no edits and no
+  // file writes. Home, the day snapshot and an explicit chat post are its only
+  // outputs, and it cannot touch the device tools.
+  final tools = readOnly
+      ? 'read,grep,find,ls,codemode,render_home,read_day,preview_home,read_docs,post_to_chat'
+      : 'read,bash,edit,write,grep,find,ls,codemode,render_home,read_day,preview_home,read_docs';
   final args = <String>[
     '--mode', 'rpc',
     '--session-dir', '/workspace/.pi/sessions',
@@ -98,7 +105,7 @@ List<String> buildPiArgs(
     // --tools is an allowlist. An extension tool that is not named here is
     // registered but disabled, so remember only appears when memory is on.
     '--tools',
-    'read,bash,edit,write,grep,find,ls,codemode,render_home,read_day,preview_home,read_docs${memoryTool ? ',remember,recall' : ''}$deviceTools',
+    '$tools${memoryTool ? ',remember,recall' : ''}${readOnly ? '' : deviceTools}',
     '--provider', settings.providerId,
   ];
   if (settings.model.isNotEmpty) args.addAll(['--model', settings.model]);
@@ -116,6 +123,7 @@ Future<HarnessChoice> buildHarness(
   SkillStore? skills,
   ConnectorSettings? connectors,
   bool devtools = false,
+  bool readOnly = false,
   String sessionId = 'pocket',
 }) async {
   // Credentials come before the runtime: launching Pi without a key only turns
@@ -224,6 +232,7 @@ Future<HarnessChoice> buildHarness(
           settings,
           memoryTool: memory?.rememberAcrossChats ?? false,
           devtools: devtools,
+          readOnly: readOnly,
           sessionId: sessionId,
         ),
       ]),
