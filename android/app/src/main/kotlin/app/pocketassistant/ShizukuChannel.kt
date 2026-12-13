@@ -209,6 +209,9 @@ class ShizukuChannel(private val context: Context) {
             try {
                 Shizuku.bindUserService(
                     Shizuku.UserServiceArgs(ComponentName(context, ShizukuUserService::class.java))
+                        // The demo binds non-daemon: the service follows the app
+                        // process. Daemon mode detaches it and never connected here.
+                        .daemon(false)
                         .processNameSuffix(PROCESS_SUFFIX)
                         .debuggable(false)
                         .version(SERVICE_VERSION),
