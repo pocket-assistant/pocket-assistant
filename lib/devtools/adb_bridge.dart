@@ -92,6 +92,13 @@ class AdbBridge {
     'window',
   ], timeout: const Duration(seconds: 30));
 
+  /// One shell command, for the fallback executor. The tool server has already
+  /// parsed its own arguments; nothing free-form reaches here without a token.
+  Future<AdbVersion> shell(
+    String command, {
+    Duration timeout = const Duration(seconds: 30),
+  }) => _run(['shell', command], timeout: timeout);
+
   /// Captures the screen as PNG bytes. exec-out avoids a temporary file on the
   /// phone.
   Future<List<int>> screenshot() async {

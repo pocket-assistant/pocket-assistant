@@ -5,8 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../agent/harness_factory.dart';
+import '../pocketd/executor.dart';
+import '../pocketd/pocketd.dart';
 import 'adb_bridge.dart';
-import 'devtools_proxy.dart';
 import 'devtools_settings.dart';
 import 'remote_adb_relay.dart';
 
@@ -59,7 +60,10 @@ Future<bool> ensureLocalNetworkAccess() async {
   return false;
 }
 
-/// Keeps the wireless connection warm while Developer Tools is enabled.
+/// Owns the device-tool server while Developer Tools is enabled.
+///
+/// Device commands run as the shell UID through Shizuku; adb pairing stays as
+/// an optional, legacy way to reach a phone that has no Shizuku yet.
 class DevToolsController extends ChangeNotifier {
   DevToolsController({required this.settings});
 
@@ -67,21 +71,30 @@ class DevToolsController extends ChangeNotifier {
 
   String status = 'Off';
 
-  /// Tailnet share state, separate from [status] (the wireless link).
+  /// Tailnet listener state, separate from [status] (the legacy wireless link).
   String relayStatus = 'Off';
+
+  /// not installed / stopped / permission needed / ready, from the bridge.
+  String shizukuStatus = 'unknown';
+  bool shizukuReady = false;
   bool busy = false;
   Future<void>? _connecting;
   DateTime? _lastAttempt;
-  DevToolsProxy? _proxy;
-  RemoteAdbRelay? _relay;
-  Future<void> _relayQueue = Future<void>.value();
-  String? _detectedHost;
+  PocketdServer? _server;
+  Future<void> _queue = Future<void>.value();
   bool _disposed = false;
+
+  String? get tailnetUrl => _server?.tailnetUrl;
+  String get remoteToken => settings.remoteToken;
+
+  List<String> auditTail({int lines = 10}) =>
+      _server?.auditTail(lines: lines) ?? const [];
 
   Future<void> load() async {
     await settings.load();
+    await settings.ensureRemoteToken();
     if (settings.enabled) {
-      await _startProxy();
+      await _startServer();
       unawaited(ensureConnected());
     }
     if (settings.share) unawaited(_queued(_applyShare));
@@ -96,17 +109,18 @@ class DevToolsController extends ChangeNotifier {
       return;
     }
     if (_disposed) return;
-    // Start the proxy before the revision bump restarts Pi: the extension must
+    // Start the server before the revision bump restarts Pi: the extension must
     // not load without a config file to call.
-    if (value) await _startProxy();
+    if (value) await _startServer();
     await settings.setEnabled(value);
     if (!value) {
       status = 'Off';
       notifyListeners();
-      await _stopProxy();
-      // Turning Developer Tools off must not leave adb listening on the
-      // tailnet; the adb server it forwarded to is killed next.
+      await _stopServer();
+      relayStatus = 'Off';
+      notifyListeners();
       await _queued(_applyShare);
+      // Turning Developer Tools off must not leave a legacy adb server up.
       unawaited(_killServer());
       return;
     }
@@ -114,8 +128,6 @@ class DevToolsController extends ChangeNotifier {
     if (settings.share) await _queued(_applyShare);
   }
 
-  /// Binding needs no adb server: a client that arrives before the loopback
-  /// server exists is refused per connection and retries.
   Future<void> setShare(bool value) => _queued(() async {
     if (value && !await ensureLocalNetworkAccess()) {
       if (_disposed) return;
@@ -125,7 +137,7 @@ class DevToolsController extends ChangeNotifier {
     }
     await settings.setShare(value);
     if (!value) {
-      await _stopRelay();
+      await _server?.setTailnet(null);
       relayStatus = 'Off';
       notifyListeners();
       return;
@@ -136,27 +148,30 @@ class DevToolsController extends ChangeNotifier {
   /// A manual address is used as given; detection only fills an empty field.
   Future<void> setHost(String value) => _queued(() async {
     await settings.setHost(value.trim());
-    if (_sharing) await _startRelay();
+    if (_sharing) await _applyShare();
   });
 
-  /// Relay work is serialised so two toggles cannot race for the same port.
-  /// Calls queued before dispose still land here, hence the _disposed guards.
+  /// Binding needs no adb server and no Pi: an unreachable tailnet just leaves
+  /// the listener closed until the next resume tries again.
   Future<void> _queued(Future<void> Function() action) {
-    final next = _relayQueue.then((_) => action());
-    _relayQueue = next.catchError((Object _) {});
+    final next = _queue.then((_) => action());
+    _queue = next.catchError((Object _) {});
     return next;
   }
 
-  /// Sharing needs Developer Tools: they own the loopback server, and their
-  /// off switch kills it.
+  /// Sharing needs Developer Tools: they own the server, and their off switch
+  /// closes it.
   bool get _sharing => settings.share && settings.enabled;
 
   Future<void> _applyShare() async {
     if (_disposed) return;
-    if (!_sharing) {
-      await _stopRelay();
-      if (!_disposed && relayStatus != 'Off') {
-        relayStatus = settings.share ? 'Developer tools off' : 'Off';
+    final server = _server;
+    if (!_sharing || server == null) {
+      await server?.setTailnet(null);
+      if (!_disposed) {
+        relayStatus = settings.share && !settings.enabled
+            ? 'Developer tools off'
+            : 'Off';
         notifyListeners();
       }
       return;
@@ -168,80 +183,95 @@ class DevToolsController extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    // The relay forwards to the loopback adb server; make sure it exists.
-    await ensureConnected();
-    if (_disposed) return;
     final detected = await detectTailscaleAddress();
-    _detectedHost = detected;
     if (detected != null) await settings.setHost(detected, manual: false);
-    await _startRelay();
-  }
-
-  Future<void> _startRelay() async {
     if (_disposed) return;
     final host = settings.host.trim();
-    // A live relay on the same address stays up: a rebind would drop clients.
-    final current = _relay;
-    if (current != null && current.running && current.host == host) return;
-    await _stopRelay();
-    if (_disposed || !_sharing) return;
     if (host.isEmpty) {
       relayStatus = 'no Tailscale address';
       notifyListeners();
       return;
     }
-    final relay = RemoteAdbRelay(host: host, port: AdbBridge.serverPort);
     try {
-      await relay.start();
-      if (_disposed) {
-        await relay.stop();
-        return;
-      }
-      _relay = relay;
-      final detected = _detectedHost;
-      relayStatus = detected != null && detected != host
-          ? 'Sharing on ${relay.host}:${relay.boundPort} (detected $detected)'
-          : 'Sharing on ${relay.host}:${relay.boundPort}';
+      await server.setTailnet(host);
+      relayStatus = 'Serving ${server.tailnetUrl}';
     } on ArgumentError {
-      // The relay refuses anything but a 100.64/10 tailnet address.
+      // The server refuses anything but a 100.64/10 tailnet address.
       relayStatus = 'Host must be a Tailscale 100.64/10 address';
     } on SocketException catch (e) {
-      debugPrint('devtools: relay bind failed: $e');
+      debugPrint('devtools: tailnet bind failed: $e');
       relayStatus =
-          'Could not bind $host:${AdbBridge.serverPort} (${e.osError?.message ?? e.message})';
+          'Could not bind $host:${server.tailnetPort} (${e.osError?.message ?? e.message})';
     } catch (e) {
-      debugPrint('devtools: relay start failed: $e');
-      relayStatus = 'Relay failed: $e';
+      debugPrint('devtools: tailnet start failed: $e');
+      relayStatus = 'Share failed: $e';
     }
     if (_disposed) return;
     notifyListeners();
   }
 
-  Future<void> _stopRelay() async {
-    final relay = _relay;
-    _relay = null;
-    await relay?.stop();
-  }
-
-  Future<void> _startProxy() async {
-    if (_proxy != null) return;
+  Future<void> _startServer() async {
+    if (_server != null) {
+      await refreshShizuku();
+      return;
+    }
     try {
       final layout = await currentRuntimeLayout();
-      if (!layout.hasAdb) {
-        debugPrint('devtools: no adb payload, tools unavailable');
-        return;
+      final shizuku = ShizukuExecutor();
+      DeviceExecutor executor = shizuku;
+      if (!await shizuku.supported) {
+        // No Shizuku channel in this platform at all. A stopped or uninstalled
+        // Shizuku still has the channel, so it answers 503 instead.
+        if (layout.hasAdb) executor = AdbExecutor(AdbBridge(layout));
       }
-      final proxy = DevToolsProxy(bridge: AdbBridge(layout), layout: layout);
-      await proxy.start();
-      _proxy = proxy;
+      final server = PocketdServer(
+        executor: executor,
+        settings: settings,
+        layout: layout,
+      );
+      await server.start();
+      _server = server;
+      await refreshShizuku();
     } catch (e) {
-      debugPrint('devtools: proxy start failed: $e');
+      debugPrint('devtools: tool server start failed: $e');
     }
   }
 
-  Future<void> _stopProxy() async {
-    await _proxy?.stop();
-    _proxy = null;
+  Future<void> _stopServer() async {
+    final server = _server;
+    _server = null;
+    await server?.stop();
+    shizukuReady = false;
+    shizukuStatus = 'unknown';
+  }
+
+  /// Reads the bridge's own state; the Developer screen calls this on a timer.
+  Future<void> refreshShizuku() async {
+    final map = await ShizukuExecutor().status();
+    final available = map['available'] != false;
+    final running = map['running'] == true;
+    final installed = map['installed'] == true;
+    final granted = map['granted'] == true;
+    shizukuReady = running && granted;
+    if (!available) {
+      final error = '${map['error'] ?? ''}';
+      shizukuStatus = error.contains('bridge missing')
+          ? 'bridge missing'
+          : 'unavailable';
+    } else if (!running) {
+      shizukuStatus = installed ? 'stopped' : 'not installed';
+    } else if (!granted) {
+      shizukuStatus = 'permission needed';
+    } else {
+      shizukuStatus = 'ready';
+    }
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> requestShizuku() async {
+    await ShizukuExecutor().requestPermission();
+    // The manager's dialog answers asynchronously; the next status sees it.
+    await refreshShizuku();
   }
 
   Future<void> _killServer() async {
@@ -257,9 +287,10 @@ class DevToolsController extends ChangeNotifier {
     }
   }
 
-  /// Reconnect after launch, resume or a toggle. The last address is tried
-  /// first; if the port changed, mDNS finds the current one.
+  /// Reconnect after launch, resume or a toggle. Legacy pairing only: the tool
+  /// server does not need it. A resume also retries the tailnet bind.
   Future<void> ensureConnected() async {
+    if (_sharing) unawaited(_queued(_applyShare));
     if (!settings.enabled) {
       status = 'Off';
       notifyListeners();
@@ -277,21 +308,6 @@ class DevToolsController extends ChangeNotifier {
       await _connecting;
     } finally {
       _connecting = null;
-    }
-    // A resume can land on a new tailnet address.
-    if (_sharing) unawaited(_queued(_followAddress));
-  }
-
-  Future<void> _followAddress() async {
-    if (_disposed || !_sharing) return;
-    final before = settings.host;
-    final detected = await detectTailscaleAddress();
-    _detectedHost = detected;
-    if (detected != null) await settings.setHost(detected, manual: false);
-    if (_disposed) return;
-    final relay = _relay;
-    if (relay == null || !relay.running || settings.host != before) {
-      await _startRelay();
     }
   }
 
@@ -342,9 +358,9 @@ class DevToolsController extends ChangeNotifier {
   }
 
   Future<void> markConnected(String address) async {
-    // A manual pair/connect is the opt-in: keep the connection warm from now on.
+    // A manual pair/connect is the opt-in: keep the legacy link warm from now on.
     if (!settings.enabled) {
-      await _startProxy();
+      await _startServer();
       await settings.setEnabled(true);
     }
     await settings.setAddress(address);
@@ -355,8 +371,7 @@ class DevToolsController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    unawaited(_stopProxy());
-    unawaited(_stopRelay());
+    unawaited(_stopServer());
     super.dispose();
   }
 }

@@ -149,10 +149,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 contentPadding: const EdgeInsets.symmetric(horizontal: 14),
                               ),
                               _Row(
-                                label: 'ADB bridge',
-                                value: devtools.settings.share
-                                    ? 'shared on Tailscale'
-                                    : 'pair / connect',
+                                label: 'Device tools',
+                                value: devtools.shizukuReady
+                                    ? 'Shizuku ready'
+                                    : 'Shizuku ${devtools.shizukuStatus}',
                                 onTap: () => Navigator.of(context).push(
                                   MaterialPageRoute(
                                     builder: (_) =>

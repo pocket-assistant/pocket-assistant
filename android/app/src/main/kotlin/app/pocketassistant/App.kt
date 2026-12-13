@@ -15,6 +15,7 @@ class App : Application() {
         GeneratedPluginRegistrant.registerWith(engine)
         RuntimeChannel(this).register(engine)
         BackgroundChannel(this).register(engine)
+        ShizukuChannel(this).register(engine.dartExecutor.binaryMessenger)
         UpdateChannel(this).register(engine)
         FlutterEngineCache.getInstance().put(ENGINE_ID, engine)
         engine.dartExecutor.executeDartEntrypoint(

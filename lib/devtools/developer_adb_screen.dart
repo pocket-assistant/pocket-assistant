@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -6,8 +8,8 @@ import '../theme/tokens.dart';
 import 'adb_bridge.dart';
 import 'devtools_controller.dart';
 
-/// Spike-only screen: pair with Wireless debugging and prove a connection.
-/// Nothing here is in the release app, and no Pi tool can call it yet.
+/// Developer Tools: the Shizuku-backed device tools Chief and the LA agent
+/// share, plus the optional legacy adb pairing UI.
 class DeveloperAdbScreen extends StatefulWidget {
   const DeveloperAdbScreen({required this.devtools, super.key});
 
@@ -32,12 +34,20 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
   final _shareFocus = FocusNode();
   String _output = 'Not run yet.';
   bool _busy = false;
+  Timer? _ticker;
 
   @override
   void initState() {
     super.initState();
     _shareHost.text = widget.devtools.settings.host;
     widget.devtools.addListener(_syncShareHost);
+    unawaited(widget.devtools.refreshShizuku());
+    // Permission is granted in another app; poll the bridge and the audit file.
+    _ticker = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!mounted) return;
+      unawaited(widget.devtools.refreshShizuku());
+      setState(() {});
+    });
   }
 
   /// Detection can land while the field is idle; an active edit wins.
@@ -49,6 +59,7 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
 
   @override
   void dispose() {
+    _ticker?.cancel();
     widget.devtools.removeListener(_syncShareHost);
     _pairAddress.dispose();
     _pairCode.dispose();
@@ -64,6 +75,15 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
     } catch (e) {
       if (mounted) setState(() => _output = 'Could not open Settings: $e');
     }
+  }
+
+  Future<void> _copyToken() async {
+    final token = widget.devtools.remoteToken;
+    if (token.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: token));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Token copied')));
   }
 
   Future<AdbVersion?> _run(
@@ -160,15 +180,183 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
       appBar: AppBar(
         backgroundColor: Pd.canvas,
         foregroundColor: Pd.ink,
-        title: const Text('ADB bridge', style: TextStyle(fontSize: 18)),
+        title: const Text('Developer tools', style: TextStyle(fontSize: 18)),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
+          ListenableBuilder(
+            listenable: widget.devtools,
+            builder: (context, _) {
+              final devtools = widget.devtools;
+              final settings = devtools.settings;
+              final audit = devtools.auditTail();
+              return Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Pd.surface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Pd.hairline),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Device tools · Shizuku: ${devtools.shizukuStatus}',
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                        FilledButton.tonal(
+                          onPressed: devtools.shizukuReady
+                              ? null
+                              : () => devtools.requestShizuku(),
+                          child: const Text('Grant Shizuku'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      devtools.shizukuReady
+                          ? 'Commands run as the shell user through Shizuku.'
+                          : 'Start Shizuku (and grant it) before device tools answer. '
+                                'Until then every tool returns “needs shizuku”.',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        height: 1.45,
+                        color: Pd.muted,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Tailnet URL',
+                      style: TextStyle(fontSize: 12, color: Pd.muted),
+                    ),
+                    SelectableText(
+                      devtools.tailnetUrl ?? 'not listening — share is off',
+                      style: _mono,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      devtools.relayStatus,
+                      style: const TextStyle(fontSize: 12, color: Pd.muted),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Bearer token',
+                            style: TextStyle(fontSize: 12, color: Pd.muted),
+                          ),
+                        ),
+                        Text(
+                          settings.remoteToken.isEmpty
+                              ? 'not generated'
+                              : '•' * 12,
+                          style: _mono,
+                        ),
+                        IconButton(
+                          tooltip: 'Copy token',
+                          onPressed: settings.remoteToken.isEmpty
+                              ? null
+                              : _copyToken,
+                          icon: const Icon(Icons.copy, size: 18),
+                        ),
+                      ],
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: settings.allowRemoteWrites,
+                      onChanged: settings.setAllowRemoteWrites,
+                      title: const Text(
+                        'Allow remote writes',
+                        style: TextStyle(fontSize: 14),
+                      ),
+                      subtitle: const Text(
+                        'Tailnet clients may tap, install, push and run commands. '
+                        'Chief’s loopback tools stay read-only either way.',
+                        style: TextStyle(fontSize: 12, color: Pd.muted),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Recent calls',
+                      style: TextStyle(fontSize: 12, color: Pd.muted),
+                    ),
+                    const SizedBox(height: 4),
+                    SelectableText(
+                      audit.isEmpty
+                          ? 'No calls yet.'
+                          : audit.reversed.join('\n'),
+                      style: _mono,
+                    ),
+                    const SizedBox(height: 10),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: settings.share,
+                      onChanged: settings.enabled ? devtools.setShare : null,
+                      title: const Text(
+                        'Share on Tailscale',
+                        style: TextStyle(fontSize: 14),
+                      ),
+                      subtitle: Text(
+                        devtools.relayStatus,
+                        style: const TextStyle(fontSize: 12, color: Pd.muted),
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _field(
+                            _shareHost,
+                            'Tailscale IPv4 (100.x)',
+                            focus: _shareFocus,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton(
+                          onPressed: () => devtools.setHost(_shareHost.text),
+                          child: const Text('Apply'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    SelectableText(
+                      'The phone must run a build with Developer Tools. Any node '
+                      'the tailnet ACL allows can call the token-protected API on '
+                      'tcp:5040; restrict it to tag:la-sandbox.',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        height: 1.45,
+                        color: Pd.muted,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 28),
           const Text(
-            'Open Developer options in the adjacent window so this half stays '
-            'visible. Then Wireless debugging → Pair device with pairing code. '
-            'Use the IP:port from that dialog, and keep it open.',
+            'ADB pairing · optional, legacy',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+              color: Pd.muted,
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Only needed on a phone without Shizuku. Open Developer options in '
+            'the adjacent window so this half stays visible. Then Wireless '
+            'debugging → Pair device with pairing code. Use the IP:port from '
+            'that dialog, and keep it open.',
             style: TextStyle(fontSize: 12, height: 1.45, color: Pd.muted),
           ),
           const SizedBox(height: 8),
@@ -214,112 +402,6 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
             ],
           ),
           const SizedBox(height: 24),
-          ListenableBuilder(
-            listenable: widget.devtools,
-            builder: (context, _) {
-              final devtools = widget.devtools;
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: devtools.settings.share,
-                    // Sharing needs Developer Tools: they own the adb server.
-                    onChanged: devtools.settings.enabled
-                        ? devtools.setShare
-                        : null,
-                    title: const Text(
-                      'Share on Tailscale',
-                      style: TextStyle(fontSize: 14),
-                    ),
-                    subtitle: Text(
-                      devtools.relayStatus,
-                      style: const TextStyle(fontSize: 12, color: Pd.muted),
-                    ),
-                  ),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _shareHost,
-                          focusNode: _shareFocus,
-                          keyboardType: TextInputType.text,
-                          autocorrect: false,
-                          decoration: InputDecoration(
-                            hintText: 'Tailscale IPv4 (100.x)',
-                            isDense: true,
-                            filled: true,
-                            fillColor: Pd.surface,
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide.none,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      OutlinedButton(
-                        onPressed: () => devtools.setHost(_shareHost.text),
-                        child: const Text('Apply'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'On the LA node:',
-                    style: TextStyle(fontSize: 12, color: Pd.muted),
-                  ),
-                  const SelectableText(
-                    'ADB_REJECT_KILL_SERVER=1 ADB_SERVER_SOCKET=tcp:127.0.0.1:15037 adb devices -l',
-                    style: _mono,
-                  ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    'Fallback:',
-                    style: TextStyle(fontSize: 12, color: Pd.muted),
-                  ),
-                  const SelectableText(
-                    'ADB_REJECT_KILL_SERVER=1 \\'
-                    'adb -H 127.0.0.1 -P 15037 devices -l',
-                    style: _mono,
-                  ),
-                  const SizedBox(height: 8),
-                  SelectableText(
-                    'The phone relay listens on ${AdbBridge.serverPort}. On the LA '
-                    'node set PHONE_PORT=${AdbBridge.serverPort} when that is not '
-                    'the default 5038. The phone must run a build with Developer '
-                    'Tools: every release and debug build has it.',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      height: 1.45,
-                      color: Pd.muted,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  SelectableText(
-                    'Any node the tailnet ACL allows has full adb: keep the rule '
-                    'to tcp:${AdbBridge.serverPort} and tag:la-sandbox.',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      height: 1.45,
-                      color: Pd.muted,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'While Developer Tools is on, any app on the phone can also '
-                    'reach the loopback adb server: it is unauthenticated.',
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 1.45,
-                      color: Pd.muted,
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
-          const SizedBox(height: 24),
           const Text(
             'Output',
             style: TextStyle(
@@ -336,14 +418,7 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: Pd.hairline),
             ),
-            child: SelectableText(
-              _output,
-              style: const TextStyle(
-                fontSize: 12,
-                height: 1.45,
-                fontFamily: 'monospace',
-              ),
-            ),
+            child: SelectableText(_output, style: _mono),
           ),
         ],
       ),
@@ -354,9 +429,11 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
     TextEditingController controller,
     String hint, {
     TextInputType? keyboard,
+    FocusNode? focus,
   }) {
     return TextField(
       controller: controller,
+      focusNode: focus,
       keyboardType: keyboard,
       autocorrect: false,
       decoration: InputDecoration(

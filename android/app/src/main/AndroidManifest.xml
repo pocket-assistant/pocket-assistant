@@ -48,6 +48,17 @@
             android:name="flutterEmbedding"
             android:value="2" />
 
+        <!-- Shizuku hands this app a binder for the shell UID the user granted.
+             The provider is how the manager is discovered and how the API
+             version handshake happens; without it every call reports stopped. -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
         <service
             android:name=".AgentService"
             android:exported="false"

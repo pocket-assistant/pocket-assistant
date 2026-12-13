@@ -45,6 +45,10 @@ Future<String?> detectTailscaleAddress() async {
 
 /// Exposes the phone's loopback adb server on a tailnet address.
 ///
+/// No longer on the device-tools path: pocketd serves typed routes through
+/// Shizuku, and only [detectTailscaleAddress] is still used by it. Kept as the
+/// pairing-era fallback.
+///
 /// adb will not bind anything but loopback, so the server stays on
 /// 127.0.0.1:5038 and this relay is the only listener on the tailnet. Each
 /// accepted socket is pumped to the loopback server; one broken connection

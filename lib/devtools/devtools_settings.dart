@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
@@ -10,8 +11,9 @@ const bool devToolsBuild = bool.fromEnvironment(
   defaultValue: false,
 );
 
-/// App-owned Developer Tools state. No secret lives here: the ADB key is in
-/// adb-home and the pairing code is never stored.
+/// App-owned Developer Tools state. The ADB key is in adb-home and the pairing
+/// code is never stored; [remoteToken] is the tailnet bearer token and stays in
+/// this directory, never in the repo or a log.
 class DevToolsSettings extends ChangeNotifier {
   DevToolsSettings({required Directory dataDir}) : _directory = dataDir;
 
@@ -29,6 +31,14 @@ class DevToolsSettings extends ChangeNotifier {
 
   /// Set once the user types a host; detection never overwrites it.
   bool hostManual = false;
+
+  /// Bearer token for the tailnet tool listener. Generated once, then kept so
+  /// the LA client's environment stays valid across launches.
+  String remoteToken = '';
+
+  /// Device tools write to the phone from the tailnet only when the user says
+  /// so. Loopback writes are always allowed; Chief only reads.
+  bool allowRemoteWrites = false;
   int revision = 0;
 
   File get _file => File('${_directory.path}/$_fileName');
@@ -43,6 +53,8 @@ class DevToolsSettings extends ChangeNotifier {
         share = decoded['share'] == true;
         host = (decoded['host'] as String?) ?? '';
         hostManual = decoded['hostManual'] == true;
+        remoteToken = (decoded['remoteToken'] as String?) ?? '';
+        allowRemoteWrites = decoded['allowRemoteWrites'] == true;
       }
     } catch (e) {
       debugPrint('devtools: could not load: $e');
@@ -81,6 +93,24 @@ class DevToolsSettings extends ChangeNotifier {
     await _save();
   }
 
+  /// Called before the tool server starts; the first launch mints the token.
+  Future<void> ensureRemoteToken() async {
+    if (remoteToken.isNotEmpty) return;
+    final random = Random.secure();
+    remoteToken = base64UrlEncode(
+      List<int>.generate(32, (_) => random.nextInt(256)),
+    );
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setAllowRemoteWrites(bool value) async {
+    if (allowRemoteWrites == value) return;
+    allowRemoteWrites = value;
+    notifyListeners();
+    await _save();
+  }
+
   Future<void> _save() async {
     try {
       _directory.createSync(recursive: true);
@@ -91,6 +121,8 @@ class DevToolsSettings extends ChangeNotifier {
           'share': share,
           'host': host,
           'hostManual': hostManual,
+          'remoteToken': remoteToken,
+          'allowRemoteWrites': allowRemoteWrites,
         }),
       );
     } catch (e) {

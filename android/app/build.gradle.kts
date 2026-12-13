@@ -20,6 +20,9 @@ dependencies {
     // Periodic proactive wake-up when the app is closed. WorkManager persists
     // the schedule across reboots and handles Doze deferral.
     implementation("androidx.work:work-runtime:2.10.1")
+    // Device tools run as the shell UID through the user's own Shizuku install.
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 }
 
 android {
