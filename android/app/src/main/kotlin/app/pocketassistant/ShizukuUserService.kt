@@ -1,8 +1,5 @@
 package app.pocketassistant
 
-import android.app.Service
-import android.content.Intent
-import android.os.IBinder
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
@@ -10,20 +7,15 @@ import org.json.JSONObject
 
 /// Runs device commands in a process Shizuku starts with the shell UID.
 ///
-/// This is the supported Shizuku executor: the manager binds this service in a
-/// separate process, so `sh` and anything it starts inherit the shell user.
-class ShizukuUserService : Service() {
-    override fun onBind(intent: Intent?): IBinder = binder
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
-
-    private val binder = object : IRemoteService.Stub() {
-        override fun exec(command: String, timeoutMs: Int): String = try {
-            run(command, timeoutMs.coerceIn(1000, MAX_TIMEOUT_MS))
-        } catch (e: Throwable) {
-            // Never throw across the binder: the caller turns err into a 503.
-            reply(-1, "", e.message ?: e.javaClass.simpleName, false)
-        }
+/// Shizuku instantiates the declared class itself and casts it to IBinder, so
+/// this must be the AIDL stub. An Android Service (returning a binder from
+/// onBind) makes the starter fail with a ClassCastException.
+class ShizukuUserService : IRemoteService.Stub() {
+    override fun exec(command: String, timeoutMs: Int): String = try {
+        run(command, timeoutMs.coerceIn(1000, MAX_TIMEOUT_MS))
+    } catch (e: Throwable) {
+        // Never throw across the binder: the caller turns err into a 503.
+        reply(-1, "", e.message ?: e.javaClass.simpleName, false)
     }
 
     private fun run(command: String, timeoutMs: Int): String {
