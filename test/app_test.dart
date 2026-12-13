@@ -82,6 +82,43 @@ void main() {
     expect(find.text('About'), findsNothing);
   });
 
+  testWidgets('closing the drawer does not raise the keyboard', (tester) async {
+    tester.view.physicalSize = const Size(384, 832);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(PocketAssistantApp(settingsOverride: settings()));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Chat'));
+    await tester.pumpAndSettle();
+    // The harness resolves off a real directory lookup, which the test's fake
+    // clock cannot drive; let it finish before the composer exists.
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+    final composer = tester.widget<EditableText>(find.byType(EditableText));
+
+    await tester.tap(find.text('Home'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Menu'));
+    await tester.pumpAndSettle();
+    expect(find.text('Memory'), findsOneWidget);
+
+    // The scrim, to the right of the drawer.
+    await tester.tapAt(const Offset(360, 400));
+    await tester.pumpAndSettle();
+    expect(find.text('Memory'), findsNothing);
+
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(composer.focusNode.hasFocus, isFalse);
+  });
+
   testWidgets('chat does not overflow when the keyboard opens', (tester) async {
     tester.view.physicalSize = const Size(384, 832);
     tester.view.devicePixelRatio = 1.0;

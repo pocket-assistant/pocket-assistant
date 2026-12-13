@@ -425,6 +425,11 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      // A closed drawer hands focus back to the route's last child; drop that
+      // history so a hidden tab's composer cannot pull the keyboard up.
+      onDrawerChanged: (open) {
+        if (!open) FocusScope.of(context).unfocus();
+      },
       drawer: AppDrawer(
         settings: widget.settings,
         connectors: widget.connectors,
@@ -571,15 +576,20 @@ class _TabStackState extends State<TabStack> with SingleTickerProviderStateMixin
     final dx = active
         ? width * 0.06 * _direction * (1 - t)
         : (leaving ? -width * 0.06 * _direction * t : 0.0);
-    return Offstage(
-      offstage: !active && !leaving,
-      child: IgnorePointer(
-        ignoring: !active,
-        child: Opacity(
-          opacity: opacity.clamp(0.0, 1.0),
-          child: Transform.translate(
-            offset: Offset(dx, 0),
-            child: widget.children[i],
+    // Offstage and IgnorePointer do not exclude focus, so an inactive tab would
+    // otherwise stay a legal target for focus restoration.
+    return ExcludeFocus(
+      excluding: !active,
+      child: Offstage(
+        offstage: !active && !leaving,
+        child: IgnorePointer(
+          ignoring: !active,
+          child: Opacity(
+            opacity: opacity.clamp(0.0, 1.0),
+            child: Transform.translate(
+              offset: Offset(dx, 0),
+              child: widget.children[i],
+            ),
           ),
         ),
       ),
