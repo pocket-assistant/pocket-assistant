@@ -15,6 +15,7 @@ void main() {
   int? manifestSize;
   var rawManifest = '';
   var releases = <Map<String, Object?>>[];
+  var manifestHits = 0;
 
   setUp(() async {
     cache = await Directory.systemTemp.createTemp('updater-test');
@@ -24,6 +25,7 @@ void main() {
     manifestSize = null;
     rawManifest = '';
     releases = [];
+    manifestHits = 0;
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
       final path = request.uri.path;
@@ -31,6 +33,7 @@ void main() {
       if (path == '/releases') {
         request.response.write(jsonEncode(releases));
       } else if (path.endsWith('/version.json')) {
+        manifestHits++;
         if (rawManifest.isNotEmpty) {
           request.response.write(rawManifest);
         } else {
@@ -105,6 +108,15 @@ void main() {
     expect(await updater.install(), 'started');
     expect(installedVersions, [18]);
     expect(updater.error, isNull);
+  });
+
+  test('two checks at once share one manifest request', () async {
+    final updater = build();
+    final first = updater.check();
+    final second = updater.check();
+    expect(await first, isTrue);
+    expect(await second, isTrue);
+    expect(manifestHits, 1);
   });
 
   test('ignores a release that is not newer than the installed build', () async {

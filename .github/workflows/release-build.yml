@@ -56,6 +56,12 @@ jobs:
       - name: Bundle runtime into the app
         run: bash ./tool/bundle_runtime.sh /tmp/rt
 
+      - name: Fetch adb payload
+        run: bash ./tool/fetch_adb.sh /tmp/adb-rt
+
+      - name: Bundle adb into the release APK
+        run: bash ./tool/bundle_adb.sh /tmp/adb-rt
+
       - name: Restore signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}

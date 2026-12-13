@@ -100,14 +100,31 @@ class Updater extends ChangeNotifier {
 
   /// True when the newest published release is older than or equal to this one,
   /// or when the check itself failed.
-  Future<bool> check() async {
+  ///
+  /// Two callers asking at once share one request: a channel change starts a
+  /// check, and a tap on Updates must not read "busy" as "unreachable".
+  Future<bool> check() {
     if (stage == UpdateStage.downloading || stage == UpdateStage.installing) {
-      return false;
+      return Future.value(false);
     }
-    if (_busy) {
-      _checkAgain = true;
-      return false;
-    }
+    final pending = _pending;
+    if (pending != null) return pending;
+    final future = _check();
+    _pending = future;
+    return future.whenComplete(() {
+      if (identical(_pending, future)) _pending = null;
+      if (_checkAgain &&
+          stage != UpdateStage.downloading &&
+          stage != UpdateStage.installing) {
+        _checkAgain = false;
+        unawaited(check());
+      }
+    });
+  }
+
+  Future<bool>? _pending;
+
+  Future<bool> _check() async {
     final previous = stage;
     _busy = true;
     stage = UpdateStage.checking;
@@ -151,10 +168,6 @@ class Updater extends ChangeNotifier {
     } finally {
       _busy = false;
       _emit();
-      if (_checkAgain && stage != UpdateStage.downloading && stage != UpdateStage.installing) {
-        _checkAgain = false;
-        unawaited(check());
-      }
     }
   }
 
