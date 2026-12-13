@@ -17,5 +17,25 @@
   "proot": {
     "source": "termux-main binary-aarch64",
     "note": "Filename resolves from the termux package index at fetch time; a hardcoded revision has already rotted once."
+  },
+  "whisper": {
+    "version": "b5907",
+    "url": "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-ubuntu-arm64.tar.gz",
+    "sha256": "da2e86ac058e1db0281167355428665b82c0d92e4506d186a3894bec55ceefef",
+    "bytes": 4623550,
+    "note": "Official Ubuntu arm64 comparison build. The newest tag that publishes it; later releases ship the xcframework only."
+  },
+  "whisperModel": {
+    "name": "ggml-base.en-q5_1.bin",
+    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en-q5_1.bin",
+    "sha256": "4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f",
+    "bytes": 59721011,
+    "note": "base.en, 5-bit, 16-bit float mix. ~57 MB, good enough for dictated prompts; ggerganov/ is the legacy name of the ggml-org/whisper.cpp repo and still serves it."
+  },
+  "libgomp": {
+    "url": "http://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-14/libgomp1_14.2.0-4ubuntu2~24.04.1_arm64.deb",
+    "sha256": "cd49d2e8834d41a6618f097b678980defeebc47271bc7c5aa8ea2c2f1a53b7a6",
+    "bytes": 144962,
+    "note": "whisper.cpp's ggml links OpenMP, and ubuntu-base ships libstdc++ but not libgomp. Without this the CLI dies before main."
   }
 }

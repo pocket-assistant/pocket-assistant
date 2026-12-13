@@ -81,6 +81,12 @@ class RuntimeLayout {
   String get guestWorkspace => '$rootfs/workspace';
   String get pi => '$rootfs/usr/local/bin/pi';
   String get rootfsShell => '$rootfs/bin/sh';
+
+  /// Dictation is an optional extra inside the same rootfs. An install that
+  /// predates it keeps chatting; only dictation says it is not there.
+  String get whisper => '$rootfs/usr/local/bin/whisper-cli';
+  String get whisperModel =>
+      '$rootfs/usr/local/lib/whisper/ggml-base.en-q5_1.bin';
   String get resolvConf => '$rootfs/etc/resolv.conf';
 
   bool get hasProot => File(proot).existsSync();
@@ -94,6 +100,8 @@ class RuntimeLayout {
   bool get hasAdb => File(adb).existsSync();
   bool get hasRootfs => File(rootfsShell).existsSync();
   bool get hasPi => File(pi).existsSync();
+  bool get hasWhisper =>
+      File(whisper).existsSync() && File(whisperModel).existsSync();
 
   bool get isReady =>
       hasProot && hasLoader && hasTalloc && hasShmem && hasRootfs && hasPi;

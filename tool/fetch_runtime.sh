@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Assembles the on-device runtime: PRoot, a glibc rootfs, and Pi inside it.
+# Assembles the on-device runtime: PRoot, a glibc rootfs, Pi and whisper.cpp
+# inside it.
 #
 # Artefacts and checksums come from runtime/pins.json. Nothing is fetched from
 # an unverified URL: a runtime assembled from a swapped binary is worse than a
@@ -145,6 +146,56 @@ if [ ! -x "$OUT/rootfs/usr/local/bin/pi" ]; then
   rm -rf "$OUT/pi.tar.gz" "$OUT/pi-unpack"
 fi
 
+# ---- whisper.cpp: dictation, in the same rootfs ----
+# The CLI is the only entry point the app uses; the tarball's server, test
+# binaries and parakeet stay out. Every shared library is installed under the
+# SONAME its dependants ask for, so no symlink has to survive the APK.
+WHISPER_URL="$(pin whisper url)"; WHISPER_SHA="$(pin whisper sha256)"; WHISPER_VER="$(pin whisper version)"
+MODEL_URL="$(pin whisperModel url)"; MODEL_SHA="$(pin whisperModel sha256)"; MODEL_NAME="$(pin whisperModel name)"
+GOMP_URL="$(pin libgomp url)"; GOMP_SHA="$(pin libgomp sha256)"
+WHISPER_LIB="$OUT/rootfs/usr/local/lib/whisper"
+
+echo "==> whisper.cpp $WHISPER_VER"
+if [ ! -x "$OUT/rootfs/usr/local/bin/whisper-cli" ]; then
+  curl -fsSL "$WHISPER_URL" -o "$OUT/whisper.tar.gz"
+  sha256_verify "$WHISPER_SHA" "$OUT/whisper.tar.gz"
+  rm -rf "$OUT/whisper-unpack"
+  mkdir -p "$OUT/whisper-unpack" "$WHISPER_LIB" "$OUT/rootfs/usr/local/bin"
+  tar -xzf "$OUT/whisper.tar.gz" -C "$OUT/whisper-unpack" --strip-components=1
+  install -m 755 "$OUT/whisper-unpack/whisper-cli" "$OUT/rootfs/usr/local/bin/whisper-cli"
+  install -m 755 "$OUT/whisper-unpack/libwhisper.so.1.9.6" "$WHISPER_LIB/libwhisper.so.1"
+  install -m 755 "$OUT/whisper-unpack/libggml.so.1.0.0" "$WHISPER_LIB/libggml.so.1"
+  install -m 755 "$OUT/whisper-unpack/libggml-base.so.1.0.0" "$WHISPER_LIB/libggml-base.so.1"
+  # libggml dlopens its CPU backend by name at runtime, so this one has no
+  # DT_NEEDED entry to catch a missing copy.
+  install -m 755 "$OUT/whisper-unpack/libggml-cpu.so" "$WHISPER_LIB/libggml-cpu.so"
+  install -m 644 "$OUT/whisper-unpack/LICENSE" "$WHISPER_LIB/LICENSE"
+  rm -rf "$OUT/whisper.tar.gz" "$OUT/whisper-unpack"
+fi
+
+# The CLI lives in bin and its libraries in lib/whisper, so the build's
+# RUNPATH=$ORIGIN would look in bin and find nothing. Point it at the directory
+# the libraries actually land in; they find each other and libgomp by $ORIGIN.
+command -v patchelf >/dev/null 2>&1 || die "whisper-cli needs patchelf to find its libraries (apt-get install patchelf)"
+patchelf --set-rpath '$ORIGIN/../lib/whisper' "$OUT/rootfs/usr/local/bin/whisper-cli"
+
+# ggml links OpenMP; ubuntu-base ships libstdc++ but not libgomp.
+if [ ! -f "$WHISPER_LIB/libgomp.so.1" ]; then
+  curl -fsSL "$GOMP_URL" -o "$OUT/libgomp.deb"
+  sha256_verify "$GOMP_SHA" "$OUT/libgomp.deb"
+  extract_deb "$OUT/libgomp.deb" "$OUT/gomp-pkg"
+  install -m 644 "$OUT/gomp-pkg/usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0" "$WHISPER_LIB/libgomp.so.1"
+  rm -rf "$OUT/libgomp.deb" "$OUT/gomp-pkg"
+fi
+
+# The model is the largest single artefact; it lands next to the libraries the
+# app's layout checks, not in the APK.
+if [ ! -f "$WHISPER_LIB/$MODEL_NAME" ]; then
+  curl -fsSL "$MODEL_URL" -o "$OUT/$MODEL_NAME"
+  sha256_verify "$MODEL_SHA" "$OUT/$MODEL_NAME"
+  mv -f "$OUT/$MODEL_NAME" "$WHISPER_LIB/$MODEL_NAME"
+fi
+
 # ---- the layout the app checks for ----
 echo "==> verify"
 test -x "$OUT/proot"                  || die "missing proot"
@@ -153,6 +204,11 @@ test -f "$OUT/lib/libtalloc.so"       || die "missing libtalloc"
 test -f "$OUT/lib/libandroid-shmem.so" || die "missing libandroid-shmem"
 test -x "$OUT/rootfs/bin/sh"          || die "missing rootfs"
 test -x "$OUT/rootfs/usr/local/bin/pi" || die "missing pi"
+test -x "$OUT/rootfs/usr/local/bin/whisper-cli" || die "missing whisper-cli"
+for lib in libwhisper.so.1 libggml.so.1 libggml-base.so.1 libggml-cpu.so libgomp.so.1; do
+  test -f "$WHISPER_LIB/$lib" || die "missing $WHISPER_LIB/$lib"
+done
+test -f "$WHISPER_LIB/$(pin whisperModel name)" || die "missing the whisper model"
 
 # Every dependency proot declares must either be a system library or one of the
 # files we ship. A NEEDED that points at nothing is the failure this script
@@ -165,6 +221,23 @@ fi
 if readelf -d "$OUT/proot" | grep -Eq 'RUNPATH.*/data/data/com\.termux'; then
   die "proot still has the termux RUNPATH"
 fi
+
+# whisper-cli runs inside the rootfs, so its dependencies are glibc's, not
+# Android's. Every NEEDED must be a rootfs library or one of the files above,
+# and the rewritten RUNPATH is what lets it find them.
+echo "-- whisper DT_NEEDED"
+readelf -d "$OUT/rootfs/usr/local/bin/whisper-cli" | grep -q 'RUNPATH.*ORIGIN/\.\./lib/whisper' \
+  || die "whisper-cli does not point at lib/whisper"
+for f in "$OUT/rootfs/usr/local/bin/whisper-cli" "$WHISPER_LIB/libwhisper.so.1" \
+         "$WHISPER_LIB/libggml.so.1" "$WHISPER_LIB/libggml-base.so.1" "$WHISPER_LIB/libggml-cpu.so"; do
+  while read -r lib; do
+    case "$lib" in
+      libwhisper.so.1|libggml.so.1|libggml-base.so.1) ;;
+      libstdc++.so.6|libgcc_s.so.1|libgomp.so.1|libm.so.6|libc.so.6|ld-linux-aarch64.so.1) ;;
+      *) die "$(basename "$f") needs $lib, which is neither in the rootfs nor in $WHISPER_LIB" ;;
+    esac
+  done < <(readelf -d "$f" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')
+done
 
 echo "-- 16 KB page alignment (PT_LOAD Align must be >= 0x4000)"
 bad_align=0

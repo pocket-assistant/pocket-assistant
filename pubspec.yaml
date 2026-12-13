@@ -20,6 +20,7 @@ dependencies:
   json_schema_builder: ^0.1.7
   path_provider: ^2.1.6
   url_launcher: ^6.3.3
+  record: ^7.2.0
 
 dev_dependencies:
   flutter_test:

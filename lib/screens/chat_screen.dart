@@ -17,6 +17,9 @@ import '../agent/notifications.dart';
 import '../connectors/agent_mcp.dart';
 import '../connectors/connector_settings.dart';
 import '../devtools/devtools_controller.dart';
+import '../dictation/composer_recorder.dart';
+import '../dictation/dictation_controller.dart';
+import '../dictation/whisper_transcriber.dart';
 import '../memory/memory_store.dart';
 import '../proactive/day_context.dart';
 import '../report/report_queue.dart';
@@ -42,6 +45,7 @@ class ChatScreen extends StatefulWidget {
     this.devtools,
     this.dayStore,
     this.picker,
+    this.dictation,
     super.key,
   });
 
@@ -67,6 +71,11 @@ class ChatScreen extends StatefulWidget {
   /// file browser. The app builds a [DeviceComposerPicker] on first use.
   final ComposerPicker? picker;
 
+  /// Injected by tests with a fake recorder and transcriber, so no test needs a
+  /// microphone or the whisper model. The app builds the real one from the
+  /// runtime layout.
+  final Dictation? dictation;
+
   @override
   State<ChatScreen> createState() => ChatScreenState();
 }
@@ -78,6 +87,7 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   String? _resolvedSignature;
   int _resolveToken = 0;
   final TextEditingController _input = TextEditingController();
+  final FocusNode _inputFocus = FocusNode();
   final ScrollController _scroll = ScrollController();
   DateTime? _busySince;
   Timer? _ticker;
@@ -92,6 +102,10 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   ComposerPicker? _picker;
   bool _attaching = false;
 
+  /// Null until the runtime layout resolves, or when this build has no
+  /// microphone at all; the composer then has no mic button.
+  DictationController? _dictation;
+
   @override
   void initState() {
     super.initState();
@@ -100,6 +114,7 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     widget.connectors?.addListener(_onConnectorsChanged);
     widget.devtools?.addListener(_onDevToolsChanged);
     _start();
+    _startDictation();
   }
 
   @override
@@ -315,6 +330,63 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           workspace: Directory('${widget.settings.dataDir.path}/workspace'),
         ),
       );
+
+  void _startDictation() {
+    final injected = widget.dictation;
+    if (injected != null) {
+      _dictation = _buildDictation(injected);
+      return;
+    }
+    unawaited(_deviceDictation());
+  }
+
+  /// The real seam needs the runtime layout, which is a platform lookup. Until
+  /// it resolves, and in a build without storage, there is no mic button.
+  Future<void> _deviceDictation() async {
+    try {
+      final layout = await currentRuntimeLayout();
+      if (!mounted) return;
+      setState(() {
+        _dictation = _buildDictation(
+          Dictation(
+            recorder: DeviceComposerRecorder(),
+            transcriber: WhisperTranscriber(layout),
+          ),
+        );
+      });
+    } catch (e) {
+      debugPrint('dictation: unavailable: $e');
+    }
+  }
+
+  DictationController _buildDictation(Dictation dictation) =>
+      DictationController(
+        dictation: dictation,
+        // Inside the workspace, because the guest transcribes it from there.
+        directory: '${widget.settings.dataDir.path}/workspace/.pocket/dictation',
+        onTranscript: _insertTranscript,
+        onNote: _note,
+      );
+
+  /// The transcript is inserted, never sent: it is text the user still edits.
+  void _insertTranscript(String text) {
+    if (!mounted) return;
+    final existing = _input.text.trimRight();
+    final joined = existing.isEmpty ? text : '$existing $text';
+    _input.value = TextEditingValue(
+      text: joined,
+      selection: TextSelection.collapsed(offset: joined.length),
+    );
+    _inputFocus.requestFocus();
+    setState(() {});
+  }
+
+  void _note(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(
+      context,
+    )?.showSnackBar(SnackBar(content: Text(message)));
+  }
 
   void _openAttachmentSheet() {
     showModalBottomSheet<void>(
@@ -558,7 +630,9 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _conversation?.removeListener(_onChanged);
     _conversation?.dispose();
     unawaited(_mcp?.dispose());
+    _dictation?.dispose();
     _input.dispose();
+    _inputFocus.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -637,6 +711,8 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             onRemove: (attachment) =>
                 setState(() => _pending.remove(attachment)),
             onAttach: _openAttachmentSheet,
+            dictation: _dictation,
+            focusNode: _inputFocus,
           ),
         ],
       ),
@@ -905,6 +981,8 @@ class _Composer extends StatefulWidget {
     required this.attachments,
     required this.onRemove,
     required this.onAttach,
+    required this.dictation,
+    required this.focusNode,
   });
 
   final TextEditingController controller;
@@ -913,6 +991,8 @@ class _Composer extends StatefulWidget {
   final List<Attachment> attachments;
   final void Function(Attachment attachment) onRemove;
   final VoidCallback onAttach;
+  final DictationController? dictation;
+  final FocusNode focusNode;
 
   @override
   State<_Composer> createState() => _ComposerState();
@@ -947,6 +1027,7 @@ class _ComposerState extends State<_Composer> with SingleTickerProviderStateMixi
     final attachments = widget.attachments;
     final onRemove = widget.onRemove;
     final onAttach = widget.onAttach;
+    final dictation = widget.dictation;
     // The field is the only thing that decides whether Send is live, and it
     // changes without the screen rebuilding, so watch it directly.
     return ValueListenableBuilder<TextEditingValue>(
@@ -1021,6 +1102,7 @@ class _ComposerState extends State<_Composer> with SingleTickerProviderStateMixi
                       constraints: const BoxConstraints(maxHeight: 132),
                       child: TextField(
                         controller: controller,
+                        focusNode: widget.focusNode,
                         minLines: 1,
                         maxLines: 6,
                         keyboardType: TextInputType.multiline,
@@ -1041,6 +1123,13 @@ class _ComposerState extends State<_Composer> with SingleTickerProviderStateMixi
                     ),
                   ),
                   const SizedBox(width: 8),
+                  if (dictation != null)
+                    _MicControl(
+                      dictation: dictation,
+                      // The idle mic gives way to text or to a running turn; a
+                      // take in flight keeps its stop button either way.
+                      idleHidden: busy || value.text.trim().isNotEmpty,
+                    ),
                   Semantics(
                     button: true,
                     label: 'Send',
@@ -1079,6 +1168,92 @@ class _ComposerState extends State<_Composer> with SingleTickerProviderStateMixi
         );
       },
     );
+  }
+}
+
+/// The composer's dictation button. Idle: a mic. Listening: elapsed and stop.
+/// Transcribing: elapsed and cancel. It never sends anything.
+class _MicControl extends StatelessWidget {
+  const _MicControl({required this.dictation, required this.idleHidden});
+
+  final DictationController dictation;
+
+  /// Text in the field or a running turn hides the idle mic.
+  final bool idleHidden;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: dictation,
+      builder: (context, _) {
+        final phase = dictation.phase;
+        if (phase == DictationPhase.idle) {
+          if (idleHidden) return const SizedBox.shrink();
+          return Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Semantics(
+              button: true,
+              label: 'Dictate',
+              child: GestureDetector(
+                key: const Key('chat-mic'),
+                onTap: () => unawaited(dictation.start()),
+                child: Container(
+                  width: 36,
+                  height: 36,
+                  decoration: const BoxDecoration(
+                    color: Pd.accentSoft,
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.mic_none, size: 20, color: Pd.ink),
+                ),
+              ),
+            ),
+          );
+        }
+        final transcribing = phase == DictationPhase.transcribing;
+        return Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                _clock(dictation.elapsed),
+                style: const TextStyle(fontSize: 12, color: Pd.muted),
+              ),
+              const SizedBox(width: 6),
+              Semantics(
+                button: true,
+                label: transcribing ? 'Cancel transcription' : 'Stop dictation',
+                child: GestureDetector(
+                  key: Key(transcribing ? 'chat-mic-cancel' : 'chat-mic-stop'),
+                  onTap: () => unawaited(
+                    transcribing ? dictation.cancel() : dictation.stop(),
+                  ),
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: const BoxDecoration(
+                      color: Pd.accentSoft,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      transcribing ? Icons.close : Icons.stop,
+                      size: 18,
+                      color: transcribing ? Pd.muted : Pd.accentInk,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  static String _clock(Duration elapsed) {
+    final seconds = elapsed.inSeconds;
+    return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
   }
 }
 
