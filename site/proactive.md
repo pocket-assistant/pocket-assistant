@@ -15,7 +15,7 @@ interval has passed.
 launch / resume / timer / WorkManager / Run now
         │
         ▼
-budget: enabled · today's off hours · interval since the last run
+gate: enabled · provider key + model · today's off hours · interval since the last run
         │
         ▼
 DayContext: time · calendar · weather · memory · last outcome
@@ -33,9 +33,9 @@ render_home → Home reloads, or nothing changes
 |---|---|---|
 | Launch | `Shell.initState` → `ProactiveController.load()` then `maybeRun()` | one check after the store loads |
 | Resume | `Shell.didChangeAppLifecycleState` | reloads Home and calls `maybeRun()` |
-| Foreground timer | `Timer.periodic` in `Shell`, every `intervalMinutes` | catches a run that came due while the app was open |
-| WorkManager | `ProactiveWorker` → `BackgroundProactive.runTick()` | wakes a closed app; the platform floor is 15 minutes |
-| Manual | `ProactiveController.runNow()` | `force: true`, bypasses enabled, off hours and the interval |
+| Foreground timer | `Timer.periodic` in `Shell`, every 15 minutes | checks whether the store's interval has come due |
+| WorkManager | `ProactiveWorker` → `BackgroundProactive.runTick()` | wakes a closed app; the platform floor is 15 minutes and the store interval still decides due |
+| Manual | `ProactiveController.runNow()` | `force: true`, bypasses enabled, off hours and the interval; still needs a key and model |
 
 One guard runs before anything else: a run already in flight is skipped. The
 pool's two workers bound the work, not Chat: a proactive run can overlap a task
@@ -49,6 +49,10 @@ passed.
 The interval is `intervalMinutes`, clamped to 15 minutes–24 hours; the
 Proactivity screen offers 15m, 30m, 1h, 2h and 4h. A run may start when:
 
+- **A key and a model.** With no provider key or no chosen model,
+  `ProactiveController.maybeRun` returns before reading the day, writing a
+  snapshot or setting a status. The WorkManager tick has the same gate before
+  it builds a controller.
 - **Enabled.** The switch on the Proactivity screen must be on. **Run now** is
   the explicit exception.
 - **Off hours.** Each weekday has its own window, default 10:00 PM–7:00 AM. A
@@ -58,11 +62,12 @@ Proactivity screen offers 15m, 30m, 1h, 2h and 4h. A run may start when:
   recorded run. A dismiss updates that clock, so it snoozes the loop for one
   interval.
 
-There is no daily cap: the interval is the cap. `runsToday` is recorded for the
-Activity line, not enforced.
+There is no daily cap: the interval is the cap. `runsToday` is recorded in the
+store, not enforced.
 
-A manual run skips every check and records `manual`, which is also the trigger
-the prompt sees.
+A manual run skips the enabled, off hours and interval checks and records
+`manual`, which is also the trigger the prompt sees; it still stops at the
+key/model gate.
 
 ## The day snapshot
 
@@ -106,6 +111,12 @@ The Proactivity screen asks for the permission. If it is denied, the prompt says
 so and the agent is told not to guess: a day with no calendar is valid, an
 invented meeting is not.
 
+`CalendarAccess.status`, `request` and `read` each time out after 5 seconds; a
+stalled platform channel falls back to false or an empty day instead of holding
+a run. The Chat snapshot path (`writeDaySnapshot`) wraps the calendar read in a
+2-second timeout with an empty day, and the weather fetch in a 3-second timeout
+with no weather.
+
 Each event carries an id, title, start/end, location and an all-day flag.
 `CalendarEvent.fromMap` prefers CalendarContract's epoch millis and converts to
 the device's local zone — parsing the debug ISO string as UTC was what made times
@@ -127,8 +138,9 @@ used. The resolved place is the city name plus region and country code.
 
 The unit comes from the Proactivity screen. It defaults from the device locale
 (a `_US` locale starts in Fahrenheit, everyone else Celsius) and is an explicit
-choice after that. The controller caches a snapshot for 30 minutes per city and
-unit, so several runs in a morning do not refetch the same forecast.
+choice after that. The controller caches the last snapshot for 30 minutes while
+the city and unit match, so several runs in a morning do not refetch the same
+forecast.
 
 The weather line reads like `43°F, partly cloudy · high 45° · rain 20%`, and the
 snapshot's `summary` is what the agent maps to a `WeatherIcon` condition
@@ -148,15 +160,15 @@ snapshot's `summary` is what the agent maps to a `WeatherIcon` condition
 | `fahrenheit` | the chosen unit |
 | `lastRunAt` | when the last run was recorded; also the interval clock |
 | `lastOutcome` | `updated`, `ran`, `failed` or `dismissed` |
-| `runsToday` / `runsDate` | the run counter, shown on Activity and not enforced |
+| `runsToday` / `runsDate` | the persisted run counter, not enforced |
 
 `canRun(now)` answers only the budget question: on, outside today's off hours,
 past the interval.
 
 `dismiss()` sets `lastRunAt` to now and the outcome to `dismissed`; it does not
-clear the board (the dismiss action in Home does that separately). `clearHistory()`
-resets the seen set, the run counter and the last run/outcome — it does not
-delete Home.
+clear the board (the dismiss action in Home does that separately).
+`clearHistory()` resets `runsToday` and `runsDate` and clears `lastRunAt` and
+`lastOutcome`; it does not delete Home.
 
 ## ProactiveRunner
 
@@ -167,7 +179,8 @@ delete Home.
   run's context, and its turn never lands in the transcript; `post_to_chat` is
   the only way it speaks to the user. The same split is why nothing has to
   restart Pi after a run: the Chat session was never touched. Without a pool
-  (the WorkManager isolate), it cold-starts its own read-only Pi instead.
+  (the WorkManager isolate), it cold-starts its own read-only Pi instead and
+  resumes the named `pocket-proactive` session.
 - It shares the app's memory, skills and generated extensions, and it is built
   without connectors, so it never receives the git/gh proxy.
 - It shares the app-wide `ProviderProxy`. The proxy belongs to the app, not to a
@@ -178,8 +191,10 @@ delete Home.
   calendar items, up to twenty memories, the last outcome, and the rules.
 - It is time-boxed to two minutes. A timeout, a thrown error or an
   `AgentFailed` event mark the turn failed; the harness is disposed in `finally`.
-- It returns `ran`, `failed` or `unavailable`. `unavailable` means the harness was
-  not real: no model, no key, or no installed runtime.
+- It returns `ran`, `failed` or `unavailable`. `unavailable` means there was no
+  real harness (no installed runtime or a failed harness build) or no worker
+  lease from the pool; a missing key or model is caught by the controller's gate
+  before the runner is reached.
 
 The prompt is the safety boundary. It says: compose Home for right now; use
 `QuestionCard` for at most one question; every action is
@@ -195,36 +210,42 @@ has no shell, edits or writes, and its outputs are Home and one optional
 
 ## ProactiveController
 
-`lib/proactive/proactive_controller.dart` owns selection, context, the run and
-the outcome. `maybeRun` works in this order:
+`lib/proactive/proactive_controller.dart` owns the due check, context, the run
+and the outcome. `maybeRun` works in this order:
 
 1. Skip if a run is already in flight.
 2. Check `store.canRun(now)` unless forced.
-3. Read the calendar through `CalendarAccess`.
-4. Set `running` and status `Reading your day…`.
-5. Build the `DayContext`, fetching weather with the 30-minute cache.
-6. Write `day.json`, then borrow a worker and run one turn.
-7. Drain `chat-post.jsonl` into Chat; nothing posts unless the run called
+3. Skip if there is no provider key or model; nothing is read, written or
+   recorded.
+4. Read the calendar through `CalendarAccess`.
+5. Re-check `store.canRun` unless forced, so a slow calendar read cannot start
+   a turn that is now off hours or already due.
+6. Set `running` and status `Reading your day…`.
+7. Build the `DayContext`, fetching weather with the 30-minute cache.
+8. Write `day.json`, then borrow a worker and run one turn.
+9. Drain `chat-post.jsonl` into Chat; nothing posts unless the run called
    `post_to_chat`. The post is labelled `[proactive]` in the transcript, and the
    next Chat prompt carries it once so "what about that?" has a referent.
-8. Reload Home; a successful run may have written a board.
-9. Record the run and its outcome, then publish a status.
+10. Reload Home; a successful run may have written a board.
+11. Record the run and its outcome, then publish a status.
 
 The status values the UI can show:
 
 | Situation | Status |
 |---|---|
+| no provider key or model | skipped; no status change |
 | in flight | `Reading your day…` |
-| no real harness | `Add an API key and install the runtime to use proactive Home.` |
+| no real harness or worker lease | `Add an API key and install the runtime to use proactive Home.` |
 | failure | `The run failed; Home is unchanged.` |
 | board present after the run | `Home updated.` |
 | turn finished with no board | `Nothing needed you.` |
 
 An `unavailable` run returns before Home is reloaded and before the run is
-recorded, so a missing key does not burn a card or start a cooldown. Any other
-outcome is recorded, and a failed turn leaves the previous board untouched. Home
-is reloaded through `HomeController.load()`, so a new board replaces the old one
-with the same revision-keyed renderer Chat uses.
+recorded, so a missing runtime or worker lease does not advance the interval
+clock or overwrite the last outcome. A missing key or model never reaches this
+point. Any other outcome is recorded, and a failed turn leaves the previous
+board untouched. Home is reloaded through `HomeController.load()`, so a new
+board replaces the old one with the same revision-keyed renderer Chat uses.
 
 A status is not stored as history: `lastRunAt` and `lastOutcome` are. The
 Proactivity screen composes the last-run line from those.
@@ -256,8 +277,8 @@ send, pay, book or delete anything.
 - **Read-only.** No send, pay, delete, book or irreversible action. Anything
   consequential becomes a question on Home; the user answers, and Chat carries
   the action with them present.
-- **One question, no duplicates.** The prompt asks for at most one
-  `QuestionCard`; the store enforces the off hours and the interval.
+- **One question.** The prompt asks for at most one `QuestionCard`; the store
+  enforces only the off hours and the interval.
 - **No invented facts.** Every time, name, place and forecast must come from
   `read_day` / the day snapshot. If the calendar is not allowed, the prompt says
   so; it never fills the gap with a plausible event.
@@ -279,5 +300,6 @@ What is not built yet:
   worth the risk until a run can be isolated properly.
 - **An approval gate.** There is no gate for consequential actions, which is why
   the loop is read-only by contract.
-- **Learned signal weights.** Selection is a fixed, app-side rule set, not a
-  model judgement about relevance.
+- **Event signals, learned relevance and custom prompts.** The loop wakes on
+  the interval; there are no app-side signals (calendar soon, mail), no learned
+  weights, and the user cannot define their own proactive prompt yet.

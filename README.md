@@ -17,7 +17,7 @@ phone is the computer.
 Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi ──> provider
       │                                            │
       │                                            └── /workspace  (host bind mount)
-      └── CredentialProxy 127.0.0.1:port  ── the provider key lives here, not in the guest
+      └── ProviderProxy 127.0.0.1:port  ── the provider key lives here, not in the guest
 ```
 
 - **Home** is agent-composed: an A2UI v1.0 surface the agent writes with tool calls.
@@ -25,37 +25,39 @@ Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi �
 - **Chat** is one persistent session: a status line while the agent works, then the
   final answer. Tool calls never render there.
 - **Tasks** is shared: the agent files work, the user completes it.
-- **Drawer** is the user's authority: Settings, providers, memory, connectors.
+- **Drawer** is the user's authority: Memory, Skills, Proactivity, Connectors, and
+  Settings (including providers).
 
 ## Repository layout
 
 | Path | What it is |
 |---|---|
-| `lib/agent/` | The harness seam (`AgentHarness`), the RPC client, the conversation model, the persisted transcript, the background service bridge |
+| `lib/agent/` | The harness seam (`AgentHarness`), the RPC client (each background run starts with `new_session`), the warm read-only Pi worker pool (`pi_worker.dart`, `worker_pool.dart`), the conversation model, persisted transcript/chat store, the background service bridge |
 | `lib/a2ui/` | The Pocket Home catalog, the Home surface host, and the board file reader |
 | `lib/proactive/` | Day context (calendar, weather), the proactive store/runner/controller |
-| `lib/runtime/` | PRoot runtime: layout and readiness, installer, DNS, argv/env, and the credential proxy |
-| `lib/screens/` | Home, Chat, Tasks, Proactivity, Settings, Providers |
+| `lib/runtime/` | PRoot runtime: layout and readiness, installer, DNS, argv/env, `ProviderProxy` and the per-request `CredentialProxy` behind it |
+| `lib/screens/` | Home, Chat, Tasks; the drawer's Memory, Skills, Proactivity, Connectors and Settings; Providers, connector settings and the app catalogue |
 | `lib/settings/` | Provider selection, the Keystore-held key, the live model catalogue |
 | `android/` | Kotlin: runtime channel, background service, asset plumbing |
-| `tool/` | `fetch_runtime.sh`, `bundle_runtime.sh`, `verify_runtime.sh` |
-| `runtime/` | `pins.json` — the checksums the runtime is assembled from |
-| `docs/` | `ARCHITECTURE.md`: decisions taken and the questions still open |
+| `tool/` | Runtime and release scripts: fetch/bundle/verify for the runtime and the optional adb payload, `runtime_archive.sh` and its owner walk, release asset and handbook scripts |
+| `runtime/` | `pins.json` — the checksums the runtime is assembled from — and `README.md` (payload map, packaging, measurements) |
+| `docs/` | Design notes: `ARCHITECTURE`, `APPROVALS`, `DICTATION`, `GH_CLI`, `HARNESS_COST`, `HOME_A2UI`, `OPTIMIZE`, `PROACTIVE`, `SKILLS_MEMORY`, `VIDEO` |
 
 ## Building
 
 Requires Flutter 3.47.2, Android platform 37, and — for a *functional* build — the
-runtime payload, which is gitignored because it is ~150 MB of third-party binaries:
+runtime payload, which is gitignored third-party binaries:
 
 ```sh
-bash ./tool/fetch_runtime.sh /tmp/rt      # download + verify (python3, patchelf, dpkg-deb/bsdtar)
+bash ./tool/fetch_runtime.sh /tmp/rt      # download + verify (curl, python3, tar, patchelf, readelf, dpkg-deb/bsdtar)
 bash ./tool/bundle_runtime.sh /tmp/rt     # into jniLibs + assets, and verify the ELF layout
 flutter build apk --release
 ```
 
-Without those two scripts the app still builds and launches: Chat simply says the
-runtime is not installed and uses the fake harness. That is deliberate — a silent
-fake that looks real would be the worst outcome available.
+The optional Developer Tools adb payload has its own pair: `tool/fetch_adb.sh` and
+`tool/bundle_adb.sh`. Without the runtime scripts the app still builds and launches:
+Chat simply says the runtime is not installed and uses the fake harness. That is
+deliberate — a silent fake that looks real would be the worst outcome available.
 
 ## The runtime rules that are load-bearing
 
@@ -63,8 +65,9 @@ Each of these was a device failure, not a theory:
 
 - **jniLibs for anything executable.** Android only executes from `nativeLibraryDir`,
   and only for files shipped as `jniLibs/*.so`. `proot` ships as `libproot.so`; so do
-  its loaders. `useLegacyPackaging = true` and `keepDebugSymbols` are what let them
-  extract there at all.
+  its loaders and the optional adb client (`libadb.so` plus its libraries).
+  `useLegacyPackaging = true` and `keepDebugSymbols` are what let them extract there
+  at all.
 - **`libtalloc.so` and `libandroid-shmem.so` beside it**, with proot's `DT_NEEDED`
   retargeted to `libtalloc.so`: the termux build points at a prefix that does not
   exist in our app. `loader32` is intentionally not shipped — it is 32-bit, and
@@ -75,8 +78,10 @@ Each of these was a device failure, not a theory:
   toybox `tar` rejects any link whose resolved target leaves the destination, and an
   Ubuntu rootfs is full of them. Resolving against the *host* path silently climbs
   out of the tree, which is how this shipped once.
-- **`--hard-dereference` when tarring the rootfs**: Android denies `link()` inside
-  app data, so the Ubuntu base image's hard links (perl, gunzip) cannot be created.
+- **Hard links materialised before tarring the rootfs**: Android denies `link()` inside
+  app data, so the Ubuntu base image's hard links (perl, gunzip) cannot be created;
+  the bundle script copies the duplicates instead of relying on GNU-only
+  `--hard-dereference`, which macOS `bsdtar` rejects.
 - **Assets must not be re-encoded**: aapt2 decompressed `rootfs.tar.gz` into
   `rootfs.tar` and dropped the extension. The archive is `rootfs.bin` and
   `androidResources.noCompress` covers it.
@@ -86,20 +91,23 @@ Each of these was a device failure, not a theory:
 ## Credentials
 
 The provider key lives in the Android Keystore and never enters the guest. Pi is
-pointed at a loopback proxy (`CredentialProxy`) with a placeholder key; the app adds
-the real `Authorization` header as the request leaves. PRoot leaves the guest on the
-phone's network stack, which is what makes `127.0.0.1` work — and why the guest still
-has general network access, which is the open question in `docs/ARCHITECTURE.md`.
+pointed at the app-wide `ProviderProxy`, which fronts a `CredentialProxy` on loopback,
+with a placeholder key; the app adds the real `Authorization` header as the request
+leaves. PRoot leaves the guest on the phone's network stack, which is what makes
+`127.0.0.1` work — and why the guest still has general network access, which is the
+open question in `docs/ARCHITECTURE.md`.
 
 ## Tests
 
 ```sh
 flutter analyze --fatal-infos   # CI gate; infos are fatal
-flutter test                    # 42 tests, no device or runtime needed
+flutter test                    # whole suite; no device or runtime needed
 ```
 
-Widget tests inject `settingsOverride` and a harness; nothing in the suite needs a
-phone, and nothing in it pretends to test the device path.
+The suite covers the harness/RPC seam, the warm worker pool and task runner, runtime
+layout/installer/DNS and both proxies, stores and connectors, and the screens and
+widgets. Widget tests inject `settingsOverride` and a fake harness; nothing in the
+suite needs a phone, and nothing in it pretends to test the device path.
 
 ## Status
 

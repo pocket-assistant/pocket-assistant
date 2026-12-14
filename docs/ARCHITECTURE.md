@@ -22,9 +22,9 @@ The agent runs **on the phone**, in a Linux userland, with **no virtual machine*
 | PRoot | ptrace-based path translator, termux build | No hypervisor, no KVM, no user namespaces — which is why it runs on a stock Samsung phone where an AVF guest cannot |
 | Rootfs | `ubuntu-base 24.04.3` (glibc) | Pi is linked against `/lib/ld-linux-aarch64.so.1`. Alpine is musl, so Pi does not start there at all. A fact about the artefact, not a taste |
 | Pi | single-file Bun executable, bundled per release | A first-run download depends on a URL that can move, on a device that should work offline |
-| Checksums | `runtime/pins.json` | Verified at fetch time *and* install time. A runtime built from a swapped binary is worse than one that refused to build |
+| Checksums | `runtime/pins.json` | Verified at fetch time. The app does not re-check the payload on install yet, despite the wording in `pins.json`. A runtime built from a swapped binary is worse than one that refused to build |
 
-`ProotRuntime` builds the argv (`-0`, `-r rootfs`, `-b /dev /proc /sys`, `-w /root`),
+`ProotRuntime` builds the argv (`-0`, `-r rootfs`, `-b /dev /proc /sys`, `-b <workspace>:/workspace`, `-w /workspace`),
 `RuntimeLayout` owns where each artefact lives and what counts as ready, and
 `isReady` is the only place allowed to decide whether the app may claim an agent.
 
@@ -43,11 +43,15 @@ not allowed to show those.
   the app pins the surface/catalog, bounds the file and routes actions to Chat.
 - **Chat** is one persistent session: a status line while it works, then the final
   answer. No tool cards, ever. Home actions become visible user turns here.
-- **Tasks** is shared: the agent files, the user completes. Still a placeholder.
-- **Proactivity** is the dial for the foreground loop: level, city, calendar
-  permission, last run, Run now.
-- **Drawer** is the user's authority: Memory, Skills, Proactivity, Schedules,
-  Connectors, Settings, About. None of it is agent-driven.
+- **Tasks** is shared: the agent files and the user can file; read-only workers run
+  up to two at a time and the rest queue; a finished task is reviewed and posted.
+  The user can start, clear finished, cancel, delete and retask, and the agent has
+  the same lifecycle tools through the command drain.
+- **Proactivity** is the dial for the loop: enabled, interval, per-weekday off
+  hours, city, units, calendar permission, last outcome, Run now. It runs on its
+  own read-only session and can run while Chat is open.
+- **Drawer** is the user's authority: Memory, Skills, Proactivity, Connectors,
+  Settings. None of it is agent-driven.
 
 ## The approval gate (decided, not built)
 
@@ -109,19 +113,23 @@ Four things learned against the running API, each of which cost a round trip:
 - MCP servers must be exposed as `codemode`, not `direct`: `codemode.mode: only`
   hides declared tools, so `direct` made the tools invisible twice over.
 
-**Known limit: the session token expires and Pi reads `mcp.json` once per process.**
-A long-running Chat session will outlive its tokens and the tools go quiet with no UI
-signal. The fixes are to restart the Pi process when a session nears expiry, or to
-re-mint per turn and accept a Pi restart. Neither is built.
+**Session expiry.** Chat re-mints the Nango sessions with a five-minute margin and
+restarts Pi when `mcp.json` changes, so a foreground session no longer outlives its
+tokens. The gap that remains is the warm background workers: each reads `mcp.json`
+once at process start, so after the sessions expire a worker can lose its MCP tools
+until it is rebuilt or the app restarts.
 
-Also uncurated: tools are pinned alphabetically up to 25 per integration. That is a
-guess, not a selection.
+Tool selection is no longer a guess: every tool an integration exposes is pinned,
+ranked so the most relevant come first, with no 25-tool cap.
 
 
 ## Memory and skills (built)
 
 Memory is app-owned: a JSON store in app support, rendered into
-`~/.pi/agent/AGENTS.md` at every harness build. The agent writes through one
+`~/.pi/agent/AGENTS.md` at every harness build. The generated file always starts
+with the app's operating rules (`agentRules` in `pi_context.dart`) and appends
+memory only when "Remember across chats" is on; a user's own `AGENTS.md` without
+the app marker is left alone. The agent writes through one
 small Pi extension, `pocket-memory.ts`, which appends a line to
 `/workspace/.pocket/memory-inbox.jsonl`; Chat drains that inbox at turn
 boundaries, validates it, and stamps source and date. The guest can edit the
@@ -151,9 +159,14 @@ more.
 4. **Background execution.** Android wants a foreground service with a visible
    notification; iOS has no equivalent. An always-on promise cannot be the same promise
    on both platforms.
+5. **Video analysis.** Scoped in `docs/VIDEO.md`: an app-side analyst behind a
+   loopback tool, not a Pi provider path. It needs a platform API key, because the
+   ChatGPT plan flow rejects video input.
 
 ## Absent on purpose
 
-State management beyond `ChangeNotifier`, routing beyond a three-tab index, DI,
-localisation, dark mode, and any platform channel. Each is a decision, and the runtime
-above constrains all of them.
+State management beyond `ChangeNotifier`, routing beyond a three-tab stack, DI,
+localisation and dark mode. Native Kotlin is kept to a few narrow method channels
+(runtime, update, developer tools/pairing, background work, permissions); there is
+no general plugin or bridge layer. Each is a decision, and the runtime above
+constrains all of them.

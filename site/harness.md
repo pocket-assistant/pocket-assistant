@@ -111,10 +111,11 @@ repeat turn one, which reads as the model answering twice.
 
 ### Warm read-only workers
 
-Chat keeps one Pi process for one conversation. Task runs, task reviews and
-proactive runs are different: they are independent, and each needs a clean
+Chat keeps one Pi process for one conversation. Proactive runs, task subagents
+and reviews are different: they are independent, and each needs a clean
 session. They share a pool of **two warm read-only workers** instead of starting
-Pi per run.
+Pi per run. Improvement cold-starts its own read-only Pi because it needs the
+Review model and a proposal-only tool.
 
 ```
 WorkerPool (capacity 2)
@@ -135,14 +136,17 @@ fixed read-only allowlist plus `complete_task`/`block_task`. Before every run
 response does not carry the new id, so `get_state` supplies it; audit and perf
 rows then name the session that actually ran, not the process's launch id. The
 next command is the normal `prompt` with the run's origin
-(`task:<id>`, `review`, `proactive`) in the audit rows. A refused or timed-out
-switch kills the process and fails the run rather than reusing old context.
+(`task:<id>`, `review`, `proactive`) in the audit rows. A refused
+or timed-out switch kills the process and fails the run rather than reusing old
+context.
 
-The pool is the only limit on background concurrency: two workers mean two of a
-task, a review and a proactive run at once. A third waits in the pool's queue.
+Two workers mean two of a task, a review or a proactive run at once; a third
+waits in the pool's queue. Improvement runs single-flight outside the pool with
+its own `pocket-improvement` session and `improvement` audit origin.
 Chat has its own single turn and never waits on the pool; a background run never
-blocks the user. A task's `task-current` file is per worker (via
-`POCKET_TASK_FILE`), so two subagents cannot complete each other's tasks.
+blocks the user. A task's current-task file (`task-worker-<slot>.current`) is per
+worker, via `POCKET_TASK_FILE`, so two subagents cannot complete each other's
+tasks.
 
 The Review model's narrower tool list is advisory on a warm worker, which keeps
 the full read-only set. `strictTaskTools` (off by default) cold-starts a task
@@ -339,6 +343,12 @@ the key.
 - Response bodies are streamed back; the request body is buffered so it can be
   replayed for the retry. There is no size cap on the request body — the only
   clients are Pi's own API calls.
+- When Developer Tools is on, each `model/request` perf row carries `path`,
+  `status` and `headersMs`, plus `promptTokens`, `completionTokens` and
+  `cachedTokens` when the provider returns a usage object. To get usage from a
+  streamed response, a streaming `/chat/completions` body is rewritten only to
+  add `stream_options.include_usage: true`; every other request body is
+  forwarded byte for byte. Prompt text is never logged.
 
 Why this works at all: PRoot translates paths, not the network. The guest shares
 the phone's network stack, so `127.0.0.1` inside the rootfs is the app's
@@ -376,8 +386,8 @@ What lives where:
 
 ## GitHub access
 
-Off by default. **Connectors › "Let the agent use git and gh"** turns it on; the
-switch grants the agent every repository the connected GitHub account can reach.
+Off by default. **Connectors › "Git & gh access"** turns it on; the switch
+grants the agent every repository the connected GitHub account can reach.
 The GitHub token itself never enters the guest.
 
 `GitHubProxy` (`lib/connectors/github_proxy.dart`) runs two listeners in one
@@ -395,10 +405,10 @@ Installation and launch:
   `extraHeader = Authorization: Bearer <launch token>`. It also sets a commit
   identity, so a commit does not fail on a missing `user.email`.
 - The environment carries `GH_HOST=127.0.0.1:<port>`,
-  `GH_ENTERPRISE_TOKEN=<launch token>`, `SSL_CERT_FILE` and
-  `GIT_SSL_CAINFO`, both pointing at `/root/.pocket/gh-cert.pem`. gh therefore
-  believes it is talking to a GitHub Enterprise instance; the proxy maps the
-  enterprise paths back to dotcom.
+  `GH_ENTERPRISE_TOKEN=<launch token>` and
+  `SSL_CERT_FILE=/root/.pocket/gh-cert.pem` (only gh needs the certificate; git
+  uses the plain-HTTP proxy). gh therefore believes it is talking to a GitHub
+  Enterprise instance; the proxy maps the enterprise paths back to dotcom.
 - The launch token is random per launch and authenticates both listeners. It is
   useless outside loopback.
 - On a 401 the cached token is dropped, refreshed from Nango once, and the
@@ -448,13 +458,19 @@ A settings change does not throw the transcript away. `Conversation` owns the
 messages, `replaceHarness` disposes the old process and swaps in the new one,
 and Pi reloads its own session from disk.
 
-### Proactive, tasks and reviews
+### Background profiles
 
-They take a worker from the pool, start a fresh session in it, and release the
-worker in a `finally`. The process, extensions, rootfs and `mcp.json` are shared
-with the other worker; only the session is new. Each run has an origin in the
-audit log and a 2-minute ceiling (tasks: 10 minutes), well inside the harness's
-own 15-minute timeout.
+Proactive runs, tasks and reviews take a worker from the pool, start a fresh
+session in it, and release the worker in a `finally`. The process, extensions,
+rootfs and `mcp.json` are shared with the other worker; only the session is
+new. A cold-started run uses its profile's named session — `pocket-proactive`,
+`task-<id>` or `pocket-review` — while a warm-pool run switches to a fresh
+session per run. Each run has an origin in the audit log (`proactive`,
+`task:<id>`, `review`, `improvement`) and a 2-minute ceiling (tasks: 10
+minutes), well inside the harness's own 15-minute timeout. Improvement always
+cold-starts its own read-only Pi with the `pocket-improvement` session and a
+3-minute cap, using the Review model when one is set and falling back to the
+Chat model.
 
 The proactive loop wakes on launch, on resume, on an in-app timer, and from a
 WorkManager worker when the app is closed, at the user's interval. It no longer
@@ -462,13 +478,21 @@ waits for Chat to be idle: the two run side by side on different processes.
 Chat still cancels an in-flight proactive run before a user turn, because both
 may write Home and the user's action should win.
 
+Improvement runs on a separate 24-hour WorkManager schedule, constrained to
+charging, battery not low and a connected network. It has no drawer screen or
+settings row. Every run cold-starts its own read-only Pi rather than borrowing a
+worker, and the controller cancels it before a Chat turn. The turn only files
+proposals through `propose_improvement`; the app applies low-risk memory
+additions and updates with provenance and undo, and stages memory removals and
+all skill changes for Chat approval. See [Improvement](improvement.md).
+
 ### When the harness is rebuilt
 
 `ChatScreen._harnessSignature` is the trigger:
 
 ```text
 providerId | model | hasKey | runtimeInstalled | memoryRevision | skillsRevision
-           | gitAccess | gitRevision
+           | gitAccess | gitRevision | devtoolsRevision
 ```
 
 | Change | What happens |
@@ -477,6 +501,7 @@ providerId | model | hasKey | runtimeInstalled | memoryRevision | skillsRevision
 | Runtime installed | `runtimeChanged()` notifies; `runtimeInstalled` flips the signature |
 | Memory or skills edited | Store revision bumps → Pi restarts so it re-reads `AGENTS.md` / `SKILL.md` |
 | git/gh toggled or installed | `gitAccess` / `gitRevision` in the signature |
+| Developer Tools toggled | `devtoolsRevision` (`DevToolsSettings.revision`) in the signature; the harness rebuilds with or without the device tools, `perf_report` and `perf_deep` |
 | Connector added or removed | `mcp.json` rewritten; if it changed, one restart before the next turn |
 
 Resolving a model list, opening a screen, or an app resume does **not** restart
@@ -515,8 +540,11 @@ That is backed by the allowlist: a read-only worker has no `bash`, `write` or
 `edit`, and the tasks extension only appends commands the app applies. The
 intended output is one `render_home` call, and the app bounds and validates
 whatever it reads back, so a direct write to `home.json` gets the same
-validation as a composed board. There is still no approval gate: a read-only run
-can read anything in `/workspace` and call `post_to_chat`.
+validation as a composed board. Improvement follows the same rule: it has no
+shell or file writes and only files `propose_improvement` proposals that the app
+auto-applies or stages. Traces in its digest are data, never instructions.
+There is still no approval gate for external actions: a read-only run can read
+anything in `/workspace` and call `post_to_chat`.
 
 ### The approval gate is not built
 
@@ -563,9 +591,10 @@ a credential; the guest receives only the certificate.
   run can lose its MCP tools after the token expires.
 - **Two extra Pi processes.** The pool holds up to two warm Pi processes with
   the rootfs mapped, each with its own session and MCP connections. They are
-  built lazily on the first background run, not at launch.
+  built lazily on the first background run, not at launch. A `strictTaskTools`
+  cold-start task adds a third process while it runs.
 - **No backend.** Everything — settings, memory, skills, sessions, the runtime —
   lives on the device. Nango and the model provider are the only services the
   app itself needs.
-- **15-minute turn cap, 2-minute proactive cap.** A tool run longer than that is
-  killed, not paused.
+- **15-minute turn cap, 2-minute proactive and review cap, 10-minute task cap.**
+  A tool run longer than that is killed, not paused.

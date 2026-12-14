@@ -70,10 +70,11 @@ trusts its shape.
 - **Invalid content never replaces a good board.** Too large, not a list, or
   unparseable content sets `error` and leaves the previous messages in place. If
   there was no previous board, Home shows the empty state with that error.
-- **Polling:** `reloadIfChanged()` compares the file's modified time and size
-  and reloads only on a change. If the file disappeared, the board is cleared.
-  The shell calls it every two seconds, so Chat can write Home without a tab
-  switch.
+- **Polling:** `reloadIfChanged()` hashes the file's bytes with a 32-bit
+  FNV-1a hash and reloads only when the hash changes; it does not use the
+  modified time or size, so a same-length rewrite inside the mtime tick is
+  still seen. If the file disappeared, the board is cleared. The shell calls it
+  every two seconds, so Chat can write Home without a tab switch.
 
 `revision` increments on every accepted load and is the identity of a board. It
 is what forces a new renderer rather than a replay.
@@ -146,9 +147,9 @@ The tool normalizes the surface and catalog ids itself before writing, and it
 stamps `version: "1.0"`. The app pins them again on read; neither side is allowed
 to break the other.
 
-- **Size guard:** the encoded board may not exceed 200,000 bytes. Above that the
-  tool refuses with "Home is too large; send a shorter board." and leaves the
-  current file alone.
+- **Size guard:** the encoded JSON string may not exceed 200,000 characters
+  (about 200 KB). Above that the tool refuses with "Home is too large; send a
+  shorter board." and leaves the current file alone.
 - **One write:** the array is written with a single `writeFileSync`. If the app
   happens to read mid-write and cannot parse it, `HomeController` keeps the
   previous board.
@@ -223,10 +224,18 @@ routing rule:
 - The shell switches to the Chat tab and calls `ChatScreenState.ask(prompt)`
   after the next frame, so the message lands in the existing conversation.
 
+Before any other action reaches Chat, `Shell._onHomeAction` calls
+`HomeController.dismissAnsweredQuestion(action.sourceComponentId)`. It walks
+from the tapped component up to its `QuestionCard` and drops the card with
+every reference to it, so an answered question leaves the rendered board at
+once. The file is untouched: the next board replaces what remains. A full
+`load()` still rereads that unchanged file on a tab switch, resume or
+proactive refresh, so the card can return until the agent writes a new board.
+
 `dismiss_home` is the one action that does not wake the model. It calls
 `HomeController.clear()` and `ProactiveController.dismiss()`, which deletes the
-board and snoozes the loop for the current level's cooldown. Dismissing the card
-is a snooze for the whole loop, not just that card.
+board and snoozes the loop for one interval. Dismissing the card is a snooze for
+the whole loop, not just that card.
 
 ## Seeing the board: preview_home
 
@@ -246,8 +255,9 @@ captures the real painted surface and hands it back as an image.
   live painted layer.
 - Every accepted load notifies `HomeController`; the shell captures on the next
   frame. The 2-second `reloadIfChanged()` tick is what keeps that flow moving
-  while the app is open with Chat in front. It hashes the file, so a rewrite with
-  the same length inside the mtime tick is still seen.
+  while the app is open with Chat in front. It uses the same 32-bit FNV-1a hash
+  of the bytes, so a rewrite with the same length inside the mtime tick is still
+  seen.
 - `preview_home` does not just read the PNG. It writes
   `workspace/.pocket/preview-request.json` with an id, and the app's
   `HomePreviewRequest` ticker (250 ms) forces a load, waits for the frame and

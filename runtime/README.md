@@ -1,7 +1,7 @@
 # runtime/
 
 Pinned artefacts for the on-device runtime. **No binaries are committed** — only
-`pins.json` and this note. Two scripts, in order:
+`pins.json` and this note. Three scripts, in order:
 
 ```sh
 bash ./tool/fetch_runtime.sh /tmp/rt      # download + verify + patch into a scratch dir
@@ -9,11 +9,11 @@ bash ./tool/bundle_runtime.sh /tmp/rt     # move into the app, where Android dec
 bash ./tool/verify_runtime.sh             # re-check what the APK will ship
 ```
 
-`fetch_runtime.sh` needs `curl`, `python3`, `tar`, and `dpkg-deb` (or `bsdtar`),
-`readelf` and `patchelf`. On Debian:
+`fetch_runtime.sh` needs `curl`, `python3`, `tar`, `sha256sum` (or `shasum`),
+`dpkg-deb` (or `bsdtar`), `readelf` and `patchelf`. On Debian:
 
 ```sh
-apt-get install -y dpkg binutils patchelf python3
+apt-get install -y curl dpkg binutils patchelf python3
 ```
 
 ## Where the pieces end up, and why
@@ -27,13 +27,21 @@ shipped as `jniLibs/*.so`. Everything else is copied out of assets on first run.
 | PRoot loader | `jniLibs/…/libproot-loader.so` | PRoot execs it; same rule |
 | libtalloc | `jniLibs/…/libtalloc.so` | named by `libproot.so`; it ships flat beside it |
 | libandroid-shmem | `jniLibs/…/libandroid-shmem.so` | second `DT_NEEDED` of proot; shm emulation on Android |
-| rootfs | app release: `runtime-v<tag>.tar.gz` (29 MB) | downloaded on first install and extracted with the platform `tar` |
-| Pi | app release: `runtime-v<tag>.tar.gz` (118 MB) | extracted beside the rootfs, then chmod-ed; PRoot's loader execs it, not `execve` |
+| adb client | `jniLibs/…/libadb.so` plus its Termux libraries | optional Developer Tools bridge; same executable-only rule. Fetched by `tool/fetch_adb.sh`, bundled by `tool/bundle_adb.sh`, verified by `verify_adb.sh` |
+| rootfs | app release: `runtime-v<tag>.tar.gz` | downloaded on first install and extracted with the platform `tar`; carries ubuntu-base 24.04.3 |
+| whisper.cpp + model | inside the rootfs: `/usr/local/bin/whisper-cli` and `/usr/local/lib/whisper/` (libs, `libgomp.so.1`, `ggml-base.en-q5_1.bin`) | local dictation; travels inside `rootfs.bin`, so there is no separate asset. Pinned in `pins.json`; see `docs/DICTATION.md` |
+| Pi | app release: `runtime-v<tag>.tar.gz` | extracted beside the rootfs, then chmod-ed; PRoot's loader execs it, not `execve` |
 
-`jniLibs/` and `assets/runtime/` are gitignored: 150 MB of third-party binaries do
-not belong in history, and the checksums in `pins.json` are what make a rebuild
-reproducible. CI runs both scripts before the build. `tool/runtime_archive.sh`
-then packs `assets/runtime` into `dist/runtime-v<tag>.tar.gz`, writes the
+`jniLibs/` and `assets/runtime/` are gitignored: the payload is third-party binaries
+that do not belong in history, and the checksums in `pins.json` pin the rootfs, Pi,
+whisper and model. (The adb payload follows the live Termux index rather than
+`pins.json`.) `bundle_runtime.sh` makes absolute symlinks relative to the rootfs
+root with an escape guard, and materialises hard links as copies because Android
+refuses `link()` inside app data; `verify_runtime.sh` checks the shipped ELFs. CI
+fetches and bundles the runtime before the build; release workflows also fetch and
+bundle adb.
+
+`tool/runtime_archive.sh` then packs `assets/runtime` into `dist/runtime-v<tag>.tar.gz`, writes the
 `runtime.json` sidecar (`url`, `sha256`, `size`, `pins`) that the APK ships as
 `assets/runtime.json`, and deletes the bundled directory. A local build that
 still has `assets/runtime` uses it and never downloads.
@@ -50,15 +58,19 @@ payload releases are kept; the app only reads the `url` in its manifest.
 `tool/runtime_archive_test.sh` dry-runs those decisions against a fake release
 host.
 
-The installer records the manifest it used in `<data>/runtime-installed.json`.
+A download install records the manifest it used in `<data>/runtime-installed.json`.
 When a later APK ships a manifest with different pins, the Settings row says
-**update available** and Install downloads and extracts the new payload once.
+**update available** and Install downloads and extracts the new payload once; the
+verified archive is cached as `runtime-<sha256>.tar.gz` in app storage.
 
 `loader32` is deliberately **not** shipped. It is a 32-bit ARM ELF and belongs in
 `armeabi-v7a`; our rootfs and Pi are arm64 and PRoot only uses it for 32-bit
 tracees. Shipping it in `arm64-v8a` only made an ABI mismatch look valid.
 
-## Measured (2026-12-08)
+## Measured (2026-12-08, before whisper, adb and the release archive)
+
+These are the payload as measured on that date — ubuntu-base and Pi only, with no
+whisper or adb — and are kept as a baseline, not current totals:
 
 ```
 224 MB   fetched runtime
@@ -66,6 +78,14 @@ tracees. Shipping it in `arm64-v8a` only made an ABI mismatch look valid.
   400 KB   jniLibs/                proot, loader, libtalloc, libandroid-shmem
  146 MB   assets/runtime/          rootfs.bin 29 MB + pi 118 MB
 ```
+
+Since then `pins.json` adds the whisper model (`59,721,011` bytes, ~57 MB), the
+whisper.cpp tarball (`4,623,550` bytes compressed) and `libgomp` (`144,962` bytes)
+inside the rootfs, so `rootfs.bin` and the fetched tree are correspondingly larger;
+the adb client and its Termux libraries add to `jniLibs/`. A current full size needs
+a real `fetch_runtime.sh` + `bundle_runtime.sh` run. Release builds no longer put the
+rootfs or Pi in the APK — only `assets/runtime.json` — and download the
+`runtime-v<tag>.tar.gz` archive on first install.
 
 ## Packaging: the jniLibs must be extracted
 
@@ -105,7 +125,8 @@ provider lookup fails inside Pi with "Temporary failure in name resolution".
 `RuntimeDns` writes `<rootfs>/etc/resolv.conf`:
 
 - at install time, forced;
-- before every `Process.start`, if the file has no usable `nameserver` line.
+- before every Pi start and every GitHub/`gh` install command, if the file has no
+  usable `nameserver` line.
 
 It asks `RuntimeChannel.dnsServers()` (Kotlin: `ConnectivityManager` →
 `LinkProperties.dnsServers`) for the phone's current resolvers and falls back to
@@ -135,5 +156,8 @@ Alpine is musl, so Pi does not start there at all.
 
 ## Open decision
 
-Bundling costs ~146 MB of assets beside a ~57 MB APK. Option A for now; the
-downsize paths are an OBB/expansion file, or downloading the rootfs on first run.
+Release builds ship only `assets/runtime.json` and download the archive once on
+first install; local builds with `assets/runtime/` install from the APK and never
+download. Whisper lives inside the rootfs, so a Pi-only update still redownloads
+everything. The downsize paths are an OBB/expansion file, splitting Pi out of the
+archive, or fetching the model separately.

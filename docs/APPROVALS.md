@@ -2,8 +2,8 @@
 
 Scope for logging every CodeMode call, checking code calls for safety, asking
 the user when a check is unsure, and notifying the phone when a call is waiting.
-This is a design, not an implementation. The audit is independent of the gate
-and should ship first.
+The audit slice is built; the approval gate, reviewer, card and notification are
+not built. The audit is independent of the gate and shipped first.
 
 ## Decisions
 
@@ -40,8 +40,9 @@ Verified against the bundled Pi 1.8.0 in the runtime payload, not assumed:
   included.
 - The codemode result also carries `details.calls[]` with name, args preview,
   status, duration and error.
-- `RpcHarness` currently ignores all of it (`lib/agent/rpc_harness.dart:104-106`).
-  No guest change is needed for an audit.
+- `RpcHarness` records the tool start/end pair for every call into `CallAudit`
+  (built, `lib/agent/rpc_harness.dart`). No guest change was needed for the
+  audit.
 - A Pi extension can register `pi.on("tool_call", ...)` and return
   `{block: true, reason}`. The hook is awaited before the tool runs, for nested
   codemode calls as well. A block becomes an ordinary error tool result.
@@ -54,18 +55,20 @@ Verified against the bundled Pi 1.8.0 in the runtime payload, not assumed:
   same: they reach the provider through the app's credential proxy and only show
   up inside `details.calls`. The only gate for those is the outer codemode call.
 
-The app is not on Pi's tool-call path today. Enforcement must be a guest
-extension that asks the app, not the app watching events. Watching
-`tool_execution_start` is useful for the audit but cannot stop anything: the
-event is emitted before the hook, and there is no reply channel for tools.
+The app records Pi's tool-call events for the audit, but it is not on Pi's
+tool-call path for enforcement. Enforcement must be a guest extension that asks
+the app, not the app watching events. Watching `tool_execution_start` is useful
+for the audit but cannot stop anything: the event is emitted before the hook,
+and there is no reply channel for tools.
 
 ## Audit log
 
-**Where:** a `CallAudit` sink in the app, fed by `RpcHarness` for every harness
-build. One choke point covers Chat, proactive, task and review turns. The guest
-never writes it and cannot edit it.
+**Where (built):** a `CallAudit` sink in the app, fed by `RpcHarness` for
+every harness build. One choke point covers Chat, proactive, task and review
+turns. The guest never writes it and cannot edit it.
 
-**What:** `calls.jsonl` in the app support directory, one record per event:
+**What (built):** `calls.jsonl` in the app's workspace support directory, one
+record per finished call:
 
 ```json
 {
@@ -78,39 +81,45 @@ never writes it and cannot edit it.
   "tool": "bash",
   "args": "…",
   "code": "…",
-  "status": "ok|error|blocked|waiting",
+  "status": "ok|error",
   "durationMs": 812,
-  "result": "…",
-  "decision": "allow|allow-always|ask|timeout|exit",
-  "policy": "rule-id or reviewer verdict"
+  "result": "…"
 }
 ```
 
-- `args` and `result` are capped (a few KB each, like `pocketd._cap`); `code` is
-  capped too, with a marker when truncated.
+- `args`, `code` and `result` are capped at 4096, 8192 and 4096 characters
+  with a truncation marker; the caps live in `CallAudit`.
 - The outer codemode record holds the script; nested records hold the individual
   tools. Joining on `parent` reconstructs a script's whole effect.
-- Redact the same key shapes as `report_queue.dart` before writing.
-- Add `sessionId` and `origin` to the `RpcHarness` constructor; it already gets
-  `sessionId` at `harness_factory.dart:284` and drops it.
-- Retention: a bounded file (ring or daily rotate, e.g. 5,000 lines / 30 days).
-  A Developer Tools tail is enough for v1; export/share is later.
+- Text is redacted with `redactReport` (`lib/util/redact.dart`, the same helper
+  as the bug-report queue) before writing.
+- `RpcHarness` takes `sessionId`, `origin`, `freshSession` and `audit`;
+  `buildHarness` passes them. The warm worker updates `sessionId` and `origin`
+  per run, so the fields are read when a row is written.
+- Retention: built as 1 MB rotation across two files (`calls.jsonl` and
+  `calls.1.jsonl`), not a daily or line-count ring. A Developer Tools tail is
+  built (`DeveloperAdbScreen` reads `CallAudit.tail` every 5 s); export/share
+  is not built.
+- The gate will add `decision` and `policy` fields and `blocked`/`waiting`
+  statuses; the built record has neither.
 
-**Tests:** `test/rpc_harness_test.dart` already drives a fake process with
-arbitrary JSONL. Feed it a codemode start/end with nested calls and assert the
-records; assert the cap and redaction.
+**Tests (built):** `test/rpc_harness_test.dart` feeds a fake process with
+codemode start/end and nested calls and asserts the records;
+`test/call_audit_test.dart` covers the caps, redaction, rotation and tail.
 
-**Slice 1:** audit only. No gate, no UI, no guest change. It is the evidence the
-approval rules will need, including the false positives to tune.
+**Slice 1 (built):** audit only. No gate, no guest change; the Developer Tools
+tail is the only UI. It is the evidence the approval rules will need, including
+the false positives to tune.
 
 ## Approval gate
 
-**Mechanism:** a new `pocket-gate.ts` extension, a new app-side loopback server
-(`ApprovalGate`), and a per-build `gate.json` written next to the other
-extensions.
+**Mechanism (not built):** a new `pocket-gate.ts` extension, a new app-side
+loopback server (`ApprovalGate`), and a per-build `gate.json` written next to
+the other extensions.
 
 1. `buildHarness` writes `workspace/.pocket/gate.json {url, token}` and the
-   extension, like `devtools.json` today (`pi_context.dart:763-822`).
+   extension, like the `pocket-devtools.ts` extension written by
+   `PiContextWriter.write` and `devtools.json` written by `pocketd.dart`.
 2. A `tool_call` hook in the guest posts `{call, parent, tool, args, code,
    token}` to the gate and awaits the answer. There is no gate timeout; the
    wait is the user's.
@@ -130,12 +139,12 @@ knows the origin from `gate.json`/`--session-id`:
   mid-turn and never hangs.
 - Proactive (`origin: proactive`): the same refusal, with the same "file a
   task" reason. `create_task` is added to the proactive read-only allowlist
-  (`readOnlyNames` in `harness_factory.dart`); it only appends a command, like
-  `post_to_chat` already does.
+  (`readOnlyToolNames` in `harness_factory.dart`, which does not include it
+  yet); it only appends a command, like `post_to_chat` already does.
 - Task (`origin: task:<id>`): rules first, then the reviewer, then the card.
   This is the only origin where a consequential call can run.
 
-**Rules (slice 2, local, no model):**
+**Rules (slice 2, local, no model) — not built:**
 
 - `write`/`edit` outside `/workspace` → ask.
 - `bash` matching `rm -rf`, `sudo`, `curl|wget` to a non-allowlisted host,
@@ -147,7 +156,7 @@ knows the origin from `gate.json`/`--session-id`:
   `models.classify` / `generateImages`).
 - Everything else inside `/workspace` → allow.
 
-**Reviewer:** no tools at all. The app calls the main model with the codemode
+**Reviewer — not built:** no tools at all. The app calls the main model with the codemode
 script, the nested call, the task goal and the triggering user text (redacted),
 plus the rule that fired, and asks for `safe`, `unsafe` or `unsure`. The
 reviewer is a plain provider call from Dart, not a Pi turn, so it cannot act on
@@ -191,8 +200,8 @@ and is out of scope.
 
 ## Card and notification
 
-**Card:** an app-owned card above the Chat composer
-(`chat_screen.dart:622-631` already hosts `_ErrorNote`), fed by
+**Card (not built):** an app-owned card above the Chat composer in
+`ChatScreen` (which already hosts `_ErrorNote` above `_Composer`), fed by
 `ApprovalController extends ChangeNotifier`. State per request: id, task id,
 tool, args preview, script excerpt, reviewer reason, status, and the two
 buttons.
@@ -210,7 +219,7 @@ buttons.
 - Queue multiple requests; clear on answer, task stop, task end, and harness
   restart.
 
-**Notification:** a `pocketassistant/approvals` channel, `IMPORTANCE_HIGH`, posted
+**Notification (not built):** a `pocketassistant/approvals` channel, `IMPORTANCE_HIGH`, posted
 from a small Kotlin channel (`notify({id, title, body})`). The `PendingIntent`
 carries `EXTRA_APPROVAL=<id>` and reuses the `pair=1` pattern: read it in
 `configureFlutterEngine` for a cold start and in `onNewIntent` for a warm tap,
@@ -236,23 +245,23 @@ call itself. `searchTools` / `describeTool` are read-only and harmless.
 
 ## Slices
 
-1. **Audit** — `CallAudit`, `RpcHarness` capture, redaction/caps, developer tail,
-   tests. No guest change. Ship first.
-2. **Rules + task-only gate** — `ApprovalGate` loopback server, `gate.json`,
-   `pocket-gate.ts`, conservative rules, `models.` script scan, Chat/proactive
-   refusal that tells the model to file a task, `create_task` added to the
-   proactive allowlist. No card yet: `ask` parks and logs.
-3. **Reviewer** — Dart provider call with the script, call, goal and prompt; no
-   tools; `safe`/`unsafe`/`unsure`; fail closed to `ask`; per-task cache. Rules
-   still answer the obvious cases.
-4. **Card + wait** — `ApprovalController`, `waiting` task status, timeout
-   suspension, Chat card with `Allow` / `Always allow`, queue, cleanup.
-5. **Notification** — Kotlin channel, high-importance notification, intent,
-   expired state.
-6. **Always-allow rules UI** — Settings → Permissions list, scoped patterns,
-   revoke. `Always allow` can ship dark until this lands.
-7. **Hardening** — pin extensions, review rule false positives from the audit,
-   tune the reviewer prompt.
+1. **Audit — built.** `CallAudit`, `RpcHarness` capture, redaction/caps,
+   rotation, Developer Tools tail, tests. No guest change.
+2. **Rules + task-only gate — not built.** `ApprovalGate` loopback server,
+   `gate.json`, `pocket-gate.ts`, conservative rules, `models.` script scan,
+   Chat/proactive refusal that tells the model to file a task, `create_task`
+   added to the proactive allowlist. No card yet: `ask` parks and logs.
+3. **Reviewer — not built.** Dart provider call with the script, call, goal and
+   prompt; no tools; `safe`/`unsafe`/`unsure`; fail closed to `ask`;
+   per-task cache. Rules still answer the obvious cases.
+4. **Card + wait — not built.** `ApprovalController`, `waiting` task status,
+   timeout suspension, Chat card with `Allow` / `Always allow`, queue, cleanup.
+5. **Notification — not built.** Kotlin channel, high-importance notification,
+   intent, expired state.
+6. **Always-allow rules UI — not built.** Settings → Permissions list, scoped
+   patterns, revoke. `Always allow` can ship dark until this lands.
+7. **Hardening — not built.** Pin extensions, review rule false positives from
+   the audit, tune the reviewer prompt.
 
 Sizes are roughly: 1 small, 2 medium, 3 medium, 4 medium, 5 small, 6 small,
 7 small. No new Dart dependencies in any slice.

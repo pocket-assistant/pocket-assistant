@@ -3,6 +3,7 @@
 - [Harness, runtime and security](harness.md)
 - [Home and A2UI](home.md)
 - [Proactive Chief](proactive.md)
+- [Improvement](improvement.md)
 - [Connectors and MCP](connectors.md)
 - [Releases and updates](releases.md)
 - [Development and testing](development.md)

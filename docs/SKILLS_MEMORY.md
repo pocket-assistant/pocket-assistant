@@ -1,8 +1,12 @@
 # Skills and memory — scope
 
-> Status: v1 implemented and shipped in 0.5.0. The four undesigned surfaces use
-> the existing sheet/list patterns. The bundled catalogue is eight skills; the
-> "40+" copy is not used until there is content to back it.
+> Status: built; the original v1 shipped in 0.5.0. The add/edit memory sheet,
+> custom skill editor and Browse screen use the existing sheet/list patterns.
+> The bundled
+> catalogue is twelve skills, four of them system (always on, locked):
+> morning-brief, home-layout, home-design, home-question, harness-guide,
+> flight-finder, code-review, expense-report, meeting-prep, inbox-triage,
+> research-brief, weekly-review. The "40+" copy is not used.
 
 Source of truth for the screens: Figma `gwIcJDLk8EckJ6mUgfL8dt`, page “Screens”,
 frames `44:2 Memory` and `44:72 Skills`. Both are 384×832 and use the existing
@@ -34,9 +38,10 @@ Settings and Connectors.
 - “Browse skills” row with “40+ skills” and a chevron.
 - No Browse screen, no skill detail, no create/edit screen, no empty state.
 
-The two screens are enough for the list/toggle experience. Four surfaces still
-need a design decision: memory edit, add memory, browse skills, create a custom
-skill. I would reuse the existing sheet/dialog style rather than add new visual
+The built screens follow these frames: `MemoryScreen` adds the edit/add sheet
+and confirmation dialog, and `SkillsScreen` adds a `BUILT IN` section for the
+locked system skills, a `BrowseSkillsScreen` and a custom skill editor. Those
+four surfaces reuse the existing sheet/dialog style rather than a new visual
 language.
 
 ## What Pi already gives us
@@ -59,7 +64,7 @@ Pi 1.8.0 is already the right substrate; neither feature needs a new runtime.
   are per-chat; the design is cross-chat, user-visible, editable facts. Keep the
   two separate.
 
-## Proposed architecture
+## Architecture (as built)
 
 Two app-owned stores, one generated guest context, one tiny Pi extension.
 
@@ -71,32 +76,38 @@ app support dir                         guest (rootfs, rewritten at launch)
 ```
 
 - `MemoryStore` (ChangeNotifier) owns the canonical entries. Fields:
-  `id`, `text`, `category` (`about` | `project`), `source` (`chat` | `settings` |
-  `tasks`), `createdAt`, `updatedAt`, and a `remember` bool for the global toggle.
-  Atomic JSON writes, corrupt file loads empty, same style as `ChatStore`.
+  `id`, `text`, `kind` (`about` | `project`, exposed as `category` by the
+  extension tool), `source` (`chat` | `settings` | `tasks`), `createdAt`,
+  `updatedAt`, and `rememberAcrossChats` for the global toggle. Atomic JSON
+  writes, corrupt file loads empty, same style as `ChatStore`.
 - `SkillStore` owns the catalogue, the enabled set, and custom skills. A bundled
   skill is metadata + a `SKILL.md` body; a custom skill is the same shape the user
   creates in the app.
-- A `PiContext` writer (extend `PiConfig`, called from `buildHarness` after the
-  runtime is known ready) writes:
-  - `AGENTS.md` containing a “What you remember” section and the instruction to
-    call the memory tool when the user states a durable fact. Omit it when
-    “Remember across chats” is off.
-  - `skills/<name>/SKILL.md` for enabled skills only. Clear the generated skills
-    directory first so a disabled or deleted skill cannot linger.
-  - The memory extension, when memory is on.
-- **Memory capture:** the extension registers `remember` with parameters
+- `PiContextWriter.write` (called from `buildHarness` after the runtime is
+  known ready) writes:
+  - `AGENTS.md` with the app's operating rules on every build. When “Remember
+    across chats” is on it also appends the “What you remember” section and the
+    instruction to call the memory tool when the user states a durable fact;
+    when off it writes the rules only.
+  - `skills/<name>/SKILL.md` for enabled skills plus the system skills. Clear
+    the app's generated skills directory first so a disabled or deleted skill
+    cannot linger.
+  - The memory extension (`remember` and `recall`), only when memory is on.
+- **Memory capture (built):** the extension registers `remember` with parameters
   `{text, category}`, appends one JSON line to a workspace inbox, and returns the
-  saved text. Chat drains the inbox when a turn settles (and on app resume),
-  validates/dedupes, stamps `source: chat` and the date, and saves the canonical
-  store. The extension never rewrites the canonical file, so a malformed write
-  costs one line, not the memory.
+  saved text. Chat drains the inbox when a turn settles and on app resume (and
+  the Memory screen drains it on open), validates/dedupes, stamps `source: chat`
+  and the date, and saves the canonical store. The extension never rewrites the
+  canonical file, so a malformed write costs one line, not the memory.
 - **Skills capture:** the agent does not need a tool. Pi discovers the generated
   `SKILL.md` files. The app's `+` creates a custom skill from the UI.
-- **Applying changes:** Pi reads AGENTS.md and the skill list once per process.
-  Chat already restarts Pi for MCP expiry; reuse that: stores expose a revision,
-  and `_send` restarts the harness before the turn when memory/skills changed.
-  Do not restart while busy.
+- **Applying changes (built):** Pi reads AGENTS.md and the skill list once per
+  process. `ChatScreen._harnessSignature` includes `MemoryStore.revision` and
+  `SkillStore.revision`, so `_resolveIfChanged` rebuilds the harness before the
+  next send when memory or skills change. MCP has its own restart path:
+  `_syncMcp` restarts when the config changed and `AgentMcp.refreshIfNeeded`
+  restarts before a send when sessions are close to expiry. Do not restart
+  mid-turn.
 
 ### Why an extension over the alternatives
 
@@ -121,8 +132,8 @@ fall back to the MCP server; the UI and stores do not change.
   Delete. This is the missing detail surface; use the existing dialog/sheet style.
 - Add: a `+` in the header (parity with Skills) opens the same sheet empty.
   This is an addition to the design; the design only implies editing.
-- “Forget everything” asks for confirmation, then clears the store and rewrites
-  the guest `AGENTS.md` so the next process starts clean.
+- “Forget everything” asks for confirmation, then clears the store; the next
+  harness build rewrites the guest `AGENTS.md` so the next process starts clean.
 - Toggle off: keep the entries, stop injecting them and stop capture. The copy
   “every chat starts fresh” is about the prompt, not about deleting the list.
 - Empty state: one sentence and the add action.
@@ -136,25 +147,27 @@ fall back to the MCP server; the UI and stores do not change.
   writing; show the same validation as an inline error.
 - Browse skills: a list of the bundled catalogue with descriptions and switches.
   This screen does not exist in Figma; the Skills page style is enough. The
-  “40+ skills” number must match what is actually bundled or be changed.
+  Browse row shows the actual catalogue count instead of “40+ skills”.
 - Tapping an existing custom skill opens the editor; bundled skills are
   read-only except for their switch.
 - Empty state: “No skills yet” plus Browse.
 
-Both screens live behind the drawer items that currently call `_soon`. They are
-app chrome, not agent-composed, like Settings and Connectors.
+Both screens are real routes from the drawer (`_openMemory` and
+`_openSkills` in `AppDrawer`). They are app chrome, not agent-composed, like
+Settings and Connectors.
 
 ## Content: where skills come from
 
-- **v1:** bundle a small curated pack (6–10) with attribution, written as real
-  `SKILL.md` files in `assets/skills/`. Start with the four in the design
-  (Morning brief, Flight finder, Code review, Expense report) plus a few safe
-  general ones. The design's “40+” is content work, not code.
-- **Later:** a reviewed subset of the Pi/Anthropic skill collections, vendored at
-  build time. Do not download arbitrary skills at runtime: a skill is executable
-  instructions plus optional scripts, and the rootfs is the only boundary today.
-- Custom skills are instructions only for v1. Bundled skills may carry scripts
-  and references; the custom form can grow a file picker later.
+- **Shipped:** twelve bundled skills defined in `bundledSkills` in
+  `lib/skills/skill_store.dart` (four system, three on by default, five off by
+  default), written as real `SKILL.md` files by `PiContextWriter`. The
+  design's “40+” is still content work, not code.
+- **Not built:** a reviewed subset of the Pi/Anthropic skill collections,
+  vendored at build time. Do not download arbitrary skills at runtime: a skill
+  is executable instructions plus optional scripts, and the rootfs is the only
+  boundary today.
+- Custom skills are instructions only. Bundled skills can carry scripts and
+  references; a file picker in the custom form is not built.
 
 ## Security and limits
 
@@ -164,36 +177,41 @@ app chrome, not agent-composed, like Settings and Connectors.
 - The guest can edit generated files during a session. The app overwrites them at
   the next launch; a prompt-injected write can affect the current session only.
   The approval gate is the real fix, not file permissions.
-- Cap the injected memory (e.g. 80 entries or 4k characters) and the number of
-  enabled skills (e.g. 12) so the system prompt stays useful. The UI can hold more
-  than the prompt does.
+- Memory injection is capped at 80 entries / 4000 characters (`MemoryStore`);
+  a cap on the number of enabled skills is not built. The UI can hold more than
+  the prompt does.
 - The memory extension and generated files live under the rootfs; a runtime
   reinstall wipes them, and the next harness build writes them again. The stores
   live in app support, so nothing the user wrote is lost.
 
-## Milestones
+## Milestones: shipped and remaining
 
-1. **Stores + renderer** (1–2 days): memory/skills JSON, PiContext writer, tests
-   for load/save/corrupt/AGENTS.md/skills filtering.
-2. **Memory screen** (1 day): list, search, toggle, edit sheet, add, forget.
-3. **Skills screen + browse + custom editor** (2 days): list, switches, validation,
-   bundled content wiring.
-4. **Capture** (1–2 days): Pi extension, inbox drain on settle, dedupe, revision
-   restart in Chat.
-5. **Content + polish** (1 day): 6–10 skills, empty states, visual pass against
-   Figma.
+1. **Stores + renderer — built.** Memory/skills JSON, `PiContextWriter`, tests
+   for load/save/corrupt/AGENTS.md/skills filtering
+   (`memory_store_test.dart`, `skill_store_test.dart`, `pi_context_test.dart`).
+2. **Memory screen — built.** List, search, toggle, edit sheet, add, forget
+   (`MemoryScreen`).
+3. **Skills screen + browse + custom editor — built.** List, switches,
+   validation, bundled content wiring (`SkillsScreen`, `BrowseSkillsScreen`).
+4. **Capture — built.** Pi extension (`remember` and `recall`), inbox drain on
+   settle and app resume, dedupe, revision restart in Chat.
+5. **Content + polish — partly built.** Twelve bundled skills and empty states
+   are in; more catalogue content beyond the twelve is not built.
 
-A lean first cut (Memory screen + built-in Skills toggles, no agent capture or
-custom skills) is about 3 days and proves the surfaces.
+## Decisions and what remains
 
-## Decisions needed before code
-
-1. Approve the Pi-extension capture path, or choose the MCP server.
-2. Approve extending the design for add/edit/browse/create; or design those
-   frames first.
-3. How many skills ship in v1, and whether “40+” is a launch promise.
-4. Memory storage plaintext in app support: acceptable, or does it need the
-   Keystore/file encryption?
-5. Does the agent get to delete or update memories, or only add (the user deletes
-   in the UI)? Recommend add-only in v1.
-6. How many memories/skills before the injected context is capped.
+1. Capture path: the Pi extension plus inbox is built; the MCP fallback was not
+   needed.
+2. The add/edit memory sheet, custom skill editor and Browse screen are built
+   beyond the original Figma frames.
+3. Catalogue size: twelve skills ship (four system) and the “40+” copy is not
+   used. Whether to grow the catalogue toward a larger launch count remains
+   open.
+4. Memory stays plaintext in app support. Whether it needs Keystore/file
+   encryption is still open.
+5. The agent can add and recall memories but not delete or update them; the user
+   edits and deletes in the UI. Whether the agent should get delete/update
+   remains open.
+6. Injected memory is capped at 80 entries / 4000 characters
+   (`MemoryStore`). A cap on the number of enabled skills in the prompt is not
+   built.

@@ -280,8 +280,9 @@ The path:
 3. `gitRevision` is bumped when the install finishes. Chat includes it in the
    harness signature, so the next turn starts with the tools available.
 4. `buildHarness` starts `GitHubProxy`, which writes the app-owned
-   `.gitconfig` and certificate and sets `GH_HOST`, `GH_ENTERPRISE_TOKEN`,
-   `SSL_CERT_FILE` and `GIT_SSL_CAINFO` for Pi.
+   `.gitconfig` and certificate and sets `GH_HOST`, `GH_ENTERPRISE_TOKEN` and
+   `SSL_CERT_FILE` for Pi. Git uses the plain-HTTP listener via `.gitconfig`,
+   so no git CA variable is set.
 5. Turning the switch off stops the proxy and clears only the files the app
    wrote. A user's own `.gitconfig` without the app marker is left alone.
 
@@ -330,6 +331,9 @@ poll or tab switch.
 
 **Dismiss** is not a failure: it deletes `home.json` and snoozes the proactive
 loop. Home shows its empty state until something new is worth showing.
+Answering a question on a Home card is different: the app drops the answered
+`QuestionCard` locally at once and leaves `home.json` untouched, so the card
+stays hidden and returns only if the agent writes it again.
 
 ### Stale
 
@@ -339,12 +343,13 @@ Home updates in three ways:
 |---|---|
 | Tab selected | `HomeController.load()` runs |
 | App resumed | `load()` and `maybeRun()` |
-| Two-second poll | `reloadIfChanged()` re-reads the file if mtime or size moved |
+| Two-second poll | `reloadIfChanged()` re-reads the file and compares a 32-bit FNV-1a hash of its bytes; an unchanged hash skips decoding |
 
 If the board is old while Chat is open, the poll should still catch a write. If
-it does not, check that `home.json`'s mtime actually changed and that the file
-is under the size cap. A proactive board can be an interval old by design, and
-older when the off hours or the interval skipped a run; the loop checks on
+it does not, check that `home.json`'s bytes actually changed — the poll
+compares content, not mtime or size — and that the file is under the size cap. A
+proactive board can be an interval old by design, and older when the off hours
+or the interval skipped a run; the loop checks on
 launch, resume, an in-app timer, a WorkManager wake and **Run now**.
 
 ### Clipped or cut off
@@ -395,8 +400,9 @@ If the image is old:
    writes a fresh PNG.
 2. Read the `stale:` line before the image: if it says stale, the app was not
    running or not painting, and the PNG is the previous board.
-3. Check `home.png.meta.json`'s `capturedAt` and `revision` against `home.json`'s
-   mtime.
+3. Check `home.png.meta.json`'s `capturedAt` against `home.json`'s mtime; a
+   newer `home.json` means the PNG is behind. `revision` names the board the
+   app captured.
 4. Call `preview_home` again; each call asks for a fresh capture.
 
 The capture is a design aid. A failed capture never fails a turn; it just leaves
@@ -419,7 +425,8 @@ proactive run and before every Chat turn.
 
 The read is read-only, for the next 24 hours, capped at 20 items. The app never
 writes an event. If the calendar is granted but empty, the prompt says "nothing";
-that is a fact, not a missing permission.
+that is a fact, not a missing permission. Each calendar channel call has a 5 s
+timeout, and the Chat day snapshot caps the calendar read at 2 s.
 
 ### Weather
 
@@ -430,6 +437,10 @@ that is a fact, not a missing permission.
 | Wrong units | Fahrenheit toggle, or the locale default | Proactivity screen → units |
 | Stale weather | Proactive cache is 30 minutes; Chat fetches per turn | Expected; **Run now** or the next Chat turn refreshes |
 | Weather missing while online | Open-Meteo timed out (Chat 3 s, proactive 8/10 s) | Try again; it is not an app error |
+
+The weather client uses an 8 s connect timeout and waits up to 10 s for response
+headers on each request (geocoding and forecast). Proactive runs call it with no
+outer cap; the Chat day snapshot caps the weather fetch at 3 s.
 
 A saved city with no result simply means no weather. The app does not fall back
 to a guess.
@@ -499,15 +510,18 @@ unverified reaches the installer.
 
 The changelog is the GitHub release body, fetched once per installed version.
 
-- `lib/app_version.dart` is hardcoded; it must match `versionName` and the tag
-  `v<version>`. A bumped `pubspec.yaml` without this constant looks for the old
-  tag.
+- `lib/app_version.dart` defines a `String.fromEnvironment('APP_VERSION')`
+  default; both release workflows override it with `--dart-define=APP_VERSION`
+  from the build version. A local build without that define uses the fallback,
+  which must match `versionName` and the tag `v<version>`. A bumped
+  `pubspec.yaml` without a matching define or constant looks for the old tag.
 - The tag must exist with a non-empty body. A missing release, an empty body, a
   rate-limited API or an offline launch all skip the dialog quietly.
 - `changelog.json` records the version already seen. Once shown, it does not
   show again for that version.
-- Settings → Version shows the hardcoded constant, not what Android reports. If
-  those disagree, the release process is inconsistent.
+- Settings → Version shows `appVersion` (overridden in release builds, the
+  fallback in local builds), not what Android reports. If those disagree, the
+  release process is inconsistent.
 
 ## The app cannot open its storage
 
@@ -608,22 +622,28 @@ All paths below are relative to the app support directory unless marked guest.
 
 | File | What it tells you |
 |---|---|
-| `provider.json` | Provider id, model, base URL, cached models and fetch time. Never the key |
+| `provider.json` | Provider id, chat model, task model, review model, release channel, base URL, cached models and fetch time. Never the key |
 | `connectors.json` | Nango base URL, install id, last four key characters, git opt-in |
 | `memory.json` | Canonical memory entries; the guest gets a rendered copy |
 | `skills.json` | Enabled skills and custom skill bodies |
-| `proactive.json` | Enabled, level, city, units, last run, runs today, seen signals |
+| `proactive.json` | `enabled`, `intervalMinutes`, `offHours`, `city`, `fahrenheit`, `lastRunAt`, `lastOutcome`, `runs`, `runsDate` (no level or seen signals) |
 | `chat.json` | The visible transcript (display only; Pi owns the model session) |
 | `changelog.json` | The last version whose release notes were shown |
+| `release-history.json` | Cached GitHub release history the agent's changelog is built from |
 | `workspace/.pocket/home.json` | The A2UI board written by `render_home` |
 | `workspace/.pocket/home.png` | The latest captured Home preview |
 | `workspace/.pocket/home.png.meta.json` | That capture's request id, time, board revision and size |
 | `workspace/.pocket/day.json` | The calendar/weather snapshot `read_day` returns |
+| `workspace/.pocket/tasks.json` | The task list the app owns (newest finished tasks kept) |
+| `workspace/.pocket/task-commands.jsonl` | Task operations the guest queued for the app to apply |
+| `workspace/.pocket/calls.jsonl` | Redacted record of every finished tool call; rotates to `calls.1.jsonl` |
+| `workspace/.pocket/perf.jsonl` | Timings written while Developer Tools is on; rotates to `perf.1.jsonl` |
+| `workspace/.pocket/changelog.md` | Release notes the app built for `read_changelog` |
 | `workspace/.pocket/memory-inbox.jsonl` | Facts the agent asked to remember, not yet drained |
 | `workspace/.pocket/docs.md` | The bundled handbook copied from `assets/agent_docs.md` |
 | guest `~/.pi/agent/mcp.json` | The MCP servers Pi reads once per process, with loopback URLs |
 | guest `~/.pi/agent/models.json` | Provider routes, including the loopback provider URL |
-| guest `~/.pi/agent/AGENTS.md` | Generated memory context |
+| guest `~/.pi/agent/AGENTS.md` | The app's operating rules, plus rendered memory when memory is on |
 | guest `~/.pi/agent/skills/pocket/` | The enabled `SKILL.md` files |
 | guest `~/.pi/agent/extensions/` | The generated Pi extensions |
 | guest `/workspace/.pocket/` | The guest view of the host workspace files above |

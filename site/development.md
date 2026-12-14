@@ -89,7 +89,7 @@ Run one file or one test while iterating:
 
 ```sh
 flutter test test/rpc_harness_test.dart
-flutter test --plain-name "two consecutive turns"
+flutter test --plain-name "a rejected prompt response fails the turn with its error"
 ```
 
 A local debug build is the normal loop. The signed release build is a manual
@@ -118,7 +118,7 @@ third-party ELF files, and both places they land are gitignored:
 | Path | Contents | Git |
 |---|---|---|
 | `android/app/src/main/jniLibs/arm64-v8a/` | `libproot.so`, `libproot-loader.so`, `libtalloc.so`, `libandroid-shmem.so` | Ignored |
-| `android/app/src/main/assets/runtime/` | `rootfs.bin`, `pi`; released as `runtime.tar.gz`, never in the APK | Ignored |
+| `android/app/src/main/assets/runtime/` | `rootfs.bin`, `pi`; release assets are `runtime-v<tag>.tar.gz` plus `runtime.json`, never in the release APK | Ignored |
 
 A plain `flutter build apk` still succeeds, installs and launches. Chat then
 shows **runtime not installed** and answers through `FakeHarness`; the
@@ -191,6 +191,7 @@ Android only executes files from `nativeLibraryDir`, and only files installed as
 | libandroid-shmem | `libandroid-shmem.so` | proot's second `DT_NEEDED`; shm emulation on Android |
 | rootfs | `assets/runtime/rootfs.bin` | Copied out and extracted with the platform `tar` on first run |
 | Pi | `assets/runtime/pi` | Copied into the rootfs and chmod-ed; PRoot's loader execs it |
+| adb | `jniLibs/arm64-v8a/libadb.so` | Developer Tools shell bridge; `tool/bundle_adb.sh` copies the client and its `.so` libraries |
 
 `loader32` is intentionally not shipped. It is a 32-bit ARM ELF and belongs in
 `armeabi-v7a`; the rootfs and Pi are arm64, and a 32-bit `.so` in `arm64-v8a`
@@ -230,9 +231,10 @@ unzip -l build/app/outputs/flutter-apk/app-debug.apk | \
 ```
 
 You should see all six entries. CI runs the same assertion; see below. A release
-APK carries the four jniLibs plus `assets/runtime.json`, and no `assets/runtime/`.
+APK carries the four jniLibs, the bundled adb client (`libadb.so` and its
+libraries) and `assets/runtime.json`, and no `assets/runtime/`.
 
-On device, install the payload from Settings → About → Runtime → **Install**. The
+On device, install the payload from Settings → Runtime → **Install**. The
 installer wipes a partial rootfs before extracting, so a failed attempt can be
 retried without clearing app data. It writes DNS, copies Pi, and smoke-tests
 `pi --version` through PRoot before reporting success.
@@ -241,20 +243,28 @@ retried without clearing app data. It writes DNS, copies Pi, and smoke-tests
 
 | Path | What it owns |
 |---|---|
-| `lib/agent/` | The `AgentHarness` seam, `RpcHarness`, the conversation model, the persisted transcript, the foreground-service bridge |
+| `lib/agent/` | The `AgentHarness` seam, `RpcHarness`, conversation model, persisted transcript, worker pool and warm workers, foreground-service bridge |
 | `lib/runtime/` | Runtime layout and readiness, installer, PRoot argv/env, DNS, Pi config and context, the credential proxy and the app-wide provider proxy |
 | `lib/a2ui/` | The Pocket Home catalog, the board reader, the surface host, the hidden preview |
 | `lib/proactive/` | Day context (calendar, weather), the proactive store, runner and controller |
+| `lib/improvement/` | The improvement profile: digest, inbox proposals, auto-apply, provenance and staged approvals |
+| `lib/tasks/` | Task model, store, controller, planner, runner, model client and task commands |
+| `lib/background/` | WorkManager entry points and schedules for proactive and improvement runs |
+| `lib/devtools/` | Developer Tools settings, the adb bridge, remote adb relay and device-tools screen |
+| `lib/pocketd/` | The loopback device API and its executor; the guest and a desktop agent call it |
+| `lib/dictation/` | Composer recorder, local Whisper transcription and mic control |
+| `lib/report/` | Bug-report queue, GitHub submission and the report screen |
+| `lib/audit/`, `lib/perf/` | The redacted call audit log and perf log |
 | `lib/screens/` | Home, Chat, Tasks, Proactivity, Settings, Providers, Connectors, Memory, Skills |
-| `lib/settings/` | Provider selection, the Keystore-held key, the live model catalogue |
+| `lib/settings/` | Provider, model, task/review model selection, the Keystore-held key, the live model catalogue, release channel |
 | `lib/memory/` | The canonical memory store and the inbox drain |
 | `lib/skills/` | The bundled/custom skill catalogue and the enabled set |
 | `lib/connectors/` | Nango, agent MCP, the MCP proxy, git/gh access and proxies, connector settings |
-| `lib/update/` | The GitHub Releases updater, release manifest, release notes |
+| `lib/update/` | The GitHub Releases updater, release channel, manifest, release notes and history cache |
 | `android/` | Kotlin: runtime and update channels, permissions, the foreground service, asset plumbing |
-| `tool/` | `fetch_runtime.sh`, `bundle_runtime.sh`, `verify_runtime.sh`, `build_agent_docs.sh`, release and smoke helpers |
+| `tool/` | `fetch_runtime.sh`, `bundle_runtime.sh`, `verify_runtime.sh`, `fetch_adb.sh`, `bundle_adb.sh`, `runtime_archive.sh`, `release_assets.sh`, `build_agent_docs.sh`, smoke helpers |
 | `runtime/` | `pins.json` and the runtime README; no binaries |
-| `docs/` | Design notes and decisions: `ARCHITECTURE.md`, `HOME_A2UI.md`, `PROACTIVE.md`, `SKILLS_MEMORY.md`, `GH_CLI.md` |
+| `docs/` | Design notes and decisions: `APPROVALS.md`, `ARCHITECTURE.md`, `DICTATION.md`, `GH_CLI.md`, `HARNESS_COST.md`, `HOME_A2UI.md`, `OPTIMIZE.md`, `PROACTIVE.md`, `SKILLS_MEMORY.md`, `VIDEO.md` |
 | `site/` | This handbook: Docsify pages, sidebar and `.nojekyll` |
 
 Other useful files: `test/` for the suite, `assets/agent_docs.md` for the
@@ -269,16 +279,20 @@ version, and `AGENTS.md` for the repo-specific traps.
 |---|---|
 | **Home** | The agent's A2UI board with the Pocket catalog. The app supplies the frame, empty state, composing state and action bridge. The date in the empty state is the app's; every card on a board is the agent's |
 | **Chat** | One persistent session: a status line while Pi works, then the final answer. No tool cards, ever. Home actions arrive as visible user turns; the composer is inert while a turn is in flight |
-| **Tasks** | The agent files tasks; read-only subagents run up to the pool size (two), queue the rest, and report back. The user can start, stop, delete and open a review prompt in Chat |
+| **Tasks** | The agent files tasks; read-only workers run up to the pool size (two), queue the rest and report back. The user can file a task, start a queued one, clear finished tasks and ask Chief to review a task in Chat; the agent can also cancel, delete and retask through task commands |
 | **Proactivity** | The loop's controls: enabled, interval chips, per-weekday off hours, city, °C/°F, calendar permission, last outcome, **Run now** |
 | **Settings → Providers** | Provider list and model picker. Choosing a provider starts its model fetch; the key stays on the Settings screen |
-| **Settings** | Provider/model/key, version, updates, runtime install. The key is written only to secure storage |
-| **Drawer pages** | Memory, Skills, Proactivity and Connectors are real screens. Schedules and About currently show "not built yet" |
+| **Settings** | Provider, Chat model, Task model, Review model, key, version, update channel, updates, report a bug, runtime install. The key is written only to secure storage. A **Developer** section (Developer tools and Device tools) appears when the build sets `DEVTOOLS=true` or is a debug build |
+| **Drawer pages** | Memory, Skills, Proactivity, Connectors and Settings, all real screens. The drawer has no Schedules or About page |
 
-The app is one `Scaffold` with an `IndexedStack`; there is no route table and no
-per-screen navigation stack beyond the drawer's `Navigator.push`. If a new
-top-level tab is ever needed, it belongs in `BottomBar` and the stack; a new
-settings-like page belongs behind the drawer.
+Improvement has no drawer screen or settings row: its proposals are `[improvement]`
+handoffs in Chat and are approved, rejected or undone there by id.
+
+The app is one `Scaffold` with a custom `TabStack` (three kept-alive tabs
+with a short cross-slide); there is no route table and no per-screen navigation
+stack beyond the drawer's `Navigator.push`. If a new top-level tab is ever
+needed, it belongs in `BottomBar` and the stack; a new settings-like page
+belongs behind the drawer.
 
 
 
@@ -288,22 +302,23 @@ state management beyond `ChangeNotifier`.
 ```text
 PocketAssistantApp
   └── Shell
-        ├── AppDrawer          Memory · Skills · Proactivity · Schedules · Connectors · Settings · About
+        ├── AppDrawer          Memory · Skills · Proactivity · Connectors · Settings
         └── Stack
               ├── HomePreviewSurface   hidden, painted, 1% opacity
               └── Column
-                    ├── IndexedStack    Home · Chat · Tasks
-                    ├── UpdateBanner
-                    └── BottomBar       Home · Chat · Tasks
+                    ├── TabStack       Home · Chat · Tasks (cross-slide)
+                    ├── UpdateBanner   Home only
+                    ├── ComposerUpdatePill  above Chat and Tasks composers
+                    └── BottomBar      Home · Chat · Tasks
 ```
 
 | Piece | Behaviour |
 |---|---|
-| `IndexedStack` | Keeps all three tabs alive. Switching tabs does not dispose Chat, so the session and its transcript survive |
-| Hidden preview | A second copy of Home behind the opaque stack, at 1% opacity. `IndexedStack` leaves offstage children unpainted, so the real Home cannot be screenshotted while Chat is open; this copy can |
+| `TabStack` | Keeps all three tabs alive (`Offstage`/`IgnorePointer`) and cross-slides the leaving and arriving pages over 280 ms. Switching tabs does not dispose Chat, so the session and its transcript survive |
+| Hidden preview | A second copy of Home behind the opaque stack, at 1% opacity. Offstage tabs are unpainted, so the real Home cannot be screenshotted while Chat is open; this copy can |
 | Home polling | Every two seconds, `HomeController.reloadIfChanged()` re-reads `workspace/.pocket/home.json`; a new board repaints and the preview is rewritten |
 | Home reload on tab | Selecting Home calls `home.load()`, so a board written during Chat is visible on return |
-| `ProactiveController` | Owns the due check and the read-only harness in the `pocket` session; runs on launch, resume, a timer, WorkManager and **Run now** |
+| `ProactiveController` | Owns the due check and shares the read-only worker pool with tasks and reviews. Cold runs use the `pocket-proactive` session; warm runs lease a worker, and each worker run starts a fresh session in the same process. Runs on launch, resume, a 15-minute timer, WorkManager and **Run now** |
 | Drawer | The user's authority. The app chrome and the agent's stores are separate |
 
 ### Attachments
@@ -386,11 +401,17 @@ URL and a placeholder; the real `Authorization` header is added as the request
 leaves the app. Providers Pi talks to directly get their key through the
 environment variable Pi expects, because there is no proxy for them.
 
-The rest of Settings → About is app state:
+The About section of Settings is app state:
 
 - **Version** comes from `lib/app_version.dart`, not from the platform.
+- **Update channel** switches Stable and Pre-release when an updater exists.
 - **Updates** drives `Updater`; a release is downloaded only after a tap.
+- **Report a bug** opens the GitHub report screen.
 - **Runtime** reports `RuntimeLayout.isReady` and runs the installer.
+
+Settings also has Task model and Review model choosers under Provider. Both are
+saved in `provider.json`; an empty value means "same as Chat", the fallback
+for a task subagent and for the model that chooses a review's read-only tools.
 
 Changing provider, model or key rebuilds the harness on the next resolution.
 Chat listens to `AppSettings` and re-resolves without an app restart. Installing
@@ -398,14 +419,14 @@ the runtime calls `runtimeChanged()` for the same reason.
 
 ## Tests
 
-The suite is 153 tests and needs no device, no runtime and no network. That is
-the point: the device path is tested on a phone, and the app logic is tested
-here.
+The suite needs no device, no runtime and no network. That is the point: the
+device path is tested on a phone, and the app logic is tested here. Do not
+quote a test count in docs; run `flutter test` for the current count.
 
 ```sh
 flutter test
 flutter test test/rpc_harness_test.dart
-flutter test --plain-name "two consecutive turns"
+flutter test --plain-name "a rejected prompt response fails the turn with its error"
 ```
 
 ### The patterns
@@ -441,19 +462,26 @@ await tester.pumpWidget(MaterialApp(
 
 | File | Covers |
 |---|---|
-| `test/app_test.dart` | Three tabs, the drawer, keyboard overflow, empty states |
+| `test/app_test.dart` | Three tabs, the drawer, swipes, keyboard overflow, empty states |
 | `test/chat_test.dart` | A turn from user line to status line to answer; failed turns; the composer |
+| `test/chat_store_test.dart`, `test/conversation_test.dart` | Transcript persistence, attachments, retry, app posts and handoff prompts |
 | `test/rpc_harness_test.dart` | Two turns on one stdout, rejected prompts, `message_end` errors, aborts, process exit, timeouts, stderr tail |
 | `test/harness_factory_test.dart` | The tool allowlist, provider environment, missing key, missing model |
-| `test/runtime_layout_test.dart` | Paths, `isReady`, the PRoot argv and environment |
-| `test/runtime_dns_test.dart` | `resolv.conf` writing, usable servers, dangling symlinks |
+| `test/worker_pool_test.dart`, `test/worker_concurrency_test.dart` | Pool capacity and queueing, concurrent tasks/reviews, Chat never waiting on a worker |
+| `test/task_controller_test.dart`, `test/task_runner_test.dart`, `test/task_store_test.dart` | Task lifecycle, commands, planning, review scheduling, store bounds |
+| `test/runtime_layout_test.dart`, `test/runtime_dns_test.dart` | Paths, `isReady`, the PRoot argv and environment; `resolv.conf` writing |
 | `test/provider_proxy_test.dart`, `test/credential_proxy_test.dart` | One shared proxy; the key is added on the way out |
 | `test/agent_mcp_test.dart`, `test/mcp_proxy_test.dart`, `test/nango_client_test.dart` | Sessions, tool ranking, `mcp.json`, URL normalisation, forwarding |
 | `test/home_controller_test.dart`, `test/pocket_catalog_test.dart`, `test/home_preview_test.dart` | Board bounds and id pinning, catalog rendering, preview capture |
 | `test/proactive_test.dart` | Signals, budgets, quiet hours, the day snapshot |
 | `test/memory_store_test.dart`, `test/skill_store_test.dart`, `test/pi_context_test.dart` | Stores, the generated `AGENTS.md`, system skills, extensions |
-| `test/updater_test.dart`, `test/release_notes_test.dart` | Manifest validation, download checks, the once-per-version changelog |
+| `test/updater_test.dart`, `test/release_channel_test.dart`, `test/update_pill_test.dart` | Manifest validation, download checks, pre-release tag resolution, the update pill |
+| `test/release_notes_test.dart`, `test/release_history_test.dart` | The once-per-version changelog and the agent's release-history cache |
 | `test/github_proxy_test.dart`, `test/apt_proxy_test.dart` | The git/API proxy and the package proxy |
+
+Improvement rules have their own coverage under `test/`: the bounded digest,
+read-only boundaries, auto-apply versus staged inbox decisions, provenance and
+undo, and Chat-only resolution.
 
 If you change a public behaviour, change the test that already covers it. If
 there is no test, add one in `test/<area>_test.dart`; CI picks it up by filename
@@ -461,8 +489,8 @@ and needs no registration.
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every push to `main` and every pull request.
-The order is the whole point:
+`.github/workflows/ci.yml` runs on every push to `main`, every pull request
+and manual dispatch. The order is the whole point:
 
 ```text
 checkout → Java 17 → Flutter 3.47.2 → pub get
@@ -471,6 +499,7 @@ checkout → Java 17 → Flutter 3.47.2 → pub get
          → fetch_runtime.sh → bundle_runtime.sh
          → flutter analyze --fatal-infos
          → flutter test
+         → runtime_archive_test.sh (runtime owner walk)
          → flutter build apk --debug
          → assert the APK carries the payload
          → upload the debug APK
@@ -495,17 +524,20 @@ assets/runtime/pi
 Any missing path fails the job before the APK is uploaded. The artifact is named
 `app-debug-apk`.
 
-The release path is separate and manual:
+The workflows that make releases or publish the handbook:
 
-| Workflow | Trigger | What it does |
-|---|---|---|
-| `.github/workflows/canary-build.yml` | Push to `main` (code paths) or manual | Builds the same signed APK as `<version>+<run>`, publishes the rolling `canary` prerelease, and replaces its two assets |
-| `.github/workflows/release-build.yml` | `workflow_dispatch` with an existing tag | Fetches and bundles the runtime, restores the signing key from repository secrets, builds an arm64 release APK, writes `version.json` and the fixed-name APK, verifies the signature, uploads both to the release |
-| `.github/workflows/release-assets.yml` | `workflow_dispatch` with an APK URL | The older alternative: downloads an already-built APK and attaches the same two assets |
+| Workflow | Trigger | What it does | Creates a release? |
+|---|---|---|---|
+| `.github/workflows/ci.yml` | Push to `main`, pull request, manual | Analyze, `flutter test`, runtime owner-walk test, debug APK build and payload assertion, upload debug APK | No |
+| `.github/workflows/pre-release.yml` | Push to `main` that touches code (ignores `site/**`, `docs/**`, `*.md`) or manual | Numbers `v<base>-pre+<n>` from existing tags; fetches runtime and adb, picks runtime payload owner, restores signing key, builds signed arm64 APK with `DEVTOOLS=true`, verifies signature, writes notes since the last stable, uploads payload then updater assets | Yes — creates or edits the prerelease `v<base>-pre+<n>` |
+| `.github/workflows/release-build.yml` | `workflow_dispatch` with `tag` and optional `code` | Fetches runtime and adb, picks runtime payload owner, restores signing key, builds signed arm64 APK with `DEVTOOLS=true`, verifies signature, writes notes from `git log` since the last stable, uploads payload then updater assets | Yes — creates the stable release if missing, then edits its notes |
+| `.github/workflows/release-assets.yml` | `workflow_dispatch` with `apk_url`, `tag`, `version_code`, `version_name` | The older alternative: downloads an already-built APK and attaches `version.json` and `pocket-assistant.apk` | No — requires the release to exist |
+| `.github/workflows/pages.yml` | Push to `main` touching `site/**` or manual | Deploys `site/` to GitHub Pages | No |
 
-Neither workflow creates the release. Create it with notes, then dispatch the
-build. The full version and asset contract is in
-[Releases and updates](releases.md).
+Stable releases are dispatched manually; pre-releases are automatic. Both
+`pre-release.yml` and `release-build.yml` create their own release/tag when
+missing and attach the runtime payload only when that release owns the pins. The
+full version and asset contract is in [Releases and updates](releases.md).
 
 ## Adding things
 
@@ -629,7 +661,8 @@ When a store shape changes:
 | A store or guest context | `test/<store>_test.dart`, `test/pi_context_test.dart` |
 | Home/A2UI | `test/home_controller_test.dart`, `test/pocket_catalog_test.dart`, `test/home_preview_test.dart` |
 | Proactive | `test/proactive_test.dart` |
-| Updates | `test/updater_test.dart`, `test/release_notes_test.dart` |
+| Tasks, worker pool, reviews | `test/task_controller_test.dart`, `test/task_runner_test.dart`, `test/task_store_test.dart`, `test/worker_pool_test.dart`, `test/worker_concurrency_test.dart` |
+| Updates | `test/updater_test.dart`, `test/release_channel_test.dart`, `test/release_notes_test.dart`, `test/release_history_test.dart`, `test/update_pill_test.dart` |
 
 ## Agent docs
 

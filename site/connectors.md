@@ -212,9 +212,10 @@ if (mcp != null && await mcp.refreshIfNeeded()) {
 ```
 
 The margin is five minutes. When the soonest session expiry is inside that
-window, `write()` runs again, re-mints every session, and — if any server was
-written — Chat restarts Pi so the new tokens are read. `refreshIfNeeded`
-returns false when nothing was rewritten, so a refresh does not restart twice.
+window, `write()` runs again and re-mints every session.
+`refreshIfNeeded` returns `write() > 0`: it is true when at least one server
+was written, and Chat then restarts Pi so the new tokens are read; it is false
+when no server was written.
 
 ### Reachability probe
 
@@ -348,10 +349,11 @@ gh  ── https://127.0.0.1:PORT/api/...   ──► https://api.github.com/...
   `SSL_CERT_FILE=/root/.pocket/gh-cert.pem` are added to Pi's environment. gh
   treats the host as an enterprise instance; the certificate is public, the key
   stays in the app.
-- The API listener maps `/api/v3/<rest>` to `api.github.com/<rest>`,
-  `/api/graphql` to the GraphQL endpoint, `/api/uploads/...` to
-  `uploads.github.com`, and anything else to git smart HTTP. Git uses
-  `Basic base64("x-access-token:" + token)`; API calls use `token <token>`.
+- The API listener maps `/api/v3/<rest>` and `/api/<rest>` to
+  `api.github.com/<rest>`, `/api/graphql` and `/api/v3/graphql` to the
+  GraphQL endpoint, `/api/uploads/...` to `uploads.github.com`, and anything
+  else to git smart HTTP. Git uses `Basic base64("x-access-token:" + token)`;
+  API calls use `token <token>`.
 - On a 401 the proxy refreshes the token from Nango once and retries replayable
   requests. Other socket and timeout failures retry once after a short delay.
 - The real token is cached in app memory only and dropped with the proxy.
@@ -366,7 +368,8 @@ the scope of the authorization, not a setting.
   and **Save and continue**. Nothing is stored until Nango accepts the key.
 - **Catalog:** search across roughly 1,600 providers, a **Works out of the box**
   filter, **Connect** per row, and **Load more** paging.
-- **Connected:** one row per connection (integration name, connection id), then
+- **Connected:** one row per connection (integration name and the account label
+  from its tags, or "connected"; tapping opens the connection id), then
   **Git & gh access** when GitHub is connected, then the catalog entry.
 - **Connector settings** (the cog): the masked key (`••••••••` plus the last
   four), a field for a replacement key, the base URL, **Save**, and
@@ -427,14 +430,15 @@ you only need a new session token, re-saving the key is enough.
   exfiltrate whatever it can read. The proxy is where a policy would live; none
   is enforced.
 - **Read-only by convention.** Nothing stops a connector tool from writing. The
-  ranking prefers reads and pushes destructive tools to the bottom, but an
-  integration with 25 or fewer tools pins all of them, and a pinned write tool
-  executes when called. The read-only promise is a rule for the agent, not a
-  boundary in the app.
+  ranking prefers reads and pushes destructive tools to the bottom, but every
+  integration pins all of its tools, and a pinned write tool executes when
+  called. The read-only promise is a rule for the agent, not a boundary in the
+  app.
 - **No approval gate.** Every connector call and every git push runs unattended.
   The gate described in `docs/ARCHITECTURE.md` is decided, not built.
-- **Tool choice is uncurated.** 25 keyword-scored tools per integration is a
-  heuristic.
+- **Tool choice is uncurated.** `rankTools` is a keyword-scored ordering
+  heuristic over every tool an integration exposes; it does not filter or curate
+  the set.
 - **One GitHub account for git/gh.** Multiple connections become multiple MCP
   servers, but the git proxy maps one host and token pair to the first.
 - **No expiry signal in the UI.** A session that expires mid-conversation looks

@@ -8,7 +8,8 @@ card below them was composed by the agent.
 
 ```
 agent ── render_home tool ──► /workspace/.pocket/home.json
-                                     │ read after a run / on resume
+                                     │ polled every 2s (FNV-1a hash)
+                                     │ read on load / resume
                                      ▼
                              HomeController (bounds + pins ids)
                                      │
@@ -21,6 +22,13 @@ agent ── render_home tool ──► /workspace/.pocket/home.json
 - `lib/a2ui/home_controller.dart` reads the file, caps it at 256 KB / 100
   messages, and rewrites `surfaceId` to `home` and `catalogId` to the Pocket id.
   The guest writes the file, so those are app decisions, not the agent's.
+  `reloadIfChanged()` polls it every 2 seconds and reloads only when the
+  32-bit FNV-1a hash of its bytes changes; `load()` rereads on launch, resume
+  and Home tab selection.
+- `dismissAnsweredQuestion(sourceComponentId)` walks from the tapped component
+  up to its `QuestionCard` and drops the card with every reference, so an
+  answered question leaves the rendered board at once while the file stays
+  untouched.
 - `lib/a2ui/surface_host.dart` applies the envelopes. A new board gets a fresh
   processor; replaying `createSurface` into a live surface is not an update.
 - `lib/screens/home_screen.dart` owns the page padding, the scroll, the empty
@@ -58,10 +66,13 @@ An A2UI v1.0 action is `{"event":{"name":"...","context":{...}}}`, not a bare
 {"event":{"name":"choose","context":{"prompt":"Ask Dana if 10:30 works."}}}
 ```
 
-`Shell._onHomeAction` switches to Chat and sends `context.prompt` as a visible
-user turn. A bare action without a prompt becomes `From Home: <name>`. The one
-special action is `{"event":{"name":"dismiss_home"}}`: it clears the board and
-snoozes the proactive loop without waking the model.
+For every action except `dismiss_home`, `Shell._onHomeAction` first calls
+`HomeController.dismissAnsweredQuestion(action.sourceComponentId)`, removing
+the card that raised it from the render. It then switches to Chat and sends
+`context.prompt` as a visible user turn; a bare action without a prompt becomes
+`From Home: <name>`. The one special action is
+`{"event":{"name":"dismiss_home"}}`: it clears the board and snoozes the
+proactive loop for one interval without waking the model.
 
 ## How the agent writes it
 
@@ -75,9 +86,11 @@ carries the one-question contract. All three are **system skills**: always
 written to the guest, never switchable in the Skills screen. The design contract
 is not a preference.
 
-The proactive loop uses the same tool. It runs in a separate Pi session
-(`pocket-proactive`) and writes the same file; Home reloads when the run
-finishes.
+The proactive loop uses the same tool. In the app it borrows a warm read-only
+worker that starts a fresh session per run (`new_session`); the WorkManager
+isolate has no pool and cold-starts its own read-only Pi with the named
+`pocket-proactive` session. Either path writes the same file, and Home picks it
+up on the 2-second poll or when the controller reloads after the run.
 
 ## Seeing the board
 

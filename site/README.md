@@ -13,7 +13,8 @@ Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi �
       │                                            └── /workspace  (host bind mount)
       ├── ProviderProxy  127.0.0.1:port  ── the provider key lives here, not in the guest
       ├── GitHubProxy    127.0.0.1:port  ── only when git/gh access is on
-      └── McpProxy       127.0.0.1:port  ── Nango MCP sessions, token held by the app
+      ├── McpProxy       127.0.0.1:port  ── Nango MCP sessions, token held by the app
+      └── pocketd        127.0.0.1:port  ── token-gated, audited device API for the guest and a desktop agent
 ```
 
 ## What it does
@@ -23,8 +24,16 @@ Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi �
   bridge; every card is the agent's.
 - **Chat** is one persistent session: a status line while the agent works, then
   the final answer. Tool calls never render there.
+- **Tasks** hold work the agent files for itself: read-only workers run up to two
+  at a time, queue the rest, and report back to the list.
 - **Proactive Chief** reads the time, the device calendar, weather and memory,
   decides whether anything is worth showing, and updates Home. It is read-only.
+- **Improvement** watches a bounded digest of recent Chat, tasks, memories and
+  custom skills on idle schedules, proposes memory or skill changes, auto-applies
+  low-risk memory additions and updates, and stages removals and skill changes for
+  approval in Chat.
+- **Developer Tools** add a device bridge over the pocketd API: adb, shell
+  queries, screenshots and perfetto traces, off until enabled in Settings.
 - **Memory and Skills** are app-owned stores; the guest receives generated
   `AGENTS.md` and `SKILL.md` files.
 - **Connectors** expose Nango integrations as MCP servers behind loopback
@@ -38,6 +47,7 @@ Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi �
 | Understand the moving parts | [Harness, runtime and security](harness.md) |
 | Work on Home or the A2UI catalog | [Home and A2UI](home.md) |
 | Change the proactive loop | [Proactive Chief](proactive.md) |
+| Review improvement proposals or the idle loop | [Improvement](improvement.md) |
 | Add a connector or debug MCP | [Connectors and MCP](connectors.md) |
 | Cut a release | [Releases and updates](releases.md) |
 | Build, test or add a component | [Development and testing](development.md) |
@@ -46,6 +56,7 @@ Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi �
 
 ## Status
 
-Open beta. Android 17 (API 37), arm64 only. No approval gate yet: proactive
-runs are read-only, and anything consequential is a question for Chat. The
-runtime is a downloaded, checksum-pinned payload; it is not committed.
+Open beta. Android 17 (API 37), arm64 only. No approval gate yet for external
+actions: proactive runs are read-only, and anything consequential is a question
+for Chat. Improvement changes stage for approval in Chat. The runtime is a
+downloaded, checksum-pinned payload; it is not committed.

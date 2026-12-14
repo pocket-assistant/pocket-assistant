@@ -6,7 +6,7 @@ Pocket Assistant is a Flutter app (Android only) that runs an on-device agent �
 
 - `docs/ARCHITECTURE.md` — the decisions and the open questions.
 - `site/` — the Docsify handbook, published at <https://pocket-assistant.github.io/pocket-assistant/>.
-- `README.md`'s "Status: scaffold" line is stale. Trust the code and CI over it.
+- `README.md` — the overview and the measured Status section.
 - The nearest `AGENTS.md` to what you are changing. Each area has its own non-obvious rules:
 
 | Area | Start here | Local rules |
@@ -15,6 +15,7 @@ Pocket Assistant is a Flutter app (Android only) that runs an on-device agent �
 | Runtime, generated agent context | `lib/runtime/runtime_layout.dart` | `lib/runtime/AGENTS.md` |
 | Tasks, subagents, reviews | `lib/tasks/task_controller.dart` | `lib/tasks/AGENTS.md` |
 | Proactivity | `lib/proactive/proactive_controller.dart` | `lib/proactive/AGENTS.md` |
+| Improvement profile, inbox, scheduled runs | `lib/improvement/` | `site/improvement.md` (no local `AGENTS.md`) |
 | Home surface, catalog | `lib/a2ui/pocket_catalog.dart` | `lib/a2ui/AGENTS.md` |
 | Updater, releases, notes | `lib/update/updater.dart` | `lib/update/AGENTS.md` |
 | Connectors, MCP sessions | `lib/connectors/agent_mcp.dart` | `lib/connectors/AGENTS.md` |
@@ -44,11 +45,11 @@ Elsewhere: Flutter 3.47.2 stable and SDK platform 37. The SDK package is `platfo
 - `flutter pub get`
 - `flutter analyze --fatal-infos` — the gate. Infos are fatal.
 - `flutter test` — the whole suite, no device or runtime needed.
-- `flutter test test/rpc_harness_test.dart`, or `flutter test --plain-name "two consecutive turns"`.
+- `flutter test test/rpc_harness_test.dart`, or `flutter test --plain-name "a rejected prompt response fails the turn with its error"`.
 - `flutter build apk --debug`
 - `bash tool/build_agent_docs.sh` after editing `site/` — regenerates `assets/agent_docs.md`, which the guest reads as `read_docs`.
 
-A change is not done until `flutter analyze --fatal-infos` is clean and the suite passes. CI never runs `flutter test`, so a green CI build says nothing about the tests.
+A change is not done until `flutter analyze --fatal-infos` is clean and the suite passes. CI runs both as well, plus the runtime owner-walk test and an APK payload check; a local run is still the full suite signal.
 
 ## The runtime payload is the trap
 
@@ -66,12 +67,14 @@ Needs `python3`, `patchelf`, `readelf` (binutils) and `dpkg-deb` or `bsdtar`. `t
 
 - `minSdk = 37`: only Android 17 devices install. The Galaxy S26 Ultra is the test device.
 - Debug builds are `applicationId app.pocketassistant.debug`, label "Pocket Assistant Debug", versionName `-debug`, skip the updater, and install beside the release app with separate data, runtime and key.
-- Every push to `main` publishes a pre-release `v<base>-pre+<n>`; the stable `v<base>` is dispatched manually and its body aggregates the pre-releases. Version codes come from one clock (`unix_seconds - 1500000000`), so any later build outranks every earlier one. Tags are never reused.
+- Every push to `main` publishes a pre-release `v<base>-pre+<n>`; the stable `v<base>` is dispatched manually and its body lists commits since the last stable (`git log last_stable..HEAD`), not the concatenated pre-release bodies. Version codes come from one clock (`unix_seconds - 1500000000`), so any later build outranks every earlier one. Tags are never reused.
 - On device: Settings → About → Runtime → Install. It wipes the partial rootfs first, so retries are safe.
 - The version shown in Settings comes from `lib/app_version.dart` (`APP_VERSION` dart-define); bump it with `pubspec.yaml`.
-- `android:allowBackup="false"`: the provider key lives in the Keystore and is not backed up. Every secure storage read or write carries a 5 s timeout so startup cannot hang on a wedged keystore.
+- `android:allowBackup="false"`: the provider key lives in the Keystore and is not backed up. Secure storage reads/writes on a startup path carry a 5 s timeout so startup cannot hang on a wedged keystore.
+- Exception: the GitHub bug-report token (`lib/report/github_report.dart`) reads, writes and deletes secure storage with no timeout yet.
 - `runtime/pins.json` claims checksums are verified at install time; today they are verified at fetch time only. Do not rely on the app re-checking.
 - No codegen, no migrations, no backend. Never commit runtime binaries.
+- Improvement is a fifth profile (`pocket-improvement`), not a screen or settings row: only low-risk memory additions/updates auto-apply with provenance and undo; memory removals and all skill changes stage for Chat-only approval via `resolve_improvement`; system/bundled skills are never editable.
 
 ## How to work here
 
