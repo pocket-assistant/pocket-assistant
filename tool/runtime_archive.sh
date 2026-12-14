@@ -44,8 +44,10 @@ pins="$(sha256sum "$ROOT/runtime/pins.json" | cut -c1-12)"
 mkdir -p "$OUT"
 
 # A release's published sidecar, or empty when that release never published one.
+# GitHub answers a release download with a 302 to its asset host; -L follows it,
+# or the body is empty and every release looks like it owns a new payload.
 fetch_sidecar() {
-  curl -fsS --max-time 15 "$BASE_URL/$1/runtime.json" 2>/dev/null || true
+  curl -fLsS --max-time 15 "$BASE_URL/$1/runtime.json" 2>/dev/null || true
 }
 pins_of() {
   printf '%s' "$1" | sed -n 's/.*"pins"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'

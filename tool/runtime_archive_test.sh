@@ -25,12 +25,22 @@ cleanup() {
 trap cleanup EXIT
 
 cat > "$work/server.py" <<'PY'
-import http.server, sys
+import http.server, os, sys
 class Handler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=sys.argv[1], **kwargs)
     def log_message(self, *args):
         pass
+    def do_GET(self):
+        # GitHub answers a release download with a 302 to its asset host; a
+        # "runtime.json.302" sibling stands in for that asset.
+        if self.path.endswith("/runtime.json") and os.path.exists(self.directory + self.path + ".302"):
+            self.send_response(302)
+            self.send_header("Location", self.path + ".302")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        super().do_GET()
 server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
 print(server.server_address[1], flush=True)
 server.serve_forever()
@@ -79,6 +89,8 @@ tag v0.3.0-pre+1  2026-01-05T00:00:00
 tag v0.3.0-pre+2  2026-01-06T00:00:00
 tag v0.4.0        2026-01-07T00:00:00
 tag v9.9.9        2026-01-08T00:00:00
+tag v0.5.0        2026-01-09T00:00:00
+tag v0.6.0-pre+1  2026-01-10T00:00:00
 
 # A published sidecar: url, sha256 and size of the tar that release serves.
 sidecar() { # file url tar
@@ -157,5 +169,24 @@ run_tag v0.4.0 || fail "the second stable run failed"
 [ "$(url_of)" = "$base/v0.2.0/runtime-v0.2.0.tar.gz" ] ||
   fail "a stable reused $(url_of) instead of the stable owner"
 pass "a stable reuses the newest stable owner"
+
+# The real host redirects a release download to its asset host. A sidecar that
+# only arrives through the redirect must still be found, or every build decides
+# it owns a new 142 MB copy.
+mkdir -p "$serve/v0.5.0"
+cp "$repo/dist/runtime-v0.2.0.tar.gz" "$serve/v0.5.0/runtime-v0.5.0.tar.gz"
+sidecar "$serve/v0.5.0/runtime.json.302" \
+  "$base/v0.5.0/runtime-v0.5.0.tar.gz" \
+  "$serve/v0.5.0/runtime-v0.5.0.tar.gz"
+[ -z "$(curl -fsS --max-time 15 "$base/v0.5.0/runtime.json" 2>/dev/null || true)" ] ||
+  fail "the fake host did not redirect the sidecar"
+[ "$(curl -fLsS --max-time 15 "$base/v0.5.0/runtime.json" 2>/dev/null)" = \
+  "$(cat "$serve/v0.5.0/runtime.json.302")" ] || fail "the redirect was not followed"
+run_tag v0.6.0-pre+1 || fail "the redirect run failed"
+[ "$(url_of)" = "$base/v0.5.0/runtime-v0.5.0.tar.gz" ] ||
+  fail "reused $(url_of) instead of the owner behind the redirect"
+asset_says "" || fail "a reuse run must not report an asset to upload"
+[ ! -e "$repo/dist/runtime-v0.6.0-pre+1.tar.gz" ] || fail "a reuse run built a tar"
+pass "a sidecar behind a release redirect is found and reused"
 
 echo "all owner-walk cases passed"
