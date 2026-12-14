@@ -25,6 +25,21 @@ const dictationMaxClip = Duration(seconds: 120);
 /// Below this a take is a fumbled tap, not speech.
 const dictationMinClip = Duration(milliseconds: 400);
 
+/// whisper's tags for everything that is not a word: `[BLANK_AUDIO]`,
+/// `[SILENCE]`, `[Music]`, `[Applause]`, `(silence)`, `*coughing*`.
+final _soundTag = RegExp(r'\[[^\]]*\]|\([^)]*\)|\*[^*\n]+\*');
+
+/// What a tag can be left with once it is gone: whitespace, or the full stop
+/// whisper puts after `[BLANK_AUDIO]`.
+final _tagRemainder = RegExp(r'''[\s.,!?;:…\-–—'"]+''');
+
+/// A transcript made only of tags is a silent take that found no words, so it
+/// reads as empty; a tag beside real words is left exactly as whisper wrote it.
+String speechOnly(String transcript) =>
+    transcript.replaceAll(_soundTag, '').replaceAll(_tagRemainder, '').isEmpty
+    ? ''
+    : transcript;
+
 /// Turns a recorded WAV into text without leaving the phone.
 abstract interface class Transcriber {
   /// False when the runtime does not carry whisper, so dictation can say so

@@ -109,6 +109,38 @@ $body
     ),
   );
 
+  test('a transcript of only sound tags is no speech', () {
+    for (final tag in [
+      '[BLANK_AUDIO]',
+      '[SILENCE]',
+      '[Music]',
+      '[Applause]',
+      '(silence)',
+      '*coughing*',
+      '*laughs*',
+      '*sighs*',
+      ' [BLANK_AUDIO] ',
+      '[BLANK_AUDIO].',
+      '(silence) [BLANK_AUDIO]',
+      '*coughing* *sighs*',
+    ]) {
+      expect(speechOnly(tag), isEmpty, reason: tag);
+    }
+  });
+
+  test('a tag beside real words is left as whisper wrote it', () {
+    for (final text in [
+      'hello there',
+      'hello there [BLANK_AUDIO]',
+      '[Music] play something',
+      'ask (quietly) for a coffee',
+      '2 * 3 * 4',
+      'the laughing cow',
+    ]) {
+      expect(speechOnly(text), text, reason: text);
+    }
+  });
+
   test(
     'speaks to whisper-cli with guest paths and returns the transcript',
     () async {

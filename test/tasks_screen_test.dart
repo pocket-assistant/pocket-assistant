@@ -167,7 +167,8 @@ void main() {
 
   testWidgets('a blocked task says Needs input and why', (tester) async {
     store.upsert(
-      task('t-1', 'Publish notes', TaskStatus.blocked)..blockReason = 'Needs the API key',
+      task('t-1', 'Publish notes', TaskStatus.blocked)
+        ..blockReason = 'Needs the API key',
     );
 
     await pumpScreen(tester);
@@ -266,5 +267,27 @@ void main() {
     );
     expect(store.list, isEmpty);
     expect(find.text('Task filed'), findsNothing);
+  });
+
+  testWidgets('a silent take leaves the quick-add field alone', (tester) async {
+    await pumpScreen(
+      tester,
+      dictation: Dictation(
+        recorder: _FakeRecorder(),
+        transcriber: _FakeTranscriber('*coughing*'),
+      ),
+    );
+
+    await tester.tap(find.byKey(const Key('tasks-mic')));
+    await flush(tester);
+    await tester.tap(find.byKey(const Key('tasks-mic-stop')));
+    await flush(tester);
+
+    expect(find.text('No speech was recognised.'), findsOneWidget);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      isEmpty,
+    );
+    expect(store.list, isEmpty);
   });
 }

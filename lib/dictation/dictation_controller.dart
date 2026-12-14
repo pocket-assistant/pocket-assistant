@@ -125,7 +125,7 @@ class DictationController extends ChangeNotifier {
     }
 
     try {
-      final text = (await _transcriber.transcribe(wav)).trim();
+      final text = speechOnly((await _transcriber.transcribe(wav)).trim());
       if (run != _run) return;
       if (text.isEmpty) {
         onNote('No speech was recognised.');

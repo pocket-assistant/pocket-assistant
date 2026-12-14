@@ -88,6 +88,13 @@ Refusals are one snackbar each: microphone denied, runtime missing, nothing
 recorded, no speech recognised, transcription failed or timed out. A refused
 take is deleted.
 
+whisper labels non-speech with tags instead of words — `[BLANK_AUDIO]`,
+`[SILENCE]`, `[Music]`, `[Applause]`, `(silence)`, `*coughing*`,
+`*laughs*`, `*sighs*` — and a quiet take can come back as nothing else.
+A transcript made only of those tags is treated as empty: the refusals above
+say no speech was recognised and nothing is inserted. A tag beside real words
+is kept as whisper wrote it.
+
 ## Limits
 
 - **Two minutes** per take. At 120 s the recording stops and the take is

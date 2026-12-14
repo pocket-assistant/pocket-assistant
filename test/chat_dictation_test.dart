@@ -240,6 +240,65 @@ void main() {
     );
   });
 
+  testWidgets('whisper sound tags alone leave the field alone', (tester) async {
+    for (final tag in ['[BLANK_AUDIO]', '(silence)', '*coughing*']) {
+      // A fresh tree per tag: the previous snackbar covers the mic.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        _chat(
+          dictation: Dictation(
+            recorder: _FakeRecorder(),
+            transcriber: _FakeTranscriber(text: tag),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('chat-mic')));
+      await _flush(tester);
+      await tester.tap(find.byKey(const Key('chat-mic-stop')));
+      await _flush(tester);
+
+      expect(
+        find.text('No speech was recognised.'),
+        findsOneWidget,
+        reason: tag,
+      );
+      expect(find.byKey(const Key('chat-mic')), findsOneWidget, reason: tag);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        isEmpty,
+        reason: tag,
+      );
+    }
+  });
+
+  testWidgets('a sound tag beside real words still lands in the field', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _chat(
+        dictation: Dictation(
+          recorder: _FakeRecorder(),
+          transcriber: _FakeTranscriber(text: 'book a table [BLANK_AUDIO]'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('chat-mic')));
+    await _flush(tester);
+    await tester.tap(find.byKey(const Key('chat-mic-stop')));
+    await _flush(tester);
+
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      'book a table [BLANK_AUDIO]',
+    );
+    expect(find.text('No speech was recognised.'), findsNothing);
+  });
+
   testWidgets('cancel while transcribing drops the take', (tester) async {
     final transcriber = _FakeTranscriber()..gate = Completer<void>();
     await tester.pumpWidget(
