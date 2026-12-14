@@ -52,6 +52,7 @@ class _HangingWorker implements AgentWorker {
   final started = Completer<void>();
   final finish = Completer<void>();
   var runs = 0;
+  var aborts = 0;
 
   @override
   Stream<AgentEvent> run(String text, {required String origin}) async* {
@@ -62,7 +63,7 @@ class _HangingWorker implements AgentWorker {
   }
 
   @override
-  Future<void> abort() async {}
+  Future<void> abort() async => aborts++;
 
   @override
   Future<void> dispose() async {}
@@ -96,6 +97,7 @@ void main() {
     List<String> tools = const ['read'],
     bool reviewed = true,
     bool planned = false,
+    DateTime? at,
   }) => Task(
     id: id,
     title: title,
@@ -104,8 +106,8 @@ void main() {
     status: status,
     reviewed: reviewed,
     planned: planned,
-    createdAt: DateTime(2026, 12, 14, 9),
-    updatedAt: DateTime(2026, 12, 14, 9),
+    createdAt: at ?? DateTime(2026, 12, 14, 9),
+    updatedAt: at ?? DateTime(2026, 12, 14, 9),
   );
 
   Future<void> writeDone() async {
@@ -253,5 +255,94 @@ void main() {
     expect(ran.tools, ['read']);
     expect(ran.planned, isTrue);
     expect(ran.status, TaskStatus.done);
+  });
+
+  test('clearTasks reports what it removed and what it skipped', () {
+    store.upsert(task('done', status: TaskStatus.done));
+    store.upsert(task('blocked', status: TaskStatus.blocked));
+    store.upsert(task('todo', status: TaskStatus.todo));
+    store.upsert(task('running', status: TaskStatus.running));
+    controller = withPlanner(_FakePlanner());
+
+    final result = controller.clearTasks();
+
+    expect(result.removed, 2);
+    expect(result.skipped, 2);
+    expect(store.byId('done'), isNull);
+    expect(store.byId('blocked'), isNull);
+    expect(store.byId('todo'), isNotNull);
+    expect(store.byId('running'), isNotNull);
+  });
+
+  test('clearTasks honours status and olderThanDays', () {
+    store.upsert(task('old', status: TaskStatus.done, at: DateTime(2026, 1, 1)));
+    store.upsert(task('new', status: TaskStatus.done, at: DateTime(2026, 12, 14)));
+    store.upsert(task('old-blocked', status: TaskStatus.blocked, at: DateTime(2026, 1, 1)));
+    controller = withPlanner(_FakePlanner());
+
+    final byAge = controller.clearTasks(olderThanDays: 7);
+    expect(byAge.removed, 2);
+    expect(store.byId('old'), isNull);
+    expect(store.byId('old-blocked'), isNull);
+    expect(store.byId('new'), isNotNull);
+
+    final byStatus = controller.clearTasks(status: TaskStatus.blocked);
+    expect(byStatus.removed, 0);
+    expect(store.byId('new'), isNotNull);
+  });
+
+  test('deleteTask refuses a running task and removes a finished one', () {
+    store.upsert(task('running', status: TaskStatus.running));
+    store.upsert(task('done', status: TaskStatus.done));
+    controller = withPlanner(_FakePlanner());
+
+    expect(controller.deleteTask('running'), isFalse);
+    expect(store.byId('running'), isNotNull);
+    expect(controller.deleteTask('done'), isTrue);
+    expect(store.byId('done'), isNull);
+  });
+
+  test('cancelling one task leaves the other running', () async {
+    final workers = <_HangingWorker>[];
+    final pool = WorkerPool(
+      capacity: 2,
+      build: (_) async {
+        final worker = _HangingWorker();
+        workers.add(worker);
+        return worker;
+      },
+    );
+    addTearDown(pool.dispose);
+    store.upsert(task('t-1'));
+    store.upsert(task('t-2'));
+    controller = TaskController(
+      settings: settings,
+      store: store,
+      runner: TaskRunner(settings: settings, workers: pool),
+      planner: _FakePlanner(),
+      workers: pool,
+    );
+
+    final pumping = controller.pump();
+    for (var i = 0; i < 200; i++) {
+      if (workers.where((worker) => worker.runs > 0).length == 2) break;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(workers, hasLength(2));
+    expect(store.byId('t-1')!.status, TaskStatus.running);
+    expect(store.byId('t-2')!.status, TaskStatus.running);
+
+    expect(await controller.cancelTask('t-1'), isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    expect(store.byId('t-1')!.status, TaskStatus.blocked);
+    expect(store.byId('t-1')!.blockReason, 'stopped');
+    expect(store.byId('t-2')!.status, TaskStatus.running);
+    expect(workers.fold(0, (sum, worker) => sum + worker.aborts), 1);
+
+    for (final worker in workers) {
+      if (!worker.finish.isCompleted) worker.finish.complete();
+    }
+    await pumping.timeout(const Duration(seconds: 5));
   });
 }

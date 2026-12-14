@@ -11,6 +11,13 @@ enum TaskStatus {
   /// What the Tasks screen shows. The names are for the file.
   final String label;
 
+  /// Nothing is still using the task: it can be cleared, deleted or retasked.
+  /// Todo and running are open and are never removed by a clear.
+  bool get isFinished => switch (this) {
+    TaskStatus.todo || TaskStatus.running => false,
+    TaskStatus.done || TaskStatus.blocked || TaskStatus.failed => true,
+  };
+
   static TaskStatus byName(Object? name) => values.firstWhere(
     (status) => status.name == name,
     orElse: () => TaskStatus.todo,

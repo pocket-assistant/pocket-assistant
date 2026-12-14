@@ -146,6 +146,10 @@ List<String> buildPiArgs(
           'create_task',
           'start_task',
           'check_tasks',
+          'clear_tasks',
+          'delete_task',
+          'cancel_task',
+          'retask',
           'report_bug',
         ];
   // Perf timings only exist while Developer Tools is on, so the report tool is

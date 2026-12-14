@@ -112,9 +112,21 @@ class TaskController extends ChangeNotifier {
 
   bool _apply(Map<String, Object?> command) {
     final op = command['op'];
-    final id = command['id'];
-    if (op is! String || id is! String || id.isEmpty) return false;
+    if (op is! String) return false;
     final now = DateTime.now();
+    // A clear names the ids the guest chose. The app still decides: an open
+    // task in that list stays, so a stale or hostile command cannot wipe work
+    // that is still queued or running.
+    if (op == 'clear') {
+      final ids = _strings(command['ids'])
+          .where((id) => store.byId(id)?.status.isFinished ?? false)
+          .toList(growable: false);
+      if (ids.isEmpty) return false;
+      store.removeAll(ids);
+      return true;
+    }
+    final id = command['id'];
+    if (id is! String || id.isEmpty) return false;
     if (op == 'create') {
       final title = command['title'];
       if (title is! String || title.trim().isEmpty) return false;
@@ -144,12 +156,99 @@ class TaskController extends ChangeNotifier {
     } else if (op == 'blocked') {
       task.status = TaskStatus.blocked;
       task.blockReason = _text(command['reason']);
+    } else if (op == 'cancel') {
+      return _stop(task);
+    } else if (op == 'delete') {
+      if (task.status == TaskStatus.running) return false;
+      store.removeAll([id]);
+      return true;
+    } else if (op == 'retask') {
+      // A retask is a fresh task with a new id, not a reset: the old result
+      // stays as history and the create path runs again unchanged.
+      final newId = command['newId'];
+      if (newId is! String || newId.isEmpty || store.byId(newId) != null) {
+        return false;
+      }
+      if (!task.status.isFinished) return false;
+      final goal = _text(command['goal']) ?? task.goal;
+      if (goal.isEmpty) return false;
+      final tools = _strings(command['tools']);
+      store.upsert(
+        Task(
+          id: newId,
+          title: task.title,
+          goal: goal,
+          tools: tools.isEmpty ? task.tools : tools,
+          skills: task.skills,
+          model: _text(command['model']) ?? task.model,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      return true;
     } else {
       return false;
     }
     task.updatedAt = now;
     store.upsert(task);
     return true;
+  }
+
+  /// Stops one open task where it stands. A running turn is aborted in the
+  /// background; the drain is synchronous and the store write is what matters.
+  bool _stop(Task task) {
+    if (task.status != TaskStatus.todo && task.status != TaskStatus.running) {
+      return false;
+    }
+    if (_preferred == task.id) _preferred = null;
+    if (_running.contains(task.id)) unawaited(_runner.cancel(task.id));
+    task.status = TaskStatus.blocked;
+    task.blockReason = 'stopped';
+    task.updatedAt = DateTime.now();
+    store.upsert(task);
+    return true;
+  }
+
+  /// Removes every finished task a filter matches and says what it left alone.
+  /// Todo and running tasks are never removed: they are counted in [skipped].
+  /// The Tasks screen calls this with no filter; the agent's clear_tasks names
+  /// the ids it read, and the drain applies the same rule.
+  ({int removed, int skipped}) clearTasks({
+    TaskStatus? status,
+    int olderThanDays = 0,
+  }) {
+    final cutoff = olderThanDays > 0
+        ? DateTime.now().subtract(Duration(days: olderThanDays))
+        : null;
+    final ids = <String>[];
+    var skipped = 0;
+    for (final task in store.list) {
+      if (status != null && task.status != status) continue;
+      if (cutoff != null && task.updatedAt.isAfter(cutoff)) continue;
+      if (task.status.isFinished) {
+        ids.add(task.id);
+      } else {
+        skipped++;
+      }
+    }
+    store.removeAll(ids);
+    return (removed: ids.length, skipped: skipped);
+  }
+
+  /// Removes one task. A running task is refused; cancel it first so a subagent
+  /// is not left working on a task nobody can see.
+  bool deleteTask(String id) {
+    final task = store.byId(id);
+    if (task == null || task.status == TaskStatus.running) return false;
+    store.removeAll([id]);
+    return true;
+  }
+
+  /// Stops one queued or running task, the same way [cancel] stops all of them.
+  Future<bool> cancelTask(String id) async {
+    final task = store.byId(id);
+    if (task == null) return false;
+    return _stop(task);
   }
 
   /// Fill every free worker with work: a finished task's review first, then the
@@ -338,7 +437,8 @@ class TaskController extends ChangeNotifier {
     if (plan.tools != null) task.tools = plan.tools!;
     task.planned = true;
     task.updatedAt = DateTime.now();
-    store.upsert(task);
+    // A slow plan may outlive a clear or a delete; do not put the task back.
+    if (store.byId(task.id) != null) store.upsert(task);
   }
 
   /// A silent review in a fresh read-only session. It only reaches the
@@ -394,7 +494,8 @@ class TaskController extends ChangeNotifier {
       _reviewing.remove(task.id);
       task.reviewed = true;
       task.updatedAt = DateTime.now();
-      store.upsert(task);
+      // A review can outlive a clear or a delete; do not put the task back.
+      if (store.byId(task.id) != null) store.upsert(task);
     }
   }
 

@@ -165,7 +165,11 @@ class _TasksScreenState extends State<TasksScreen> {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _PageHeader(open: open, finished: finished),
+                    _PageHeader(
+                      open: open,
+                      finished: finished,
+                      onClear: finished > 0 ? _clearFinished : null,
+                    ),
                     Expanded(
                       child: tasks.isEmpty
                           ? const Padding(
@@ -210,6 +214,54 @@ class _TasksScreenState extends State<TasksScreen> {
     );
   }
 
+  /// The same housekeeping the agent has through clear_tasks, for a user with
+  /// no agent: results are the bulk of the list, so they are what goes.
+  Future<void> _clearFinished() async {
+    final finished = widget.controller.store.list
+        .where((task) => task.status.isFinished)
+        .length;
+    if (finished == 0) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        backgroundColor: Pd.surface,
+        title: Text(
+          finished == 1
+              ? 'Clear 1 finished task?'
+              : 'Clear $finished finished tasks?',
+          style: const TextStyle(fontSize: 16),
+        ),
+        content: const Text(
+          'Their results are removed from the list. A task that is still open stays.',
+          style: TextStyle(fontSize: 12.5, height: 1.45, color: Pd.muted),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialog).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialog).pop(true),
+            child: const Text('Clear', style: TextStyle(color: Pd.accentInk)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final result = widget.controller.clearTasks();
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(
+          result.removed == 1
+              ? 'Cleared 1 finished task'
+              : 'Cleared ${result.removed} finished tasks',
+        ),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
   Future<void> _open(Task task) {
     return showModalBottomSheet<void>(
       context: context,
@@ -231,31 +283,59 @@ class _TasksScreenState extends State<TasksScreen> {
 }
 
 class _PageHeader extends StatelessWidget {
-  const _PageHeader({required this.open, required this.finished});
+  const _PageHeader({
+    required this.open,
+    required this.finished,
+    this.onClear,
+  });
 
   final int open;
   final int finished;
 
+  /// Null when there is nothing finished to clear, which hides the action.
+  final VoidCallback? onClear;
+
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        const Text(
-          'All tasks',
-          style: TextStyle(
-            fontSize: 29,
-            fontWeight: FontWeight.w500,
-            letterSpacing: -0.4,
-            height: 1.15,
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'All tasks',
+                style: TextStyle(
+                  fontSize: 29,
+                  fontWeight: FontWeight.w500,
+                  letterSpacing: -0.4,
+                  height: 1.15,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '$open open · $finished finished',
+                style: const TextStyle(fontSize: 12, color: Pd.muted),
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 4),
-        Text(
-          '$open open · $finished finished',
-          style: const TextStyle(fontSize: 12, color: Pd.muted),
-        ),
+        if (onClear != null)
+          TextButton(
+            key: const Key('tasks-clear-finished'),
+            onPressed: onClear,
+            style: TextButton.styleFrom(
+              minimumSize: const Size(0, 28),
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text(
+              'Clear finished',
+              style: TextStyle(fontSize: 12.5, color: Pd.accentInk),
+            ),
+          ),
       ],
     ),
   );

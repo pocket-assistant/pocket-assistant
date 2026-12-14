@@ -7,11 +7,23 @@ import 'task.dart';
 
 /// The task list the app owns. The guest reads it through the tasks extension
 /// and writes only to the command file the controller drains.
+///
+/// Retention, applied on every write and on load, so the file cannot grow
+/// without bound:
+/// - the newest [maxFinished] finished tasks (done, blocked, failed) are kept;
+///   older ones fall off the end;
+/// - every result keeps its tail in [maxResult] characters;
+/// - a todo or running task is never dropped for age. Open tasks are the
+///   user's own list, and it is bounded by how many there are, not by history.
 class TaskStore extends ChangeNotifier {
   TaskStore({required Directory dataDir}) : _directory = dataDir;
 
-  /// A list the user can still read. Anything older falls off the end.
-  static const maxTasks = 100;
+  /// History, not a log. Older finished tasks are dropped before the file is
+  /// written; the newest [maxFinished] stay readable.
+  static const maxFinished = 20;
+
+  /// A result's tail, which is where a subagent's conclusion is.
+  static const maxResult = 2000;
 
   final Directory _directory;
   final List<Task> _tasks = [];
@@ -47,7 +59,9 @@ class TaskStore extends ChangeNotifier {
               .map((json) => Task.fromJson(Map<String, Object?>.from(json)))
               .whereType<Task>(),
         );
-      _trim();
+      // A file written before retention is bounded shrinks here, so a bloated
+      // list from an older build does not stay bloated until the next write.
+      if (_trim()) _save();
     } catch (e) {
       debugPrint('tasks: could not load: $e');
     }
@@ -67,11 +81,46 @@ class TaskStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _trim() {
+  /// Removes every task in [ids] and writes once. The caller decides what is
+  /// safe to drop; the store only takes it out of the list.
+  void removeAll(Iterable<String> ids) {
+    final drop = ids.toSet();
+    final before = _tasks.length;
+    _tasks.removeWhere((task) => drop.contains(task.id));
+    if (_tasks.length == before) return;
+    _save();
+    notifyListeners();
+  }
+
+  /// Applies retention and says whether anything changed, so a load can write
+  /// the smaller list back. Newest first, which is the order the screen reads.
+  bool _trim() {
+    var changed = false;
     _tasks.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-    while (_tasks.length > maxTasks) {
-      _tasks.removeLast();
+    for (final task in _tasks) {
+      final result = task.result;
+      if (result != null && result.length > maxResult) {
+        // Exactly [maxResult] with the marker, so the next trim is a no-op and
+        // repeated saves cannot keep eating a character.
+        task.result = '…${result.substring(result.length - maxResult + 1)}';
+        changed = true;
+      }
     }
+    var finished = 0;
+    for (var i = 0; i < _tasks.length;) {
+      if (!_tasks[i].status.isFinished) {
+        i++;
+        continue;
+      }
+      finished++;
+      if (finished > maxFinished) {
+        _tasks.removeAt(i);
+        changed = true;
+        continue;
+      }
+      i++;
+    }
+    return changed;
   }
 
   void _save() {

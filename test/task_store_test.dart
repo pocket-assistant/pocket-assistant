@@ -10,15 +10,20 @@ void main() {
   setUp(() => data = Directory.systemTemp.createTempSync('task-store-'));
   tearDown(() => data.deleteSync(recursive: true));
 
-  Task task(String id, {DateTime? at}) => Task(
+  Task task(
+    String id, {
+    DateTime? at,
+    TaskStatus status = TaskStatus.blocked,
+    String? result = 'A result',
+  }) => Task(
     id: id,
     title: 'Title $id',
     goal: 'Goal $id',
     tools: const ['read', 'grep'],
     skills: const ['home-layout'],
     model: 'task-model',
-    status: TaskStatus.blocked,
-    result: 'A result',
+    status: status,
+    result: result,
     blockReason: 'A reason',
     createdAt: at ?? DateTime(2026, 12, 1),
     updatedAt: at ?? DateTime(2026, 12, 1),
@@ -46,20 +51,62 @@ void main() {
     expect(reloaded.list.single.id, 't-1');
   });
 
-  test('caps the list at 100 and drops the oldest', () async {
+  test('keeps the newest finished tasks and never drops an open one', () async {
     final store = TaskStore(dataDir: data);
     await store.load();
-    for (var i = 0; i < 105; i++) {
+    for (var i = 0; i < 30; i++) {
       store.upsert(task('t-$i', at: DateTime(2026, 1, 1).add(Duration(minutes: i))));
     }
+    // Open work is the user's own list, not history: retention leaves it.
+    store.upsert(task('todo', status: TaskStatus.todo, at: DateTime(2025, 1, 1)));
+    store.upsert(task('run', status: TaskStatus.running, at: DateTime(2025, 1, 2)));
 
-    expect(store.list, hasLength(TaskStore.maxTasks));
-    expect(store.byId('t-0'), isNull);
-    expect(store.byId('t-104'), isNotNull);
+    expect(store.list.where((entry) => entry.status.isFinished), hasLength(TaskStore.maxFinished));
+    expect(store.byId('t-9'), isNull);
+    expect(store.byId('t-10'), isNotNull);
+    expect(store.byId('todo'), isNotNull);
+    expect(store.byId('run'), isNotNull);
 
     final reloaded = TaskStore(dataDir: data);
     await reloaded.load();
-    expect(reloaded.list, hasLength(TaskStore.maxTasks));
+    expect(
+      reloaded.list.where((entry) => entry.status.isFinished),
+      hasLength(TaskStore.maxFinished),
+    );
+    expect(reloaded.byId('todo'), isNotNull);
+  });
+
+  test('keeps the tail of a long result inside the cap', () async {
+    final store = TaskStore(dataDir: data);
+    await store.load();
+    store.upsert(task('t-1', result: "${'A'.padRight(3000, 'A')}the answer"));
+
+    final stored = store.byId('t-1')!.result!;
+    expect(stored, startsWith('…'));
+    expect(stored, endsWith('the answer'));
+    expect(stored, hasLength(TaskStore.maxResult));
+
+    // Saving the clipped result again must not clip the marker itself.
+    store.upsert(task('t-1', result: stored));
+    expect(store.byId('t-1')!.result, stored);
+
+    final reloaded = TaskStore(dataDir: data);
+    await reloaded.load();
+    expect(reloaded.byId('t-1')!.result, stored);
+  });
+
+  test('removes the listed tasks and keeps the rest', () async {
+    final store = TaskStore(dataDir: data);
+    await store.load();
+    store.upsert(task('keep'));
+    store.upsert(task('drop'));
+
+    store.removeAll(['drop']);
+
+    expect(store.list.map((entry) => entry.id), ['keep']);
+    final reloaded = TaskStore(dataDir: data);
+    await reloaded.load();
+    expect(reloaded.byId('drop'), isNull);
   });
 
   test('lists the newest task first', () async {

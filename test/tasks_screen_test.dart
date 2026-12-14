@@ -196,6 +196,47 @@ void main() {
 
     expect(find.text('No tasks yet'), findsOneWidget);
     expect(find.text('0 open · 0 finished'), findsOneWidget);
+    expect(find.text('Clear finished'), findsNothing);
+  });
+
+  testWidgets('Clear finished asks, then removes only the finished tasks', (
+    tester,
+  ) async {
+    store.upsert(task('t-1', 'Audit the repo', TaskStatus.todo));
+    store.upsert(task('t-2', 'Read CI logs', TaskStatus.done));
+    store.upsert(task('t-3', 'Check dependencies', TaskStatus.blocked));
+
+    await pumpScreen(tester);
+    expect(find.text('Clear finished'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('tasks-clear-finished')));
+    await tester.pumpAndSettle();
+    expect(find.text('Clear 2 finished tasks?'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(TextButton, 'Clear'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Cleared 2 finished tasks'), findsOneWidget);
+    expect(store.byId('t-1'), isNotNull);
+    expect(store.byId('t-2'), isNull);
+    expect(store.byId('t-3'), isNull);
+    expect(find.text('1 open · 0 finished'), findsOneWidget);
+    expect(find.text('Clear finished'), findsNothing);
+  });
+
+  testWidgets('cancelling the Clear dialog keeps the finished tasks', (
+    tester,
+  ) async {
+    store.upsert(task('t-2', 'Read CI logs', TaskStatus.done));
+
+    await pumpScreen(tester);
+    await tester.tap(find.byKey(const Key('tasks-clear-finished')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+
+    expect(store.byId('t-2'), isNotNull);
+    expect(find.text('Cleared 1 finished task'), findsNothing);
   });
 
   testWidgets('sending the composer files a task and clears the field', (

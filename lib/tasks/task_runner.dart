@@ -51,8 +51,9 @@ class TaskRunner {
   /// Injected by tests, which run a fake instead of Pi.
   final AgentHarness Function()? harnessOverride;
 
-  final Set<AgentHarness> _active = {};
-  final Set<AgentWorker> _warm = {};
+  /// Keyed by task id, so one task can be stopped without touching another.
+  final Map<String, AgentHarness> _active = {};
+  final Map<String, AgentWorker> _warm = {};
 
   File get _current =>
       File('${settings.dataDir.path}/workspace/.pocket/task-current');
@@ -86,14 +87,14 @@ class TaskRunner {
     try {
       if (override != null) {
         harness = override();
-        _active.add(harness);
+        _active[task.id] = harness;
         await harness
             .send(buildTaskPrompt(task))
             .forEach((event) {})
             .timeout(const Duration(minutes: 10));
       } else if (lease != null) {
         final worker = lease.worker;
-        _warm.add(worker);
+        _warm[task.id] = worker;
         await worker
             .run(buildTaskPrompt(task), origin: 'task:${task.id}')
             .forEach((event) {})
@@ -116,7 +117,7 @@ class TaskRunner {
           return TaskStatus.failed;
         }
         harness = choice.harness;
-        _active.add(harness);
+        _active[task.id] = harness;
         await harness
             .send(buildTaskPrompt(task))
             .forEach((event) {})
@@ -132,8 +133,8 @@ class TaskRunner {
       debugPrint('tasks: $e');
       return TaskStatus.failed;
     } finally {
-      if (harness != null) _active.remove(harness);
-      if (lease != null) _warm.remove(lease.worker);
+      if (harness != null) _active.remove(task.id);
+      if (lease != null) _warm.remove(task.id);
       await lease?.release();
       if (harness != null) await harness.dispose();
       try {
@@ -156,12 +157,19 @@ class TaskRunner {
   }
 
   /// The user started a turn or the app is leaving; the subagent stops rather
-  /// than finishing against a session nobody is watching.
-  Future<void> cancel() async {
-    final harnesses = List<AgentHarness>.of(_active);
-    final warm = List<AgentWorker>.of(_warm);
-    _active.clear();
-    _warm.clear();
+  /// than finishing against a session nobody is watching. With [id], only that
+  /// task's turn stops and every other run keeps going.
+  Future<void> cancel([String? id]) async {
+    final warm = [
+      for (final entry in _warm.entries)
+        if (id == null || entry.key == id) entry.value,
+    ];
+    final harnesses = [
+      for (final entry in _active.entries)
+        if (id == null || entry.key == id) entry.value,
+    ];
+    _warm.removeWhere((key, _) => id == null || key == id);
+    _active.removeWhere((key, _) => id == null || key == id);
     for (final worker in warm) {
       await worker.abort();
     }

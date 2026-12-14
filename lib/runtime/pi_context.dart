@@ -813,6 +813,48 @@ function append(command: Record<string, unknown>) {
   appendFileSync(commands, JSON.stringify(command) + "\n");
 }
 
+type StoredTask = {
+  id: string;
+  title: string;
+  status: string;
+  goal?: string;
+  tools?: string[];
+  skills?: string[];
+  model?: string | null;
+  result?: string | null;
+  blockReason?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
+// done, blocked and failed are finished work; the app never clears a todo or
+// running task, and neither does this extension.
+const finished = new Set(["done", "blocked", "failed"]);
+
+// tasks.json is written by the app. Reading it here is how a tool can say what
+// it is about to remove; writing it is never an option.
+function readTasks(): StoredTask[] {
+  try {
+    const parsed = existsSync(store) ? JSON.parse(readFileSync(store, "utf8")) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+// The tail, because that is where a subagent's conclusion is.
+function clip(text: unknown, max: number): { text: string; truncated: boolean } | null {
+  if (typeof text !== "string") return null;
+  const value = text.trim();
+  if (!value) return null;
+  if (value.length <= max) return { text: value, truncated: false };
+  return { text: "…" + value.slice(value.length - max), truncated: true };
+}
+
+function text(message: string) {
+  return { content: [{ type: "text", text: message }], details: {} };
+}
+
 function currentId(): string {
   try {
     return existsSync(current) ? readFileSync(current, "utf8").trim() : "";
@@ -882,32 +924,214 @@ export default function (pi: ExtensionAPI) {
     name: "check_tasks",
     label: "Check tasks",
     description:
-      "Read the task list with status, result and block reason, so you can review what the subagents did.",
+      "Read the task list, newest first, with status, result and block reason, so you can review what the subagents did. A long result is clipped to its last 300 characters and marked truncated. tasks.json belongs to the app: these task tools are the only supported way to change it.",
     promptGuidelines: [
-      "Use check_tasks before telling the user a task is finished, and after a review request."
+      "Use check_tasks before telling the user a task is finished, and after a review request.",
+      "Pass status (for example running) and limit to read one slice instead of the whole history."
     ],
-    parameters: Type.Object({}),
-    async execute() {
-      let tasks: unknown = [];
-      try {
-        tasks = existsSync(store) ? JSON.parse(readFileSync(store, "utf8")) : [];
-      } catch {
-        tasks = [];
+    parameters: Type.Object({
+      status: Type.Optional(
+        Type.String({
+          description: "Only tasks in this status: todo, running, done, blocked or failed."
+        })
+      ),
+      limit: Type.Optional(
+        Type.Integer({
+          description: "Return at most this many of the newest tasks.",
+          minimum: 1
+        })
+      )
+    }),
+    async execute(_toolCallId, params) {
+      const all = readTasks();
+      if (all.length === 0) return text("No tasks yet.");
+      const matching = all.filter(
+        (task) => !params.status || task.status === params.status
+      );
+      const shown =
+        typeof params.limit === "number" ? matching.slice(0, params.limit) : matching;
+      if (shown.length === 0) return text("No tasks match.");
+      const summary = shown.map((task) => {
+        const result = clip(task.result, 300);
+        return {
+          id: task.id,
+          title: task.title,
+          status: task.status,
+          result: result ? result.text : null,
+          ...(result && result.truncated ? { truncated: true } : {}),
+          blockReason: (clip(task.blockReason, 300) || { text: null }).text
+        };
+      });
+      return text(JSON.stringify(summary));
+    }
+  });
+
+  pi.registerTool({
+    name: "clear_tasks",
+    label: "Clear tasks",
+    description:
+      "Remove finished tasks (done, blocked or failed) and say how many. tasks.json belongs to the app: these task tools are the only supported way to change it. A todo or running task is never removed; it is reported as skipped.",
+    promptGuidelines: [
+      "Use clear_tasks when the list is mostly old results, for example after a batch of checks.",
+      "Never hand-edit tasks.json; the app rewrites it."
+    ],
+    parameters: Type.Object({
+      status: Type.Optional(
+        Type.String({
+          description: "Only finished tasks in this status: done, blocked or failed."
+        })
+      ),
+      olderThanDays: Type.Optional(
+        Type.Integer({
+          description: "Only tasks last updated more than this many days ago.",
+          minimum: 0
+        })
+      )
+    }),
+    async execute(_toolCallId, params) {
+      const cutoff = params.olderThanDays
+        ? Date.now() - params.olderThanDays * 86400000
+        : 0;
+      const all = readTasks();
+      if (all.length === 0) return text("No tasks yet.");
+      const matched = all.filter((task) => {
+        if (params.status && task.status !== params.status) return false;
+        if (!cutoff) return true;
+        const at = Date.parse(task.updatedAt || task.createdAt || "");
+        // A task with no readable date is kept rather than guessed at.
+        return Number.isFinite(at) ? at < cutoff : false;
+      });
+      const ids = matched
+        .filter((task) => finished.has(task.status))
+        .map((task) => task.id);
+      const skipped = matched.length - ids.length;
+      if (ids.length === 0) {
+        return text(
+          skipped > 0
+            ? "No finished tasks matched. " +
+                skipped +
+                " open task(s) left alone; cancel_task stops one."
+            : "No finished tasks matched."
+        );
       }
-      if (!Array.isArray(tasks) || tasks.length === 0) {
-        return { content: [{ type: "text", text: "No tasks yet." }], details: {} };
+      append({ op: "clear", ids });
+      return text(
+        "Clearing " +
+          ids.length +
+          " finished task" +
+          (ids.length === 1 ? "" : "s") +
+          " (" +
+          ids.join(", ") +
+          ")." +
+          (skipped > 0
+            ? " Skipped " +
+              skipped +
+              " open task" +
+              (skipped === 1 ? "" : "s") +
+              " (todo or running); cancel_task stops one."
+            : "")
+      );
+    }
+  });
+
+  pi.registerTool({
+    name: "delete_task",
+    label: "Delete task",
+    description:
+      "Remove one task from the list. tasks.json belongs to the app: these task tools are the only supported way to change it. A running task is refused; cancel it first.",
+    parameters: Type.Object({
+      id: Type.String({
+        description: "The task id, as returned by create_task or check_tasks."
+      })
+    }),
+    async execute(_toolCallId, params) {
+      const task = readTasks().find((entry) => entry.id === params.id);
+      if (!task) return text("No task with id " + params.id + ".");
+      if (task.status === "running") {
+        return text("Task " + params.id + " is running; call cancel_task first.");
       }
-      const summary = tasks.map((task: any) => ({
-        id: task.id,
-        title: task.title,
-        status: task.status,
-        result: task.result ?? null,
-        blockReason: task.blockReason ?? null
-      }));
-      return {
-        content: [{ type: "text", text: JSON.stringify(summary) }],
-        details: {}
-      };
+      append({ op: "delete", id: params.id });
+      return text("Deleting task " + params.id + " (" + task.title + ").");
+    }
+  });
+
+  pi.registerTool({
+    name: "cancel_task",
+    label: "Cancel task",
+    description:
+      "Stop a queued or running task now, without waiting for it to settle. It stays on the list as blocked with reason stopped. tasks.json belongs to the app: these task tools are the only supported way to change it.",
+    parameters: Type.Object({
+      id: Type.String({
+        description: "The task id, as returned by create_task or check_tasks."
+      })
+    }),
+    async execute(_toolCallId, params) {
+      const task = readTasks().find((entry) => entry.id === params.id);
+      if (!task) return text("No task with id " + params.id + ".");
+      if (task.status !== "todo" && task.status !== "running") {
+        return text(
+          "Task " + params.id + " is " + task.status + ", not queued or running."
+        );
+      }
+      append({ op: "cancel", id: params.id });
+      return text("Cancelling task " + params.id + ".");
+    }
+  });
+
+  pi.registerTool({
+    name: "retask",
+    label: "Retask",
+    description:
+      "Run a finished task again as a fresh task with a new id, with its own goal and tools or the overrides you pass; the old task and its result stay as history. tasks.json belongs to the app: these task tools are the only supported way to change it.",
+    promptGuidelines: [
+      "Use retask instead of filing the same brief again by hand."
+    ],
+    parameters: Type.Object({
+      id: Type.String({
+        description: "The finished task id, as returned by create_task or check_tasks."
+      }),
+      goal: Type.Optional(
+        Type.String({
+          description: "A different goal; omit to reuse the task's own goal."
+        })
+      ),
+      tools: Type.Optional(
+        Type.Array(Type.String(), {
+          description: "A different read-only tool list; omit to reuse the task's own."
+        })
+      ),
+      model: Type.Optional(
+        Type.String({
+          description: "A different model id; omit to reuse the task's own."
+        })
+      )
+    }),
+    async execute(_toolCallId, params) {
+      const task = readTasks().find((entry) => entry.id === params.id);
+      if (!task) return text("No task with id " + params.id + ".");
+      if (!finished.has(task.status)) {
+        return text(
+          "Task " + params.id + " is " + task.status + "; only a finished task can be retasked."
+        );
+      }
+      const id = "t-" + Date.now();
+      append({
+        op: "retask",
+        id: params.id,
+        newId: id,
+        goal: params.goal,
+        tools: Array.isArray(params.tools) ? params.tools : [],
+        model: params.model
+      });
+      const overrides = params.goal || params.model || (params.tools && params.tools.length > 0);
+      return text(
+        "Filed " +
+          id +
+          " from " +
+          params.id +
+          (overrides ? " with your overrides" : " with the same brief") +
+          "."
+      );
     }
   });
 

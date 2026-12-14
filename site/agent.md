@@ -42,7 +42,9 @@ same content is hosted at
 | `preview_home` | Return the rendered Home screenshot. |
 | `read_docs` | Read this handbook (sections by topic, or `all`). |
 | `read_changelog` | What changed in previous releases, filtered for the installed build and channel. Omit `versions` for the list, pass a count or `all`. |
-| `create_task`, `start_task`, `check_tasks` | File read-only work for a subagent, start it now, and read the results. The app names the task with the Task model and the Review model chooses its read-only tools; `create_task`'s title and tools are only hints, and the planned list is advisory on a warm worker. |
+| `create_task`, `start_task` | File read-only work for a subagent and start it now. The app names the task with the Task model and the Review model chooses its read-only tools; `create_task`'s title and tools are only hints, and the planned list is advisory on a warm worker. |
+| `check_tasks` | Read the list, newest first. `status` and `limit` take a slice; a long result is clipped to its last 300 characters and marked `truncated`. |
+| `clear_tasks`, `delete_task`, `cancel_task`, `retask` | Keep the list clean: clear finished tasks (optionally by `status` or `olderThanDays`), delete one, stop a queued or running one, or run a finished one again with its own brief or your overrides. `retask` files a fresh task with a new id; the old one stays as history. |
 | `post_to_chat` | One short message to Chat from a proactive or task run; nothing posts otherwise. |
 | `device_info`, `device_logcat`, `device_dumpsys`, `device_screenshot`, `device_packages`, `device_activity` | The phone's shell through Developer Tools, when it is on. Read-only here; writes belong to the LA agent. `device_dumpsys` takes an optional `package`, required for `gfxinfo`, which returns that app's frame stats. |
 | `perf_deep` | A short system trace through the phone's own `perfetto` (sched, freq, binder, gfx, view), written under `/workspace/.pocket/perf/` with its path and size. Developer Tools only: it covers the whole phone, not just this app, and can be tens of MB. Open it at `ui.perfetto.dev`. |
@@ -86,6 +88,12 @@ same content is hosted at
 - **Delivery.** A task is delivered only when its result is in a message the
   user sees; the text of a task turn is not delivery. A task subagent does not
   see the chat, so it blocks and names the missing fact instead of guessing.
+- **The task list is the app's file.** `tasks.json` belongs to the app; the task
+  tools are the only supported way to change it, never a hand edit, because the
+  app rewrites it from memory. It is bounded: the newest 20 finished tasks
+  (done, blocked, failed) are kept and each result keeps its last 2,000
+  characters, so older history falls off on the next write. A todo or running
+  task is never removed by `clear_tasks`; cancel it first.
 - **Approval is a card.** A free-text "yes" is not approval; only the approval
   card consents, and its contents are not visible to the model.
 

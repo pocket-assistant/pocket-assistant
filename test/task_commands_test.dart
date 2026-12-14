@@ -32,6 +32,20 @@ void main() {
     commands.writeAsStringSync(lines.join('\n'));
   }
 
+  void seed(String id, TaskStatus status, {List<String> tools = const ['read']}) {
+    store.upsert(
+      Task(
+        id: id,
+        title: 'Title $id',
+        goal: 'Goal $id',
+        tools: tools,
+        status: status,
+        createdAt: DateTime(2026, 12, 13, 9),
+        updatedAt: DateTime(2026, 12, 13, 9),
+      ),
+    );
+  }
+
   test('applies create, done and blocked', () async {
     write([
       jsonEncode({
@@ -118,5 +132,84 @@ void main() {
     expect(store.list, hasLength(1));
     expect(store.byId('t-1')!.title, 'Kept');
     expect(store.byId('t-1')!.status, TaskStatus.todo);
+  });
+
+  test('clear removes finished ids and leaves an open one', () async {
+    seed('t-done', TaskStatus.done);
+    seed('t-todo', TaskStatus.todo);
+    write([
+      jsonEncode({'op': 'clear', 'ids': ['t-done', 't-todo']}),
+    ]);
+
+    expect(await controller.drain(), isTrue);
+    expect(store.byId('t-done'), isNull);
+    expect(store.byId('t-todo'), isNotNull);
+  });
+
+  test('a clear with nothing finished changes nothing', () async {
+    seed('t-run', TaskStatus.running);
+    write([jsonEncode({'op': 'clear', 'ids': ['t-run']})]);
+
+    expect(await controller.drain(), isFalse);
+    expect(store.byId('t-run'), isNotNull);
+  });
+
+  test('delete removes a finished task and refuses a running one', () async {
+    seed('t-done', TaskStatus.done);
+    seed('t-run', TaskStatus.running);
+    write([
+      jsonEncode({'op': 'delete', 'id': 't-run'}),
+      jsonEncode({'op': 'delete', 'id': 't-done'}),
+    ]);
+
+    expect(await controller.drain(), isTrue);
+    expect(store.byId('t-run'), isNotNull);
+    expect(store.byId('t-done'), isNull);
+  });
+
+  test('cancel stops a queued task with the same reason as cancel()', () async {
+    seed('t-1', TaskStatus.todo);
+    write([jsonEncode({'op': 'cancel', 'id': 't-1'})]);
+
+    expect(await controller.drain(), isTrue);
+    expect(store.byId('t-1')!.status, TaskStatus.blocked);
+    expect(store.byId('t-1')!.blockReason, 'stopped');
+  });
+
+  test('retask files a runnable fresh task with the overrides', () async {
+    seed('t-1', TaskStatus.done, tools: const ['read', 'grep']);
+    write([
+      jsonEncode({
+        'op': 'retask',
+        'id': 't-1',
+        'newId': 't-2',
+        'goal': 'Try it again',
+        'tools': ['read'],
+        'model': 'other-model',
+      }),
+    ]);
+
+    expect(await controller.drain(), isTrue);
+    final retasked = store.byId('t-2')!;
+    expect(retasked.status, TaskStatus.todo);
+    expect(retasked.goal, 'Try it again');
+    expect(retasked.tools, ['read']);
+    expect(retasked.model, 'other-model');
+    expect(retasked.title, 'Title t-1');
+    expect(retasked.planned, isFalse);
+    expect(store.byId('t-1')!.status, TaskStatus.done);
+  });
+
+  test('retask refuses an open task and a duplicate id', () async {
+    seed('t-1', TaskStatus.running);
+    seed('t-2', TaskStatus.done);
+    write([
+      jsonEncode({'op': 'retask', 'id': 't-1', 'newId': 't-3'}),
+      jsonEncode({'op': 'retask', 'id': 't-2', 'newId': 't-2'}),
+    ]);
+
+    expect(await controller.drain(), isFalse);
+    expect(store.byId('t-3'), isNull);
+    expect(store.byId('t-1')!.status, TaskStatus.running);
   });
 }
