@@ -427,6 +427,10 @@ class TaskController extends ChangeNotifier {
   List<Task> _unreviewed() {
     final tasks = store.list.where((task) {
       if (task.reviewed) return false;
+      // A review already in flight must not be scheduled again: `_review`
+      // would return at once, `Future.any` would take that completed future,
+      // and the refill would spin in microtasks until Android killed the app.
+      if (_reviewing.contains(task.id)) return false;
       // A user task is not reviewed automatically; "Ask Chief to review" in
       // the sheet is the manual path.
       if (!task.notifyOnDone) return false;
