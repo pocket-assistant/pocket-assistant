@@ -1,7 +1,7 @@
 name: pocketassistant
 description: "Pocket Assistant"
 publish_to: 'none'
-version: 0.11.3+42
+version: 0.11.4+43
 
 environment:
   sdk: ^3.13.2
