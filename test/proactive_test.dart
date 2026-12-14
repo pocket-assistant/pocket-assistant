@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pocketassistant/a2ui/home_controller.dart';
 import 'package:pocketassistant/proactive/day_context.dart';
@@ -13,8 +14,26 @@ import 'package:pocketassistant/settings/app_settings.dart';
 void main() {
   late Directory data;
 
-  setUp(() => data = Directory.systemTemp.createTempSync('proactive-'));
-  tearDown(() => data.deleteSync(recursive: true));
+  setUp(() {
+    data = Directory.systemTemp.createTempSync('proactive-');
+    // The screen probes the calendar on init. Without a handler the channel
+    // reply never arrives, so the probe's 5 s timeout stays pending and the
+    // widget test fails with "A Timer is still pending" whenever the fake
+    // clock has not advanced past it. Answer immediately.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('pocketassistant/permissions'),
+      (call) async => false,
+    );
+  });
+  tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('pocketassistant/permissions'),
+      null,
+    );
+    data.deleteSync(recursive: true);
+  });
 
   testWidgets('persisted dismissal is activity even without a live status', (tester) async {
     tester.view.physicalSize = const Size(384, 832);
