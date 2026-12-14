@@ -9,6 +9,10 @@ import 'package:path_provider/path_provider.dart';
 
 import 'a2ui/home_controller.dart';
 import 'agent/conversation.dart';
+import 'approvals/approval_controller.dart';
+import 'approvals/approval_gate.dart';
+import 'approvals/approval_platform.dart';
+import 'approvals/permission_store.dart';
 import 'agent/harness_factory.dart';
 import 'agent/pi_worker.dart';
 import 'agent/worker_pool.dart';
@@ -337,6 +341,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   late final ProactiveController _proactive;
   late final TaskController _tasks;
   late final WorkerPool _workers;
+  late final PermissionStore _permissions;
+  late final ApprovalController _approvals;
+  late final ApprovalGate _gate;
   Timer? _timer;
   Timer? _homeTicker;
   Timer? _taskTicker;
@@ -345,6 +352,24 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _permissions = PermissionStore(dataDir: widget.settings.dataDir);
+    unawaited(_permissions.load());
+    _approvals = ApprovalController(
+      rules: _permissions,
+      onPending: (request) => unawaited(ApprovalPlatform.notify(request)),
+      onResolved: (id) => unawaited(ApprovalPlatform.cancel(id)),
+    );
+    _gate = ApprovalGate(
+      settings: widget.settings,
+      approvals: _approvals,
+      rules: _permissions,
+    );
+    ApprovalPlatform.setHandler(_onApprovalTap);
+    unawaited(
+      ApprovalPlatform.takePending().then((id) {
+        if (id != null && mounted) _onApprovalTap(id);
+      }),
+    );
     _home = HomeController(dataDir: widget.settings.dataDir);
     _preview = HomePreviewController();
     _previewRequest = HomePreviewRequest(
@@ -363,10 +388,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       memory: widget.memory,
       skills: widget.skills,
       workers: _workers,
-      onPost: (text) => _chatKey.currentState?.post(
-        text,
-        source: MessageSource.proactive,
-      ),
+      gate: _gate,
+      onPost: (text) =>
+          _chatKey.currentState?.post(text, source: MessageSource.proactive),
     );
     unawaited(
       _proactive.load().then((_) {
@@ -378,11 +402,17 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       memory: widget.memory,
       skills: widget.skills,
       workers: _workers,
-      onPost: (text) => _chatKey.currentState?.post(
-        text,
-        source: MessageSource.task,
-      ),
+      approvals: _approvals,
+      gate: _gate,
+      devtools: widget.devtools?.settings.enabled ?? false,
+      devtoolsWrites: widget.devtools?.settings.allowRemoteWrites ?? false,
+      onPost: (text) =>
+          _chatKey.currentState?.post(text, source: MessageSource.task),
     );
+    _gate.goalFor = (origin) {
+      if (!origin.startsWith('task:')) return null;
+      return _tasks.store.byId(origin.substring(5))?.goal;
+    };
     unawaited(_tasks.load().then((_) => _tasks.pump()));
     // The in-app tick is the fallback: WorkManager wakes a closed app, and the
     // store's interval and off hours decide whether either one runs.
@@ -442,6 +472,11 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       extraTools: const ['complete_task', 'block_task'],
       taskFile: file,
       origin: 'worker',
+      allowWrites: true,
+      allowTasks: true,
+      gate: _gate,
+      devtools: widget.devtools?.settings.enabled ?? false,
+      devtoolsWrites: widget.devtools?.settings.allowRemoteWrites ?? false,
     );
     if (!choice.real) {
       await choice.harness.dispose();
@@ -455,6 +490,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    ApprovalPlatform.clearHandler();
     _timer?.cancel();
     _homeTicker?.cancel();
     _taskTicker?.cancel();
@@ -465,6 +501,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     _proactive.dispose();
     _tasks.dispose();
     unawaited(_workers.dispose());
+    _approvals.dispose();
+    _permissions.dispose();
+    unawaited(_gate.close());
     super.dispose();
   }
 
@@ -490,8 +529,19 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     });
   }
 
-
   void _openChat() => _select(1);
+
+  /// A notification tap opens Chat; an approval that expired while the app was
+  /// away says so instead of doing nothing.
+  void _onApprovalTap(String id) {
+    if (!mounted) return;
+    _select(1);
+    if (_approvals.byId(id) == null) {
+      ScaffoldMessenger.maybeOf(
+        context,
+      )?.showSnackBar(const SnackBar(content: Text('That approval expired.')));
+    }
+  }
 
   double _dragDx = 0;
 
@@ -537,6 +587,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         memory: widget.memory,
         skills: widget.skills,
         devtools: widget.devtools,
+        permissions: _permissions,
         proactive: _proactive,
         home: _home,
       ),
@@ -582,6 +633,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                             memory: widget.memory,
                             skills: widget.skills,
                             devtools: widget.devtools,
+                            approvals: _approvals,
+                            gate: _gate,
                             dayStore: _proactive.store,
                             onTurnEnded: () => unawaited(_tasks.pump()),
                           ),
@@ -626,7 +679,8 @@ class TabStack extends StatefulWidget {
   State<TabStack> createState() => _TabStackState();
 }
 
-class _TabStackState extends State<TabStack> with SingleTickerProviderStateMixin {
+class _TabStackState extends State<TabStack>
+    with SingleTickerProviderStateMixin {
   late final AnimationController _slide = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 280),

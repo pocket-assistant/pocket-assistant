@@ -15,6 +15,8 @@ import '../agent/composer_picker.dart';
 import '../agent/conversation.dart';
 import '../agent/harness_factory.dart';
 import '../agent/notifications.dart';
+import '../approvals/approval_controller.dart';
+import '../approvals/approval_gate.dart';
 import '../connectors/agent_mcp.dart';
 import '../connectors/connector_settings.dart';
 import '../devtools/devtools_controller.dart';
@@ -30,6 +32,7 @@ import '../settings/app_settings.dart';
 import '../skills/skill_store.dart';
 import '../theme/tokens.dart';
 import '../widgets/update_banner.dart';
+import '../widgets/approval_card.dart';
 import '../widgets/chief_pill.dart';
 import '../widgets/menu_button.dart';
 import '../widgets/empty_state.dart';
@@ -46,6 +49,8 @@ class ChatScreen extends StatefulWidget {
     this.memory,
     this.skills,
     this.devtools,
+    this.approvals,
+    this.gate,
     this.dayStore,
     this.picker,
     this.dictation,
@@ -65,6 +70,8 @@ class ChatScreen extends StatefulWidget {
   final MemoryStore? memory;
   final SkillStore? skills;
   final DevToolsController? devtools;
+  final ApprovalController? approvals;
+  final ApprovalGate? gate;
   final ProactiveStore? dayStore;
 
   /// Injected by tests; the app uses the fake harness until the runtime ships.
@@ -223,6 +230,7 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       memory: widget.memory,
       skills: widget.skills,
       connectors: widget.connectors,
+      gate: widget.gate,
       devtools: widget.devtools?.settings.enabled ?? false,
     );
     if (!mounted || resolution != _resolveToken) {
@@ -369,7 +377,8 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       DictationController(
         dictation: dictation,
         // Inside the workspace, because the guest transcribes it from there.
-        directory: '${widget.settings.dataDir.path}/workspace/.pocket/dictation',
+        directory:
+            '${widget.settings.dataDir.path}/workspace/.pocket/dictation',
         onTranscript: _insertTranscript,
         onNote: _note,
       );
@@ -389,9 +398,8 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   void _note(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.maybeOf(
-      context,
-    )?.showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _openAttachmentSheet() {
@@ -628,15 +636,14 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final filed = drain.filed;
     final message = filed.isNotEmpty
         ? (filed.length == 1
-            ? 'Bug report filed as #${filed.single}.'
-            : '${filed.length} bug reports filed.')
+              ? 'Bug report filed as #${filed.single}.'
+              : '${filed.length} bug reports filed.')
         : drain.pending > 0
-            ? 'Bug report saved; it files once GitHub is reachable and signed in.'
-            : null;
+        ? 'Bug report saved; it files once GitHub is reachable and signed in.'
+        : null;
     if (message == null) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -714,6 +721,8 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     },
                   ),
           ),
+          if (widget.approvals != null)
+            ApprovalCard(controller: widget.approvals!),
           if (conversation.error != null)
             _ErrorNote(
               message: conversation.error!,
@@ -930,8 +939,7 @@ class _Bubble extends StatelessWidget {
                         _BubbleAttachment(attachment: attachment),
                     ],
                   ),
-                  if (message.text.trim().isNotEmpty)
-                    const SizedBox(height: 8),
+                  if (message.text.trim().isNotEmpty) const SizedBox(height: 8),
                 ],
                 // A turn can be attachments only; drawing an empty markdown block
                 // under them would leave a stray gap.
@@ -1087,7 +1095,8 @@ class _Composer extends StatefulWidget {
   State<_Composer> createState() => _ComposerState();
 }
 
-class _ComposerState extends State<_Composer> with SingleTickerProviderStateMixin {
+class _ComposerState extends State<_Composer>
+    with SingleTickerProviderStateMixin {
   late final AnimationController _bounce = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 220),
@@ -1228,24 +1237,24 @@ class _ComposerState extends State<_Composer> with SingleTickerProviderStateMixi
                       child: ScaleTransition(
                         scale: _scale,
                         child: Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          color: canSend ? Pd.accent : Pd.hairline,
-                          shape: BoxShape.circle,
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Color(0x291C1712),
-                              blurRadius: 5,
-                              offset: Offset(0, 2),
-                            ),
-                          ],
-                        ),
-                        child: SvgPicture.asset(
-                          'assets/figma/send.svg',
-                          width: 20,
-                          height: 20,
-                        ),
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: canSend ? Pd.accent : Pd.hairline,
+                            shape: BoxShape.circle,
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x291C1712),
+                                blurRadius: 5,
+                                offset: Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: SvgPicture.asset(
+                            'assets/figma/send.svg',
+                            width: 20,
+                            height: 20,
+                          ),
                         ),
                       ),
                     ),
