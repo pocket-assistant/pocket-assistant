@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart';
 import '../agent/agent_harness.dart';
 import '../agent/harness_factory.dart';
 import '../agent/worker_pool.dart';
+import '../approvals/approval_controller.dart';
+import '../approvals/approval_gate.dart';
 import '../memory/memory_store.dart';
 import '../proactive/proactive_runner.dart';
 import '../settings/app_settings.dart';
@@ -30,6 +32,10 @@ class TaskController extends ChangeNotifier {
     this.workers,
     this.strictTaskTools = false,
     this.onPost,
+    this.approvals,
+    this.gate,
+    this.devtools = false,
+    this.devtoolsWrites = false,
   }) : store = store ?? TaskStore(dataDir: settings.dataDir),
        _runner =
            runner ??
@@ -39,9 +45,14 @@ class TaskController extends ChangeNotifier {
              skills: skills,
              workers: workers,
              strictTaskTools: strictTaskTools,
+             approvals: approvals,
+             gate: gate,
+             devtools: devtools,
+             devtoolsWrites: devtoolsWrites,
            ),
        _planner = planner ?? DeviceTaskPlanner(settings) {
     this.store.addListener(notifyListeners);
+    approvals?.addListener(_syncWaiting);
   }
 
   final AppSettings settings;
@@ -50,6 +61,10 @@ class TaskController extends ChangeNotifier {
   final TaskStore store;
   final TaskRunner _runner;
   final TaskPlanner _planner;
+  final ApprovalController? approvals;
+  final ApprovalGate? gate;
+  final bool devtools;
+  final bool devtoolsWrites;
 
   /// The shared read-only pool. Without one, tasks run one at a time.
   final WorkerPool? workers;
@@ -68,6 +83,7 @@ class TaskController extends ChangeNotifier {
   bool _again = false;
   final Set<String> _running = {};
   final Set<String> _reviewing = {};
+  bool _syncingWaiting = false;
   String? _preferred;
 
   File get _commands =>
@@ -216,12 +232,45 @@ class TaskController extends ChangeNotifier {
       return false;
     }
     if (_preferred == task.id) _preferred = null;
-    if (_running.contains(task.id)) unawaited(_runner.cancel(task.id));
+    if (task.status == TaskStatus.running ||
+        task.status == TaskStatus.waiting) {
+      unawaited(_runner.cancel(task.id));
+    }
     task.status = TaskStatus.blocked;
     task.blockReason = 'stopped';
     task.updatedAt = DateTime.now();
     store.upsert(task);
+    // After the blocked write, so the approval listener cannot flip it back.
+    approvals?.cancelForTask(task.id);
     return true;
+  }
+
+  /// Keeps task rows in step with the approval queue: a card parks its task as
+  /// waiting, and the decision or cancellation resumes it while the run lives.
+  void _syncWaiting() {
+    if (_syncingWaiting) return;
+    final queue = approvals;
+    if (queue == null) return;
+    _syncingWaiting = true;
+    try {
+      final now = DateTime.now();
+      for (final task in store.list) {
+        final pending = queue.hasPendingForTask(task.id);
+        if (pending && task.status == TaskStatus.running) {
+          task.status = TaskStatus.waiting;
+          task.updatedAt = now;
+          store.upsert(task);
+        } else if (!pending &&
+            task.status == TaskStatus.waiting &&
+            _running.contains(task.id)) {
+          task.status = TaskStatus.running;
+          task.updatedAt = now;
+          store.upsert(task);
+        }
+      }
+    } finally {
+      _syncingWaiting = false;
+    }
   }
 
   /// Removes every finished task a filter matches and says what it left alone.
@@ -477,6 +526,7 @@ class TaskController extends ChangeNotifier {
           memory: memory,
           skills: skills,
           readOnly: true,
+          gate: gate,
           sessionId: reviewSessionId,
           origin: 'review',
         );
@@ -528,6 +578,10 @@ class TaskController extends ChangeNotifier {
       task.updatedAt = DateTime.now();
       store.upsert(task);
     }
+    // After the blocked writes, so the approval listener cannot flip one back.
+    for (final task in tasks) {
+      approvals?.cancelForTask(task.id);
+    }
   }
 
   /// Oldest first, so the queue drains in the order the user filed it.
@@ -564,6 +618,7 @@ class TaskController extends ChangeNotifier {
 
   @override
   void dispose() {
+    approvals?.removeListener(_syncWaiting);
     unawaited(_runner.cancel());
     store.removeListener(notifyListeners);
     super.dispose();

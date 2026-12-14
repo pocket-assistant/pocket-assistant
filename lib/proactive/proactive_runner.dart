@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import '../agent/agent_harness.dart';
 import '../agent/harness_factory.dart';
 import '../agent/worker_pool.dart';
+import '../approvals/approval_gate.dart';
 import '../memory/memory_store.dart';
 import '../settings/app_settings.dart';
 import '../skills/skill_store.dart';
@@ -26,11 +27,13 @@ class ProactiveRunner {
     this.memory,
     this.skills,
     this.workers,
+    this.gate,
   });
 
   final AppSettings settings;
   final MemoryStore? memory;
   final SkillStore? skills;
+  final ApprovalGate? gate;
 
   /// The app's read-only pool. Null cold-starts one Pi for the run.
   final WorkerPool? workers;
@@ -53,6 +56,8 @@ class ProactiveRunner {
         skills: skills,
         sessionId: proactiveSessionId,
         readOnly: true,
+        allowTasks: true,
+        gate: gate,
         origin: 'proactive',
       );
     } catch (_) {

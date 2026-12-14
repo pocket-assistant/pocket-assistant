@@ -7,6 +7,8 @@ import '../agent/agent_harness.dart';
 import '../agent/harness_factory.dart';
 import '../agent/pi_worker.dart';
 import '../agent/worker_pool.dart';
+import '../approvals/approval_controller.dart';
+import '../approvals/approval_gate.dart';
 import '../memory/memory_store.dart';
 import '../settings/app_settings.dart';
 import '../skills/skill_store.dart';
@@ -35,11 +37,25 @@ class TaskRunner {
     this.harnessOverride,
     this.workers,
     this.strictTaskTools = false,
+    this.approvals,
+    this.gate,
+    this.devtools = false,
+    this.devtoolsWrites = false,
+    this.turnTimeout = const Duration(minutes: 10),
   });
 
   final AppSettings settings;
   final MemoryStore? memory;
   final SkillStore? skills;
+
+  /// Pending approval cards, so a turn pauses its timeout while one is open.
+  final ApprovalController? approvals;
+  final ApprovalGate? gate;
+  final bool devtools;
+  final bool devtoolsWrites;
+
+  /// How long a turn may run without a pending approval before it is aborted.
+  final Duration turnTimeout;
 
   /// The app's read-only pool; null cold-starts every run.
   final WorkerPool? workers;
@@ -88,23 +104,24 @@ class TaskRunner {
       if (override != null) {
         harness = override();
         _active[task.id] = harness;
-        await harness
-            .send(buildTaskPrompt(task))
-            .forEach((event) {})
-            .timeout(const Duration(minutes: 10));
+        await _awaitTurn(harness.send(buildTaskPrompt(task)), task.id);
       } else if (lease != null) {
         final worker = lease.worker;
         _warm[task.id] = worker;
-        await worker
-            .run(buildTaskPrompt(task), origin: 'task:${task.id}')
-            .forEach((event) {})
-            .timeout(const Duration(minutes: 10));
+        await _awaitTurn(
+          worker.run(buildTaskPrompt(task), origin: 'task:${task.id}'),
+          task.id,
+        );
       } else {
         final choice = await buildHarness(
           settings,
           memory: memory,
           skills: skills,
           readOnly: true,
+          allowWrites: true,
+          gate: gate,
+          devtools: devtools,
+          devtoolsWrites: devtoolsWrites,
           sessionId: 'task-${task.id}',
           onlyTools: task.tools,
           extraTools: const ['complete_task', 'block_task'],
@@ -118,10 +135,7 @@ class TaskRunner {
         }
         harness = choice.harness;
         _active[task.id] = harness;
-        await harness
-            .send(buildTaskPrompt(task))
-            .forEach((event) {})
-            .timeout(const Duration(minutes: 10));
+        await _awaitTurn(harness.send(buildTaskPrompt(task)), task.id);
       }
       return TaskStatus.running;
     } on TimeoutException {
@@ -142,7 +156,51 @@ class TaskRunner {
       } catch (e) {
         debugPrint('tasks: could not clear the current task: $e');
       }
+      approvals?.cancelForTask(task.id);
     }
+  }
+
+  /// Waits for a turn to end, timing out after [turnTimeout] unless its task is
+  /// parked on an approval: an approval has no deadline, so re-arm the timer.
+  Future<void> _awaitTurn(Stream<AgentEvent> stream, String taskId) {
+    final completer = Completer<void>();
+    StreamSubscription<AgentEvent>? subscription;
+    Timer? timer;
+
+    void settle({Object? error, StackTrace? stackTrace}) {
+      timer?.cancel();
+      timer = null;
+      if (completer.isCompleted) return;
+      if (error == null) {
+        completer.complete();
+      } else {
+        completer.completeError(error, stackTrace);
+      }
+    }
+
+    void arm() {
+      timer?.cancel();
+      timer = Timer(turnTimeout, () {
+        if (approvals?.hasPendingForTask(taskId) == true) {
+          arm();
+          return;
+        }
+        settle(error: TimeoutException('task turn timed out'));
+        unawaited(subscription?.cancel());
+      });
+    }
+
+    arm();
+    subscription = stream.listen(
+      (_) {},
+      onError: (Object error, StackTrace stackTrace) {
+        settle(error: error, stackTrace: stackTrace);
+        unawaited(subscription?.cancel());
+      },
+      onDone: () => settle(),
+      cancelOnError: true,
+    );
+    return completer.future;
   }
 
   bool _runsWarm(Task task) =>
@@ -152,8 +210,8 @@ class TaskRunner {
   /// ignore that; a cold start is the only way to honour it.
   bool _narrower(Task task) {
     if (task.tools.isEmpty) return false;
-    final kept = task.tools.where(readOnlyToolNames.contains).toSet();
-    return kept.length < readOnlyToolNames.length;
+    final kept = task.tools.where(taskToolNames.contains).toSet();
+    return kept.length < taskToolNames.length;
   }
 
   /// The user started a turn or the app is leaving; the subagent stops rather

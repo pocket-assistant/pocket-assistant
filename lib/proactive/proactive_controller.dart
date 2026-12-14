@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../a2ui/home_controller.dart';
 import '../agent/worker_pool.dart';
+import '../approvals/approval_gate.dart';
 import '../memory/memory_store.dart';
 import '../settings/app_settings.dart';
 import '../skills/skill_store.dart';
@@ -24,18 +25,21 @@ class ProactiveController extends ChangeNotifier {
     this.skills,
     this.workers,
     this.onPost,
+    this.gate,
     ProactiveStore? store,
     WeatherClient? weather,
     ProactiveRunner? runner,
-  })  : store = store ?? ProactiveStore(dataDir: settings.dataDir),
-        _weatherClient = weather ?? WeatherClient(),
-        _runner = runner ??
-            ProactiveRunner(
-              settings: settings,
-              memory: memory,
-              skills: skills,
-              workers: workers,
-            );
+  }) : store = store ?? ProactiveStore(dataDir: settings.dataDir),
+       _weatherClient = weather ?? WeatherClient(),
+       _runner =
+           runner ??
+           ProactiveRunner(
+             settings: settings,
+             memory: memory,
+             skills: skills,
+             workers: workers,
+             gate: gate,
+           );
 
   final AppSettings settings;
   final HomeController home;
@@ -47,6 +51,9 @@ class ProactiveController extends ChangeNotifier {
 
   /// A message the run chose to post to Chat. Nothing is posted automatically.
   final void Function(String text)? onPost;
+
+  /// The shared approval gate, so proactive calls still obey the policy.
+  final ApprovalGate? gate;
 
   final ProactiveStore store;
   final WeatherClient _weatherClient;
