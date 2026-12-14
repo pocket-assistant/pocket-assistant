@@ -157,9 +157,7 @@ class _TasksScreenState extends State<TasksScreen> {
               builder: (context, _) {
                 final tasks = widget.controller.store.list;
                 final open = tasks
-                    .where((task) =>
-                        task.status == TaskStatus.todo ||
-                        task.status == TaskStatus.running)
+                    .where((task) => !task.status.isFinished)
                     .length;
                 final finished = tasks.length - open;
                 return Column(
@@ -188,6 +186,7 @@ class _TasksScreenState extends State<TasksScreen> {
                               }),
                               onTap: _open,
                               onStart: (task) => unawaited(widget.controller.start(task.id)),
+                              onStop: (task) => unawaited(widget.controller.cancelTask(task.id)),
                             ),
                     ),
                   ],
@@ -458,6 +457,7 @@ class _TaskList extends StatelessWidget {
     required this.onToggle,
     required this.onTap,
     required this.onStart,
+    required this.onStop,
   });
 
   final List<Task> tasks;
@@ -465,12 +465,14 @@ class _TaskList extends StatelessWidget {
   final ValueChanged<String> onToggle;
   final ValueChanged<Task> onTap;
   final ValueChanged<Task> onStart;
+  final ValueChanged<Task> onStop;
 
   @override
   Widget build(BuildContext context) {
     final sections = <(String, List<Task>)>[
       ('To do', _withStatus(tasks, TaskStatus.todo)),
       ('Running', _withStatus(tasks, TaskStatus.running)),
+      ('Waiting', _withStatus(tasks, TaskStatus.waiting)),
       (
         'Finished',
         tasks
@@ -499,6 +501,7 @@ class _TaskList extends StatelessWidget {
                     task: task,
                     onTap: () => onTap(task),
                     onStart: () => onStart(task),
+                    onStop: () => onStop(task),
                   ),
                 ),
             const SizedBox(height: 12),
@@ -545,16 +548,23 @@ class _SectionHeader extends StatelessWidget {
 }
 
 class _TaskCard extends StatelessWidget {
-  const _TaskCard({required this.task, required this.onTap, required this.onStart});
+  const _TaskCard({
+    required this.task,
+    required this.onTap,
+    required this.onStart,
+    required this.onStop,
+  });
 
   final Task task;
   final VoidCallback onTap;
   final VoidCallback onStart;
+  final VoidCallback onStop;
 
   @override
   Widget build(BuildContext context) {
     final reason = task.blockReason?.trim() ?? '';
     final blocked = task.status == TaskStatus.blocked && reason.isNotEmpty;
+    final waiting = task.status == TaskStatus.waiting;
     return Material(
       color: Pd.surface,
       clipBehavior: Clip.antiAlias,
@@ -586,13 +596,15 @@ class _TaskCard extends StatelessWidget {
                     Text(
                       blocked
                           ? 'Needs input · ${_tools(task)} · ${_age(task.updatedAt)}'
+                          : waiting
+                          ? 'Waiting for approval · ${_tools(task)} · ${_age(task.updatedAt)}'
                           : '${task.status.label} · ${_tools(task)} · ${_age(task.updatedAt)}',
                       style: TextStyle(
                         fontSize: 11.5,
-                        color: blocked ? Pd.stuckAmber : Pd.muted,
+                        color: blocked || waiting ? Pd.stuckAmber : Pd.muted,
                       ),
                     ),
-                    if (blocked) ...[
+                    if (blocked || (waiting && reason.isNotEmpty)) ...[
                       const SizedBox(height: 2),
                       Text(
                         reason,
@@ -605,7 +617,7 @@ class _TaskCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              _Trailing(task: task, onStart: onStart),
+              _Trailing(task: task, onStart: onStart, onStop: onStop),
             ],
           ),
         ),
@@ -627,6 +639,7 @@ class _StatusBadge extends StatelessWidget {
     final (background, foreground) = switch (status) {
       TaskStatus.todo => (Pd.accentSoft, Pd.accentInk),
       TaskStatus.running => (Pd.liveSoft, Pd.liveGreen),
+      TaskStatus.waiting => (Pd.sand, Pd.stuckAmber),
       TaskStatus.done => (Pd.liveSoft, Pd.liveGreen),
       TaskStatus.blocked => (Pd.sand, Pd.stuckAmber),
       TaskStatus.failed => (Pd.sand, Pd.muted),
@@ -643,6 +656,7 @@ class _StatusBadge extends StatelessWidget {
             height: 8,
             decoration: BoxDecoration(color: foreground, shape: BoxShape.circle),
           ),
+          TaskStatus.waiting => Icon(Icons.hourglass_empty, size: 17, color: foreground),
           TaskStatus.done => Icon(Icons.check, size: 17, color: foreground),
           TaskStatus.blocked => Icon(Icons.error_outline, size: 17, color: foreground),
           TaskStatus.failed => Icon(Icons.priority_high, size: 17, color: foreground),
@@ -653,10 +667,15 @@ class _StatusBadge extends StatelessWidget {
 }
 
 class _Trailing extends StatelessWidget {
-  const _Trailing({required this.task, required this.onStart});
+  const _Trailing({
+    required this.task,
+    required this.onStart,
+    required this.onStop,
+  });
 
   final Task task;
   final VoidCallback onStart;
+  final VoidCallback onStop;
 
   @override
   Widget build(BuildContext context) {
@@ -691,6 +710,22 @@ class _Trailing extends StatelessWidget {
               style: const TextStyle(fontSize: 11.5, color: Pd.liveGreen),
             ),
           ],
+        ),
+      );
+    }
+    if (task.status == TaskStatus.waiting) {
+      return TextButton(
+        key: Key('task-stop-${task.id}'),
+        onPressed: onStop,
+        style: TextButton.styleFrom(
+          minimumSize: const Size(0, 30),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+        ),
+        child: const Text(
+          'Stop',
+          style: TextStyle(color: Pd.stuckAmber),
         ),
       );
     }

@@ -13,8 +13,9 @@ import 'task.dart';
 /// - the newest [maxFinished] finished tasks (done, blocked, failed) are kept;
 ///   older ones fall off the end;
 /// - every result keeps its tail in [maxResult] characters;
-/// - a todo or running task is never dropped for age. Open tasks are the
-///   user's own list, and it is bounded by how many there are, not by history.
+/// - an open task (todo, running or waiting) is never dropped for age. Open
+///   tasks are the user's own list, and it is bounded by how many there are,
+///   not by history.
 class TaskStore extends ChangeNotifier {
   TaskStore({required Directory dataDir}) : _directory = dataDir;
 

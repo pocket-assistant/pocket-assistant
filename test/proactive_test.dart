@@ -34,6 +34,9 @@ void main() {
     expect(find.text('No run yet'), findsNothing);
     expect(find.text('Last activity'), findsOneWidget);
     expect(find.textContaining('2:34 PM · dismissed'), findsOneWidget);
+    // The calendar status probe times out after 5 s on a test binding.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
   });
 
   test('a proactive run has a session of its own', () {
@@ -133,6 +136,12 @@ void main() {
     expect(prompt, contains('Austin'));
     expect(prompt, contains('partly cloudy'));
     expect(prompt, contains('NOTHING'));
+    expect(prompt, contains('read-only'));
+    expect(prompt, contains('create_task'));
+    expect(prompt, contains('never do it yourself'));
+    expect(prompt, contains('approval'));
+    expect(prompt, contains('separate session from Chat'));
+    expect(prompt, isNot(contains('same session as Chat')));
   });
 
   test('calendar parsing prefers epoch millis and keeps local time', () {

@@ -262,16 +262,18 @@ void main() {
     store.upsert(task('blocked', status: TaskStatus.blocked));
     store.upsert(task('todo', status: TaskStatus.todo));
     store.upsert(task('running', status: TaskStatus.running));
+    store.upsert(task('waiting', status: TaskStatus.waiting));
     controller = withPlanner(_FakePlanner());
 
     final result = controller.clearTasks();
 
     expect(result.removed, 2);
-    expect(result.skipped, 2);
+    expect(result.skipped, 3);
     expect(store.byId('done'), isNull);
     expect(store.byId('blocked'), isNull);
     expect(store.byId('todo'), isNotNull);
     expect(store.byId('running'), isNotNull);
+    expect(store.byId('waiting'), isNotNull);
   });
 
   test('clearTasks honours status and olderThanDays', () {
@@ -291,15 +293,77 @@ void main() {
     expect(store.byId('new'), isNotNull);
   });
 
-  test('deleteTask refuses a running task and removes a finished one', () {
+  test('deleteTask refuses running and waiting tasks, removes a finished one', () {
     store.upsert(task('running', status: TaskStatus.running));
+    store.upsert(task('waiting', status: TaskStatus.waiting));
     store.upsert(task('done', status: TaskStatus.done));
     controller = withPlanner(_FakePlanner());
 
     expect(controller.deleteTask('running'), isFalse);
     expect(store.byId('running'), isNotNull);
+    expect(controller.deleteTask('waiting'), isFalse);
+    expect(store.byId('waiting'), isNotNull);
     expect(controller.deleteTask('done'), isTrue);
     expect(store.byId('done'), isNull);
+  });
+
+  test('the delete command refuses running and waiting tasks', () async {
+    store.upsert(task('running', status: TaskStatus.running));
+    store.upsert(task('waiting', status: TaskStatus.waiting));
+    store.upsert(task('done', status: TaskStatus.done));
+    commands.parent.createSync(recursive: true);
+    commands.writeAsStringSync([
+      jsonEncode({'op': 'delete', 'id': 'running'}),
+      jsonEncode({'op': 'delete', 'id': 'waiting'}),
+      jsonEncode({'op': 'delete', 'id': 'done'}),
+    ].join('\n'));
+    controller = withPlanner(_FakePlanner());
+
+    expect(await controller.drain(), isTrue);
+    expect(store.byId('running'), isNotNull);
+    expect(store.byId('waiting'), isNotNull);
+    expect(store.byId('done'), isNull);
+  });
+
+  test('a persisted waiting task fails as approval lost on load', () async {
+    store.upsert(
+      task(
+        't-wait',
+        status: TaskStatus.waiting,
+        at: DateTime(2020, 1, 1),
+      ),
+    );
+    controller = withPlanner(_FakePlanner());
+
+    await controller.load();
+
+    final failed = store.byId('t-wait')!;
+    expect(failed.status, TaskStatus.failed);
+    expect(failed.blockReason, 'approval lost');
+    expect(failed.updatedAt.isAfter(DateTime(2020, 1, 1)), isTrue);
+
+    final reloaded = TaskStore(dataDir: data);
+    await reloaded.load();
+    expect(reloaded.byId('t-wait')!.status, TaskStatus.failed);
+    expect(reloaded.byId('t-wait')!.blockReason, 'approval lost');
+  });
+
+  test('a waiting task can be stopped, but never runs or is reviewed', () async {
+    store.upsert(
+      task('t-wait', status: TaskStatus.waiting, reviewed: false),
+    );
+    final planner = _FakePlanner();
+    controller = withPlanner(planner);
+
+    await controller.pump();
+    await controller.start('t-wait');
+
+    expect(store.byId('t-wait')!.status, TaskStatus.waiting);
+    expect(store.byId('t-wait')!.reviewed, isFalse);
+
+    expect(await controller.cancelTask('t-wait'), isTrue);
+    expect(store.byId('t-wait')!.status, TaskStatus.blocked);
+    expect(store.byId('t-wait')!.blockReason, 'stopped');
   });
 
   test('cancelling one task leaves the other running', () async {

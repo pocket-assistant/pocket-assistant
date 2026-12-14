@@ -54,12 +54,15 @@ void main() {
   DeviceTaskPlanner planner(_FakeClient client) =>
       DeviceTaskPlanner(settings, client: client, apiKey: 'key');
 
-  test('the catalog mirrors the read-only names', () {
+  test('the catalog mirrors the task tool names, read-only plus writers', () {
     expect(taskToolCatalog.keys, [
       'read',
       'grep',
       'find',
       'ls',
+      'bash',
+      'edit',
+      'write',
       'codemode',
       'render_home',
       'read_day',
@@ -84,15 +87,20 @@ void main() {
     final plan = await planner(client).plan(task(), reviewTools: true);
 
     expect(plan.title, 'Fix the Build');
-    expect(plan.tools, ['read', 'post_to_chat']);
+    expect(plan.tools, ['read', 'bash', 'post_to_chat']);
     expect(client.calls, hasLength(2));
     expect(client.models, ['fast-model', 'review-model']);
     final naming = client.calls.first;
     expect(naming, contains('2 to 6 words'));
     expect(naming, contains('Make the build pass again'));
     final review = client.calls.last;
+    expect(review, contains('Choose the tools this task needs'));
     expect(review, contains('Available tools:'));
     expect(review, contains('- read:'));
+    expect(review, contains('- bash:'));
+    expect(review, contains('- edit:'));
+    expect(review, contains('- write:'));
+    expect(review, contains('may require the user\'s approval'));
     expect(review, contains('{"tools"'));
   });
 
@@ -110,7 +118,7 @@ void main() {
   test('an empty review model falls back to the Chat model', () async {
     settings.reviewModel = '';
     final client = _FakeClient((prompt) async {
-      return prompt.contains('JSON') ? '{"tools":["bash"]}' : 'A Title';
+      return prompt.contains('JSON') ? '{"tools":["complete_task"]}' : 'A Title';
     });
 
     final plan = await planner(client).plan(task(), reviewTools: true);
@@ -188,11 +196,11 @@ void main() {
   test('tools keep only catalog names, deduplicated', () {
     expect(
       parseTaskTools(
-        '{"tools":["read","read","bash","post_to_chat"]}',
+        '{"tools":["read","read","bash","post_to_chat","complete_task"]}',
         notifyOnDone: true,
       ),
-      ['read', 'post_to_chat'],
+      ['read', 'bash', 'post_to_chat'],
     );
-    expect(parseTaskTools('{"tools":["bash"]}', notifyOnDone: true), isNull);
+    expect(parseTaskTools('{"tools":["complete_task"]}', notifyOnDone: true), isNull);
   });
 }

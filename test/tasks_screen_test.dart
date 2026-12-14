@@ -148,6 +148,33 @@ void main() {
     expect(find.widgetWithText(FilledButton, 'Start'), findsOneWidget);
   });
 
+  testWidgets('waiting tasks count as open and show the waiting hint', (
+    tester,
+  ) async {
+    store.upsert(task('t-1', 'Send the invoice', TaskStatus.waiting));
+
+    await pumpScreen(tester);
+
+    expect(find.text('1 open · 0 finished'), findsOneWidget);
+    expect(find.text('Waiting · 1'), findsOneWidget);
+    expect(find.textContaining('Waiting for approval'), findsOneWidget);
+    expect(find.byIcon(Icons.hourglass_empty), findsOneWidget);
+  });
+
+  testWidgets('Stop on a waiting task blocks it as stopped', (tester) async {
+    store.upsert(task('t-1', 'Send the invoice', TaskStatus.waiting));
+
+    await pumpScreen(tester);
+    await tester.tap(find.byKey(const Key('task-stop-t-1')));
+    await tester.pumpAndSettle();
+
+    expect(store.byId('t-1')!.status, TaskStatus.blocked);
+    expect(store.byId('t-1')!.blockReason, 'stopped');
+    expect(find.text('Waiting for approval'), findsNothing);
+    expect(find.text('Waiting · 1'), findsNothing);
+    expect(find.text('Finished · 1'), findsOneWidget);
+  });
+
   testWidgets('Start runs the todo without opening the sheet', (tester) async {
     store.upsert(task('t-1', 'Audit the repo', TaskStatus.todo));
 

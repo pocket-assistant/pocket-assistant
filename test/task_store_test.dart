@@ -60,12 +60,14 @@ void main() {
     // Open work is the user's own list, not history: retention leaves it.
     store.upsert(task('todo', status: TaskStatus.todo, at: DateTime(2025, 1, 1)));
     store.upsert(task('run', status: TaskStatus.running, at: DateTime(2025, 1, 2)));
+    store.upsert(task('wait', status: TaskStatus.waiting, at: DateTime(2025, 1, 3)));
 
     expect(store.list.where((entry) => entry.status.isFinished), hasLength(TaskStore.maxFinished));
     expect(store.byId('t-9'), isNull);
     expect(store.byId('t-10'), isNotNull);
     expect(store.byId('todo'), isNotNull);
     expect(store.byId('run'), isNotNull);
+    expect(store.byId('wait'), isNotNull);
 
     final reloaded = TaskStore(dataDir: data);
     await reloaded.load();
@@ -74,6 +76,20 @@ void main() {
       hasLength(TaskStore.maxFinished),
     );
     expect(reloaded.byId('todo'), isNotNull);
+    expect(reloaded.byId('wait')!.status, TaskStatus.waiting);
+  });
+
+  test('a waiting task round-trips as open', () async {
+    final store = TaskStore(dataDir: data);
+    await store.load();
+    store.upsert(task('wait', status: TaskStatus.waiting, at: DateTime(2026, 12, 1)));
+
+    final reloaded = TaskStore(dataDir: data);
+    await reloaded.load();
+
+    final restored = reloaded.byId('wait')!;
+    expect(restored.status, TaskStatus.waiting);
+    expect(restored.status.isFinished, isFalse);
   });
 
   test('keeps the tail of a long result inside the cap', () async {

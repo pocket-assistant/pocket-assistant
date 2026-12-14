@@ -75,6 +75,16 @@ class TaskController extends ChangeNotifier {
 
   Future<void> load() async {
     await store.load();
+    // An approval only lives in this process: a task still waiting after an
+    // app restart can never resume, so it fails instead of hanging open.
+    final now = DateTime.now();
+    for (final task in store.list) {
+      if (task.status != TaskStatus.waiting) continue;
+      task.status = TaskStatus.failed;
+      task.blockReason = 'approval lost';
+      task.updatedAt = now;
+      store.upsert(task);
+    }
     notifyListeners();
   }
 
@@ -159,7 +169,10 @@ class TaskController extends ChangeNotifier {
     } else if (op == 'cancel') {
       return _stop(task);
     } else if (op == 'delete') {
-      if (task.status == TaskStatus.running) return false;
+      if (task.status == TaskStatus.running ||
+          task.status == TaskStatus.waiting) {
+        return false;
+      }
       store.removeAll([id]);
       return true;
     } else if (op == 'retask') {
@@ -197,7 +210,9 @@ class TaskController extends ChangeNotifier {
   /// Stops one open task where it stands. A running turn is aborted in the
   /// background; the drain is synchronous and the store write is what matters.
   bool _stop(Task task) {
-    if (task.status != TaskStatus.todo && task.status != TaskStatus.running) {
+    if (task.status != TaskStatus.todo &&
+        task.status != TaskStatus.running &&
+        task.status != TaskStatus.waiting) {
       return false;
     }
     if (_preferred == task.id) _preferred = null;
@@ -210,9 +225,9 @@ class TaskController extends ChangeNotifier {
   }
 
   /// Removes every finished task a filter matches and says what it left alone.
-  /// Todo and running tasks are never removed: they are counted in [skipped].
-  /// The Tasks screen calls this with no filter; the agent's clear_tasks names
-  /// the ids it read, and the drain applies the same rule.
+  /// Open tasks (todo, running, waiting) are never removed: they are counted
+  /// in [skipped]. The Tasks screen calls this with no filter; the agent's
+  /// clear_tasks names the ids it read, and the drain applies the same rule.
   ({int removed, int skipped}) clearTasks({
     TaskStatus? status,
     int olderThanDays = 0,
@@ -235,11 +250,15 @@ class TaskController extends ChangeNotifier {
     return (removed: ids.length, skipped: skipped);
   }
 
-  /// Removes one task. A running task is refused; cancel it first so a subagent
-  /// is not left working on a task nobody can see.
+  /// Removes one task. A running or waiting task is refused; stop it first so
+  /// a subagent is not left working on a task nobody can see.
   bool deleteTask(String id) {
     final task = store.byId(id);
-    if (task == null || task.status == TaskStatus.running) return false;
+    if (task == null ||
+        task.status == TaskStatus.running ||
+        task.status == TaskStatus.waiting) {
+      return false;
+    }
     store.removeAll([id]);
     return true;
   }
@@ -513,6 +532,8 @@ class TaskController extends ChangeNotifier {
 
   /// Oldest first, so the queue drains in the order the user filed it.
   List<Task> _runnable() {
+    // A waiting task is parked on the approval card; only todo or running work
+    // can enter the runner.
     final tasks =
         store.list
             .where(
@@ -535,8 +556,8 @@ class TaskController extends ChangeNotifier {
       // A user task is not reviewed automatically; "Ask Chief to review" in
       // the sheet is the manual path.
       if (!task.notifyOnDone) return false;
-      return task.status != TaskStatus.todo &&
-          task.status != TaskStatus.running;
+      // Only finished work is reviewed; todo, running and waiting are open.
+      return task.status.isFinished;
     }).toList()..sort((a, b) => a.createdAt.compareTo(b.createdAt));
     return tasks;
   }
