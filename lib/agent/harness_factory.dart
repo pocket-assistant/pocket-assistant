@@ -151,6 +151,7 @@ List<String> buildPiArgs(
           'cancel_task',
           'retask',
           'report_bug',
+          'resolve_improvement',
         ];
   // Perf timings only exist while Developer Tools is on, so the report tool is
   // not in the allowlist of a normal run.

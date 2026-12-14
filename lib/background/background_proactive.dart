@@ -9,6 +9,7 @@ import '../memory/memory_store.dart';
 import '../proactive/proactive_controller.dart';
 import '../skills/skill_store.dart';
 import '../settings/app_settings.dart';
+import 'background_improvement.dart';
 
 /// The WorkManager worker asks for one proactive turn; this builds the pieces
 /// the Shell would build and runs the same controller. When the app is closed
@@ -21,8 +22,14 @@ class BackgroundProactive {
 
   static void register() {
     _channel.setMethodCallHandler((call) async {
-      if (call.method != 'runProactive') return false;
-      return runTick();
+      switch (call.method) {
+        case 'runProactive':
+          return runTick();
+        case 'runImprovement':
+          return BackgroundImprovement.runTick();
+        default:
+          return false;
+      }
     });
   }
 

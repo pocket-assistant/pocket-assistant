@@ -33,7 +33,9 @@ void main() {
     // The operating rules ride along with every write, memory or not.
     expect(agents.readAsStringSync(), contains('Operating rules'));
     expect(agents.readAsStringSync(), contains('[proactive]'));
+    expect(agents.readAsStringSync(), contains('[improvement]'));
     expect(agents.readAsStringSync(), contains('approval card'));
+    expect(agents.readAsStringSync(), contains('resolve_improvement'));
 
     final skillsDir = Directory('${data.path}/rootfs/root/.pi/agent/skills/pocket');
     expect(File('${skillsDir.path}/morning-brief/SKILL.md').existsSync(), isTrue);
@@ -72,6 +74,15 @@ void main() {
     expect(tasks.existsSync(), isTrue);
     expect(tasks.readAsStringSync(), contains('create_task'));
     expect(tasks.readAsStringSync(), contains('complete_task'));
+
+    final improvement = File(
+      '${data.path}/rootfs/root/.pi/agent/extensions/pocket-improvement.ts',
+    );
+    expect(improvement.existsSync(), isTrue);
+    expect(improvement.readAsStringSync(), contains('propose_improvement'));
+    expect(improvement.readAsStringSync(), contains('resolve_improvement'));
+    expect(improvement.readAsStringSync(), contains('improvement-inbox.jsonl'));
+    expect(improvement.readAsStringSync(), contains('improvement-commands.jsonl'));
 
     // Perf is Developer Tools only, so a normal build has neither file.
     final perf = File('${data.path}/rootfs/root/.pi/agent/extensions/pocket-perf.ts');

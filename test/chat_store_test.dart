@@ -66,6 +66,7 @@ void main() {
       ChatMessage(role: Role.chief, text: 'Leaving in 20.', source: MessageSource.proactive),
       ChatMessage(role: Role.chief, text: 'done', source: MessageSource.task),
       ChatMessage(role: Role.chief, text: 'checked', source: MessageSource.review),
+      ChatMessage(role: Role.chief, text: 'try this', source: MessageSource.improvement),
       ChatMessage(role: Role.you, text: 'hello'),
       ChatMessage(role: Role.chief, text: 'hi'),
     ]);
@@ -76,6 +77,7 @@ void main() {
       MessageSource.proactive,
       MessageSource.task,
       MessageSource.review,
+      MessageSource.improvement,
       MessageSource.you,
       MessageSource.chief,
     ]);

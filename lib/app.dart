@@ -13,7 +13,9 @@ import 'agent/harness_factory.dart';
 import 'agent/pi_worker.dart';
 import 'agent/worker_pool.dart';
 import 'a2ui/home_preview.dart';
+import 'background/background_improvement.dart';
 import 'background/background_proactive.dart';
+import 'improvement/improvement_controller.dart';
 import 'memory/memory_store.dart';
 import 'perf/perf_log.dart';
 import 'proactive/proactive_controller.dart';
@@ -336,6 +338,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   late final HomePreviewRequest _previewRequest;
   late final ProactiveController _proactive;
   late final TaskController _tasks;
+  late final ImprovementController _improvement;
   late final WorkerPool _workers;
   Timer? _timer;
   Timer? _homeTicker;
@@ -384,6 +387,22 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       ),
     );
     unawaited(_tasks.load().then((_) => _tasks.pump()));
+    _improvement = ImprovementController(
+      settings: widget.settings,
+      memory: widget.memory,
+      skills: widget.skills,
+      tasks: _tasks.store,
+      chatDigest: () => _chatKey.currentState?.improvementDigest() ?? '',
+      onPost: (text) => _chatKey.currentState?.post(
+        text,
+        source: MessageSource.improvement,
+      ),
+    );
+    unawaited(
+      _improvement.load().then((_) {
+        if (mounted) _onResumeImprovement();
+      }),
+    );
     // The in-app tick is the fallback: WorkManager wakes a closed app, and the
     // store's interval and off hours decide whether either one runs.
     _timer = Timer.periodic(
@@ -403,12 +422,28 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     });
   }
 
+  Future<void> _afterTurnImprovement() async {
+    await _improvement.drainCommands();
+    await _improvement.maybeRun(trigger: 'chat');
+  }
+
+  /// Chat and any pending notice need a built tree before they can run.
+  void _onResumeImprovement() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(_improvement.maybeRun(trigger: 'scheduled'));
+      unawaited(_improvement.drainCommands());
+      unawaited(_improvement.announcePending());
+    });
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
     unawaited(_home.load());
     unawaited(_proactive.maybeRun());
     unawaited(_tasks.pump());
+    _onResumeImprovement();
   }
 
   /// After the board paints, leave the agent a PNG of exactly what the user
@@ -463,6 +498,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     _home.removeListener(_captureHome);
     _home.dispose();
     _proactive.dispose();
+    _improvement.dispose();
     _tasks.dispose();
     unawaited(_workers.dispose());
     super.dispose();
@@ -576,14 +612,19 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                             settings: widget.settings,
                             onBeforeSend: () async {
                               await _proactive.cancel();
+                              await _improvement.cancel();
                               await BackgroundProactive.cancel();
+                              await BackgroundImprovement.cancel();
                             },
                             connectors: widget.connectors,
                             memory: widget.memory,
                             skills: widget.skills,
                             devtools: widget.devtools,
                             dayStore: _proactive.store,
-                            onTurnEnded: () => unawaited(_tasks.pump()),
+                            onTurnEnded: () {
+                              unawaited(_tasks.pump());
+                              unawaited(_afterTurnImprovement());
+                            },
                           ),
                           TasksScreen(
                             controller: _tasks,

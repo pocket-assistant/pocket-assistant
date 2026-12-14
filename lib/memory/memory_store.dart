@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 
 enum MemoryKind { about, project }
 
-enum MemorySource { chat, settings, tasks }
+enum MemorySource { chat, settings, tasks, improvement }
 
 MemoryKind _kindOf(Object? name) => MemoryKind.values
     .firstWhere((kind) => kind.name == name, orElse: () => MemoryKind.about);

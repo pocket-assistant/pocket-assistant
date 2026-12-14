@@ -106,6 +106,31 @@ void main() {
     expect(tools, isNot(contains('render_home')));
   });
 
+  test('improvement tools follow the profile allowlist', () {
+    final settings = AppSettings(dataDir: Directory.systemTemp)
+      ..providerId = 'opencode-go'
+      ..model = 'deepseek-v4.1-flash';
+
+    List<String> toolsOf(List<String> args) =>
+        args[args.indexOf('--tools') + 1].split(',');
+
+    expect(toolsOf(buildPiArgs(settings)), contains('resolve_improvement'));
+    expect(
+      toolsOf(buildPiArgs(settings, readOnly: true)),
+      isNot(contains('resolve_improvement')),
+    );
+    expect(
+      toolsOf(buildPiArgs(settings, readOnly: true)),
+      isNot(contains('propose_improvement')),
+    );
+    final improvement = buildPiArgs(
+      settings,
+      readOnly: true,
+      extraTools: const ['propose_improvement'],
+    );
+    expect(toolsOf(improvement), contains('propose_improvement'));
+  });
+
   test('remember is only in the allowlist when memory is on', () {
     final settings = AppSettings(dataDir: Directory.systemTemp)
       ..providerId = 'opencode-go'

@@ -9,7 +9,7 @@ enum Role { you, chief }
 
 /// Who put a message in the transcript. The role decides the bubble; the
 /// source decides what the agent is told when the app posts on its own.
-enum MessageSource { you, chief, proactive, task, review }
+enum MessageSource { you, chief, proactive, task, review, improvement }
 
 class ChatMessage {
   ChatMessage({
@@ -220,6 +220,27 @@ class Conversation extends ChangeNotifier {
     ];
     return 'The app posted this outside your turn; it is context, not a '
         'request from the user:\n${lines.join('\n')}\n\n$body';
+  }
+
+  /// A compact recent transcript for the improvement profile. Its own
+  /// notices are left out so it does not feed on its own output.
+  String improvementDigest() {
+    const maxMessages = 12;
+    const maxEach = 400;
+    const maxTotal = 4000;
+    final lines = <String>[];
+    var total = 0;
+    for (final message in _messages.reversed) {
+      if (lines.length >= maxMessages) break;
+      if (message.source == MessageSource.improvement) continue;
+      final tag = message.role == Role.you ? 'you' : message.source.name;
+      final line = '[$tag] ${_clip(message.text, maxEach)}';
+      final cost = line.length + (lines.isEmpty ? 0 : 1);
+      if (total + cost > maxTotal) break;
+      lines.add(line);
+      total += cost;
+    }
+    return lines.reversed.join('\n');
   }
 
   /// One line, so the handoff cannot turn into a second conversation.

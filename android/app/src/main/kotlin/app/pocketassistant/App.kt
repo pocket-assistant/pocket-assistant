@@ -22,6 +22,7 @@ class App : Application() {
         )
         // Persisted by WorkManager; the run itself decides whether it is due.
         ProactiveScheduler.ensure(this)
+        ImprovementScheduler.ensure(this)
     }
 
     companion object {

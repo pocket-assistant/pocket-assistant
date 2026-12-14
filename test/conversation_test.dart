@@ -141,6 +141,57 @@ void main() {
     expect(harness.prompts.last, 'and now?');
   });
 
+  test('an improvement post rides into the next prompt as [improvement]', () async {
+    final harness = _RecordingHarness();
+    final conversation = Conversation(harness);
+    addTearDown(conversation.dispose);
+
+    conversation.post('Try the smaller fix.', source: MessageSource.improvement);
+
+    await conversation.send('show me');
+    expect(
+      harness.prompts.single,
+      contains('[improvement] Try the smaller fix.'),
+    );
+  });
+
+  test('the improvement digest keeps recent tags and skips its own notices', () {
+    final conversation = Conversation(_RecordingHarness());
+    addTearDown(conversation.dispose);
+
+    conversation.post('mine', source: MessageSource.improvement);
+    conversation.post('proactive note', source: MessageSource.proactive);
+    conversation.post('task note', source: MessageSource.task);
+    conversation.post('review note', source: MessageSource.review);
+    for (var i = 0; i < 9; i++) {
+      conversation.post('note $i', source: MessageSource.chief);
+    }
+
+    final digest = conversation.improvementDigest();
+    final lines = digest.split('\n');
+
+    expect(lines, hasLength(12));
+    expect(lines.first, '[proactive] proactive note');
+    expect(lines[1], '[task] task note');
+    expect(lines[2], '[review] review note');
+    expect(lines.last, '[chief] note 8');
+    expect(digest, isNot(contains('[improvement]')));
+    expect(digest, isNot(contains('mine')));
+  });
+
+  test('the improvement digest caps each message and the total', () {
+    final conversation = Conversation(_RecordingHarness());
+    addTearDown(conversation.dispose);
+
+    for (var i = 0; i < 15; i++) {
+      conversation.post('x' * 500, source: MessageSource.chief);
+    }
+    final digest = conversation.improvementDigest();
+    expect(digest.split('\n').first, startsWith('[chief] '));
+    expect(digest.split('\n').first.length, lessThanOrEqualTo(410));
+    expect(digest.length, lessThanOrEqualTo(4000));
+  });
+
   test('a prompt that names the handoff does not repeat it', () async {
     final harness = _RecordingHarness();
     final conversation = Conversation(harness);

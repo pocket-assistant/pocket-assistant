@@ -523,6 +523,10 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void post(String text, {MessageSource source = MessageSource.proactive}) =>
       _conversation?.post(text, source: source);
 
+  /// A compact recent transcript for the improvement profile. Empty until the
+  /// conversation exists.
+  String improvementDigest() => _conversation?.improvementDigest() ?? '';
+
   /// Runs after the bubble is on screen: the slow parts of a turn.
   Future<void> _prepareTurn() async {
     final dayStore = widget.dayStore;
@@ -882,6 +886,7 @@ class _Bubble extends StatelessWidget {
       MessageSource.proactive => 'PROACTIVE',
       MessageSource.task => 'TASK',
       MessageSource.review => 'REVIEW',
+      MessageSource.improvement => 'IMPROVEMENT',
       _ => null,
     };
     return Align(

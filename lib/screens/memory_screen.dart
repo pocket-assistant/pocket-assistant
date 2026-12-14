@@ -421,6 +421,7 @@ class _Rows extends StatelessWidget {
       MemorySource.chat => 'Chat',
       MemorySource.settings => 'Settings',
       MemorySource.tasks => 'Tasks',
+      MemorySource.improvement => 'Improvement',
     };
     return 'from $source · ${_shortDate(entry.createdAt)}';
   }
