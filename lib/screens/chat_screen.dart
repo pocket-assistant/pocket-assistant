@@ -309,6 +309,10 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   /// True while a user turn is in flight. Proactive work yields to it.
   bool get busy => _conversation?.busy ?? false;
 
+  /// Drops composer focus, so closing the drawer cannot hand it back and raise
+  /// the keyboard again after the user dismissed it.
+  void unfocusComposer() => _inputFocus.unfocus();
+
   /// The Home bridge. A card action becomes a visible user turn, so the agent
   /// answers in Chat with the user watching instead of acting silently.
   Future<void> ask(String prompt) async {

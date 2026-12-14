@@ -478,9 +478,12 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      // A closed drawer hands focus back to the route's last child; drop that
-      // history so a hidden tab's composer cannot pull the keyboard up.
+      // A drawer takes focus without dropping the composer from the route's
+      // focus history, so closing hands the field back and raises the keyboard
+      // the user just dismissed. Drop the composer while it still owns focus,
+      // and the closed drawer's history with it.
       onDrawerChanged: (open) {
+        _chatKey.currentState?.unfocusComposer();
         if (!open) FocusScope.of(context).unfocus();
       },
       drawer: AppDrawer(

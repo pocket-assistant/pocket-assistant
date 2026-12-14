@@ -123,6 +123,49 @@ void main() {
     expect(composer.focusNode.hasFocus, isFalse);
   });
 
+  testWidgets('closing the drawer leaves a dismissed keyboard hidden on Chat', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(384, 832);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(PocketAssistantApp(settingsOverride: settings()));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Chat'));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 40 && find.byType(TextField).evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+    final composer = tester.widget<EditableText>(find.byType(EditableText));
+
+    // Back dismisses the keyboard, but the still-active Chat composer keeps focus.
+    tester.testTextInput.hide();
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(composer.focusNode.hasFocus, isTrue);
+
+    await tester.tap(find.byTooltip('Menu'));
+    await tester.pumpAndSettle();
+    expect(find.text('Memory'), findsOneWidget);
+
+    // The scrim, to the right of the drawer.
+    await tester.tapAt(const Offset(360, 400));
+    await tester.pumpAndSettle();
+    expect(find.text('Memory'), findsNothing);
+
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(composer.focusNode.hasFocus, isFalse);
+  });
+
   testWidgets('chat does not overflow when the keyboard opens', (tester) async {
     tester.view.physicalSize = const Size(384, 832);
     tester.view.devicePixelRatio = 1.0;
