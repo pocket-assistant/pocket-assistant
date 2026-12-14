@@ -320,7 +320,7 @@ Future<HarnessChoice> buildHarness(
       ]),
       workingDirectory: layout.dataDir.path,
       environment: environment,
-      audit: CallAudit(directory: layout.dataDir),
+      audit: CallAudit(directory: Directory('${layout.workspace}/.pocket')),
       sessionId: sessionId,
       origin: origin,
     );

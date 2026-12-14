@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -67,7 +68,13 @@ class _DeveloperAdbScreenState extends State<DeveloperAdbScreen> {
   Future<void> _openCallAudit() async {
     try {
       final layout = await currentRuntimeLayout();
-      if (mounted) setState(() => _calls = CallAudit(directory: layout.dataDir));
+      if (mounted) {
+        setState(
+          () => _calls = CallAudit(
+            directory: Directory('${layout.workspace}/.pocket'),
+          ),
+        );
+      }
     } catch (e) {
       debugPrint('devtools: no call audit: $e');
     }
