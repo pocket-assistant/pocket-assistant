@@ -34,7 +34,7 @@ class Conversation extends ChangeNotifier {
   AgentHarness _harness;
   final List<ChatMessage> _messages = [];
   StreamSubscription<AgentEvent>? _sub;
-  Completer<void>? _turn;
+  Completer<void>? _turnDone;
   ChatMessage? _reply;
   String? _status;
   String? _error;
@@ -77,14 +77,49 @@ class Conversation extends ChangeNotifier {
     // An attachment on its own is a complete turn: the agent can open the file
     // and the transcript still has something to show.
     if ((trimmed.isEmpty && attachments.isEmpty) || _busy) return;
+    await _turn(trimmed, attachments, echo: true, prepare: prepare);
+  }
 
+  /// Resend the last user turn after a failure. The user's bubble is already in
+  /// the transcript, so only its failed reply is replaced.
+  Future<void> retryLast({Future<void> Function()? prepare}) async {
+    if (_busy) return;
+    final last = _messages.lastIndexWhere(
+      (message) => message.role == Role.you,
+    );
+    if (last < 0) return;
+    final message = _messages[last];
+    // A failed turn leaves a Chief bubble with the fallback line; drop it so the
+    // retry's fresh bubble takes its place and the order stays you → Chief.
+    if (last < _messages.length - 1 && _messages.last.role == Role.chief) {
+      _messages.removeLast();
+    }
+    await _turn(
+      message.text,
+      message.attachments,
+      echo: false,
+      prepare: prepare,
+    );
+  }
+
+  /// The body of one turn. [echo] adds the user's bubble; a retry skips it
+  /// because the original one is still there.
+  Future<void> _turn(
+    String text,
+    List<Attachment> attachments, {
+    required bool echo,
+    Future<void> Function()? prepare,
+  }) async {
+    if (_busy) return;
     _busy = true;
     _chatHeld = true;
     ProactiveGate.startChat();
     _error = null;
-    _messages.add(
-      ChatMessage(role: Role.you, text: trimmed, attachments: attachments),
-    );
+    if (echo) {
+      _messages.add(
+        ChatMessage(role: Role.you, text: text, attachments: attachments),
+      );
+    }
     final reply = ChatMessage(role: Role.chief, text: '', streaming: true);
     _messages.add(reply);
     _reply = reply;
@@ -92,7 +127,7 @@ class Conversation extends ChangeNotifier {
     notifyListeners();
 
     final completer = Completer<void>();
-    _turn = completer;
+    _turnDone = completer;
     try {
       // The bubble is already on screen; the slow prep (day snapshot, MCP,
       // harness) runs behind it instead of in front.
@@ -103,7 +138,7 @@ class Conversation extends ChangeNotifier {
       return completer.future;
     }
     try {
-      _sub = _harness.send(promptForTurn(trimmed, attachments)).listen(
+      _sub = _harness.send(promptForTurn(text, attachments)).listen(
         (event) {
           switch (event) {
             case AgentStatusChanged(label: final label):
@@ -156,7 +191,7 @@ class Conversation extends ChangeNotifier {
       ProactiveGate.endChat();
     }
     _reply = null;
-    if (identical(_turn, completer)) _turn = null;
+    if (identical(_turnDone, completer)) _turnDone = null;
     _sub?.cancel();
     _sub = null;
     if (!completer.isCompleted) completer.complete();
@@ -179,8 +214,8 @@ class Conversation extends ChangeNotifier {
       _chatHeld = false;
       ProactiveGate.endChat();
     }
-    final turn = _turn;
-    _turn = null;
+    final turn = _turnDone;
+    _turnDone = null;
     if (turn != null && !turn.isCompleted) turn.complete();
   }
 

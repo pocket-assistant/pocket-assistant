@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 
@@ -550,6 +551,32 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         _pending.remove(attachment);
       }
     });
+    await _runTurn(
+      conversation,
+      () => conversation.send(
+        text,
+        attachments: attachments,
+        prepare: _prepareTurn,
+      ),
+    );
+  }
+
+  /// Resend the last user turn after a failure. The composer is left alone: the
+  /// retry re-uses the message already in the transcript.
+  Future<void> _retry() async {
+    final conversation = _conversation;
+    if (conversation == null || conversation.busy || _attaching) return;
+    await _runTurn(
+      conversation,
+      () => conversation.retryLast(prepare: _prepareTurn),
+    );
+  }
+
+  /// The lifecycle around one turn, shared by a fresh send and a retry.
+  Future<void> _runTurn(
+    Conversation conversation,
+    Future<void> Function() start,
+  ) async {
     _busySince = DateTime.now();
     _ticker?.cancel();
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -577,11 +604,7 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (mcp != null && await mcp.refreshIfNeeded()) {
         await conversation.restart();
       }
-      final turn = conversation.send(
-        text,
-        attachments: attachments,
-        prepare: _prepareTurn,
-      );
+      final turn = start();
       // The user's line is in the transcript now; keep it even if the process dies.
       _store?.save(conversation.messages);
       await turn;
@@ -695,7 +718,14 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   ),
           ),
           if (conversation.error != null)
-            _ErrorNote(message: conversation.error!),
+            _ErrorNote(
+              message: conversation.error!,
+              onRetry:
+                  conversation.busy ||
+                      !messages.any((message) => message.role == Role.you)
+                  ? null
+                  : _retry,
+            ),
           if (_harnessNote != null && !_harnessNote!.startsWith('pi ·'))
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
@@ -722,9 +752,12 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 }
 
 class _ErrorNote extends StatelessWidget {
-  const _ErrorNote({required this.message});
+  const _ErrorNote({required this.message, this.onRetry});
 
   final String message;
+
+  /// Null when there is nothing to resend, or a turn already holds the session.
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -745,6 +778,24 @@ class _ErrorNote extends StatelessWidget {
               ),
             ),
           ),
+          if (onRetry != null)
+            TextButton(
+              key: const Key('chat-retry'),
+              onPressed: onRetry,
+              style: TextButton.styleFrom(
+                minimumSize: Size.zero,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text(
+                'Try again',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: Pd.accent,
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -814,52 +865,70 @@ class _Bubble extends StatelessWidget {
 
   final ChatMessage message;
 
+  /// Long-press copies the words. Attachments are not copied: the transcript's
+  /// copy is a thumbnail, not the file.
+  void _copy(BuildContext context) {
+    unawaited(Clipboard.setData(ClipboardData(text: message.text)));
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(content: Text('Copied')));
+  }
+
   @override
   Widget build(BuildContext context) {
     final mine = message.role == Role.you;
+    final copyable = message.text.trim().isNotEmpty;
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        constraints: const BoxConstraints(maxWidth: 296),
-        margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: mine ? const Color(0xFFEDE4D6) : Pd.surfaceTint,
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(18),
-            topRight: const Radius.circular(18),
-            bottomLeft: Radius.circular(mine ? 18 : 6),
-            bottomRight: Radius.circular(mine ? 6 : 18),
-          ),
-          border: mine ? null : Border.all(color: Pd.hairline),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (message.attachments.isNotEmpty) ...[
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final attachment in message.attachments)
-                    _BubbleAttachment(attachment: attachment),
+      child: GestureDetector(
+        onLongPress: copyable ? () => _copy(context) : null,
+        child: Semantics(
+          hint: copyable ? 'Copy message' : null,
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 296),
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: mine ? const Color(0xFFEDE4D6) : Pd.surfaceTint,
+              borderRadius: BorderRadius.only(
+                topLeft: const Radius.circular(18),
+                topRight: const Radius.circular(18),
+                bottomLeft: Radius.circular(mine ? 18 : 6),
+                bottomRight: Radius.circular(mine ? 6 : 18),
+              ),
+              border: mine ? null : Border.all(color: Pd.hairline),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (message.attachments.isNotEmpty) ...[
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final attachment in message.attachments)
+                        _BubbleAttachment(attachment: attachment),
+                    ],
+                  ),
+                  if (message.text.trim().isNotEmpty)
+                    const SizedBox(height: 8),
                 ],
-              ),
-              if (message.text.trim().isNotEmpty) const SizedBox(height: 8),
-            ],
-            // A turn can be attachments only; drawing an empty markdown block
-            // under them would leave a stray gap.
-            if (message.text.trim().isNotEmpty || message.attachments.isEmpty)
-              GptMarkdown(
-                message.text,
-                style: const TextStyle(
-                  fontSize: 14,
-                  height: 20 / 14,
-                  color: Pd.ink,
-                ),
-              ),
-          ],
+                // A turn can be attachments only; drawing an empty markdown block
+                // under them would leave a stray gap.
+                if (message.text.trim().isNotEmpty ||
+                    message.attachments.isEmpty)
+                  GptMarkdown(
+                    message.text,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      height: 20 / 14,
+                      color: Pd.ink,
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );
