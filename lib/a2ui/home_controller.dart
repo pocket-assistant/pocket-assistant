@@ -163,7 +163,10 @@ class HomeController extends ChangeNotifier {
     }
     final parents = <String, String>{};
     for (final entry in components.entries) {
-      for (final value in entry.value.values) {
+      for (final field in entry.value.entries) {
+        // The id names this component, not a child reference.
+        if (field.key == 'id') continue;
+        final value = field.value;
         if (value is String && components.containsKey(value)) {
           parents.putIfAbsent(value, () => entry.key);
         } else if (value is List) {
@@ -176,8 +179,9 @@ class HomeController extends ChangeNotifier {
       }
     }
     String? card;
+    final seen = <String>{};
     for (String? id = sourceComponentId;
-        id != null && components.containsKey(id);
+        id != null && seen.add(id) && components.containsKey(id);
         id = parents[id]) {
       if (components[id]?['component'] == 'QuestionCard') {
         card = id;
