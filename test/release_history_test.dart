@@ -341,6 +341,57 @@ void main() {
       expect(newer, contains('## 0.11.3'));
     });
 
+    test('a fresh cache that predates the build is refetched', () async {
+      var fetches = 0;
+      Future<List<ReleaseEntry>> fetch() async {
+        fetches++;
+        return [
+          if (fetches > 1)
+            entry('0.11.3-pre+31', published: '2026-12-14T01:49:00Z'),
+          entry('0.11.3-pre+26', published: '2026-12-13T20:00:00Z'),
+        ];
+      }
+
+      await ReleaseHistoryStore(
+        dataDir: data,
+        installedVersion: '0.11.3-pre+26',
+        fetch: fetch,
+        now: now,
+      ).ensure();
+      final markdown = await ReleaseHistoryStore(
+        dataDir: data,
+        installedVersion: '0.11.3-pre+31',
+        fetch: fetch,
+        now: now.add(const Duration(minutes: 5)),
+      ).ensure();
+
+      expect(fetches, 2);
+      expect(markdown, contains('Installed build: 0.11.3-pre+31'));
+      expect(markdown, contains('## 0.11.3-pre+31'));
+      expect(markdown, contains('## 0.11.3-pre+26'));
+    });
+
+    test('a build the releases never had is not refetched every time',
+        () async {
+      var fetches = 0;
+
+      Future<List<ReleaseEntry>> fetch() async {
+        fetches++;
+        return [entry('0.11.3', published: '2026-12-10T10:00:00Z')];
+      }
+
+      for (var i = 0; i < 3; i++) {
+        await ReleaseHistoryStore(
+          dataDir: data,
+          installedVersion: '0.11.3-pre+99',
+          fetch: fetch,
+          now: now.add(Duration(minutes: i)),
+        ).ensure();
+      }
+
+      expect(fetches, 1);
+    });
+
     test('ensureChangelog is the one-line entry point', () async {
       final markdown = await ensureChangelog(
         data,

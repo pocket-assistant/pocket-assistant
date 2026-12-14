@@ -217,10 +217,17 @@ class ReleaseHistoryStore {
     var entries = cached.entries;
     final age =
         cached.fetchedAt == null ? null : _now.difference(cached.fetchedAt!);
-    if (age == null || age > maxAge) {
+    // A fresh cache that predates this build would answer with older notes, so
+    // a missing build fetches again; `checkedFor` stops that retry when the
+    // tag is not published at all.
+    final missing = !entries.any((e) => e.version == installedVersion);
+    final shouldFetch = age == null ||
+        age > maxAge ||
+        (missing && cached.checkedFor != installedVersion);
+    if (shouldFetch) {
       try {
         entries = await _fetch();
-        _writeCache(entries);
+        _writeCache(entries, checkedFor: installedVersion);
       } catch (e) {
         // Offline is normal: the last cache still answers, the stub when there
         // is none.
@@ -233,11 +240,16 @@ class ReleaseHistoryStore {
     return markdown;
   }
 
-  ({DateTime? fetchedAt, List<ReleaseEntry> entries}) _readCache() {
+  ({DateTime? fetchedAt, List<ReleaseEntry> entries, String? checkedFor})
+      _readCache() {
     try {
-      if (!cacheFile.existsSync()) return (fetchedAt: null, entries: const []);
+      if (!cacheFile.existsSync()) {
+        return (fetchedAt: null, entries: const [], checkedFor: null);
+      }
       final decoded = jsonDecode(cacheFile.readAsStringSync());
-      if (decoded is! Map) return (fetchedAt: null, entries: const []);
+      if (decoded is! Map) {
+        return (fetchedAt: null, entries: const [], checkedFor: null);
+      }
       final raw = decoded['entries'];
       final entries = raw is List
           ? raw.map(ReleaseEntry.fromJson).whereType<ReleaseEntry>().toList()
@@ -245,19 +257,25 @@ class ReleaseHistoryStore {
       return (
         fetchedAt: DateTime.tryParse('${decoded['fetchedAt']}'),
         entries: entries,
+        checkedFor: decoded['checkedFor'] is String
+            ? decoded['checkedFor'] as String
+            : null,
       );
     } catch (e) {
       debugPrint('changelog: could not read cache: $e');
-      return (fetchedAt: null, entries: const []);
+      return (fetchedAt: null, entries: const [], checkedFor: null);
     }
   }
 
-  void _writeCache(List<ReleaseEntry> entries) {
+  void _writeCache(List<ReleaseEntry> entries, {required String checkedFor}) {
     try {
       cacheFile.parent.createSync(recursive: true);
       cacheFile.writeAsStringSync(
         jsonEncode({
           'fetchedAt': _now.toUtc().toIso8601String(),
+          // The build this fetch was made for, so a tag that is missing from
+          // the list does not fetch on every harness build.
+          'checkedFor': checkedFor,
           'entries': entries.map((entry) => entry.toJson()).toList(),
         }),
       );
