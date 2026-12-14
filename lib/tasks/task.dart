@@ -34,6 +34,7 @@ class Task {
     required this.updatedAt,
     this.reviewed = false,
     this.notifyOnDone = true,
+    this.planned = false,
   });
 
   final String id;
@@ -56,6 +57,10 @@ class Task {
   /// user typed in Tasks is not: its result is read in the list.
   final bool notifyOnDone;
 
+  /// The Task/Review model pass has run (or could not). Until then the title is
+  /// only the agent's hint.
+  bool planned;
+
   Task copyWith({
     String? title,
     String? goal,
@@ -68,6 +73,7 @@ class Task {
     DateTime? updatedAt,
     bool? reviewed,
     bool? notifyOnDone,
+    bool? planned,
   }) => Task(
     id: id,
     title: title ?? this.title,
@@ -82,6 +88,7 @@ class Task {
     updatedAt: updatedAt ?? this.updatedAt,
     reviewed: reviewed ?? this.reviewed,
     notifyOnDone: notifyOnDone ?? this.notifyOnDone,
+    planned: planned ?? this.planned,
   );
 
   Map<String, Object?> toJson() => {
@@ -98,6 +105,7 @@ class Task {
     'updatedAt': updatedAt.toIso8601String(),
     'reviewed': reviewed,
     'notifyOnDone': notifyOnDone,
+    'planned': planned,
   };
 
   static Task? fromJson(Map<String, Object?> json) {
@@ -121,6 +129,8 @@ class Task {
       updatedAt: DateTime.tryParse((json['updatedAt'] ?? '').toString()) ?? created,
       reviewed: json['reviewed'] == true,
       notifyOnDone: json['notifyOnDone'] != false,
+      // A file written before this field existed has not been model-planned.
+      planned: json['planned'] == true,
     );
   }
 

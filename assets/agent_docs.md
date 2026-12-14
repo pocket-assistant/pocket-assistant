@@ -94,7 +94,7 @@ same content is hosted at
 | `preview_home` | Return the rendered Home screenshot. |
 | `read_docs` | Read this handbook (sections by topic, or `all`). |
 | `read_changelog` | What changed in previous releases, filtered for the installed build and channel. Omit `versions` for the list, pass a count or `all`. |
-| `create_task`, `start_task`, `check_tasks` | File read-only work for a subagent, start it now, and read the results. A task runs on the Task model from Settings unless `create_task` passes a model. |
+| `create_task`, `start_task`, `check_tasks` | File read-only work for a subagent, start it now, and read the results. The app names the task with the Task model and the Review model chooses its read-only tools; `create_task`'s title and tools are only hints. |
 | `post_to_chat` | One short message to Chat from a proactive or task run; nothing posts otherwise. |
 | `device_info`, `device_logcat`, `device_dumpsys`, `device_screenshot`, `device_packages`, `device_activity` | The phone's shell through Developer Tools, when it is on. Read-only here; writes belong to the LA agent. |
 | `report_bug` | Queue a report for this app or harness. It takes an optional `area` (`app`, `home`, `preview`, `tasks`, `proactive`, `chat`, `connectors`, `runtime`, `other`) so triage can filter by label; the app attaches the build and device and files a GitHub issue through the sign-in in Settings → Report a bug. |

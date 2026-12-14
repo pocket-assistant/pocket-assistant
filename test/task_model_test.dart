@@ -57,6 +57,29 @@ void main() {
     expect(settings.taskModel, isEmpty);
   });
 
+  test('the review model survives a reload', () async {
+    await settings.selectProvider(
+      providerCatalog.firstWhere((p) => p.id == 'openai'),
+    );
+    await settings.selectReviewModel('review-model');
+
+    final reloaded = AppSettings(dataDir: dir);
+    await reloaded.load();
+
+    expect(reloaded.reviewModel, 'review-model');
+    expect(reloaded.model, 'gpt-5.4');
+  });
+
+  test('a provider switch clears the old review model', () async {
+    await settings.selectReviewModel('review-model');
+
+    await settings.selectProvider(
+      providerCatalog.firstWhere((p) => p.id == 'openai'),
+    );
+
+    expect(settings.reviewModel, isEmpty);
+  });
+
   test('notifyOnDone defaults true and survives a reload', () {
     final created = task();
     expect(created.notifyOnDone, isTrue);
@@ -69,6 +92,19 @@ void main() {
     // A file written before the field existed means the old behavior.
     final older = created.toJson()..remove('notifyOnDone');
     expect(Task.fromJson(older)!.notifyOnDone, isTrue);
+  });
+
+  test('planned round-trips and old JSON defaults to false', () {
+    final created = task();
+    expect(created.planned, isFalse);
+    expect(Task.fromJson(created.toJson())!.planned, isFalse);
+
+    final planned = created.copyWith(planned: true);
+    expect(Task.fromJson(planned.toJson())!.planned, isTrue);
+
+    // A tasks.json written before the field existed is unplanned.
+    final older = created.toJson()..remove('planned');
+    expect(Task.fromJson(older)!.planned, isFalse);
   });
 
   test('task model beats the Task model, which beats the Chat model', () {

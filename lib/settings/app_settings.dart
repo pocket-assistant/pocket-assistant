@@ -89,6 +89,10 @@ class AppSettings extends ChangeNotifier {
   /// The model a task subagent runs on. Empty means the Chat model, which is
   /// slower but always exists.
   String taskModel = '';
+
+  /// The model that chooses a task's read-only tools. Empty means the Chat
+  /// model, the same fallback as the Task model.
+  String reviewModel = '';
   String? baseUrl;
   bool hasKey = false;
   List<ModelInfo> models = const [];
@@ -113,6 +117,7 @@ class AppSettings extends ChangeNotifier {
           providerId = (decoded['providerId'] as String?) ?? providerId;
           model = (decoded['model'] as String?) ?? model;
           taskModel = (decoded['taskModel'] as String?) ?? taskModel;
+          reviewModel = (decoded['reviewModel'] as String?) ?? reviewModel;
           baseUrl = decoded['baseUrl'] as String?;
           releaseChannel = ReleaseChannel.fromName(decoded['releaseChannel']);
           final raw = decoded['models'];
@@ -135,6 +140,7 @@ class AppSettings extends ChangeNotifier {
       providerId = providerCatalog.first.id;
       model = '';
       taskModel = '';
+      reviewModel = '';
       baseUrl = null;
     }
     // A model we did not fetch is a guess, and a guessed id fails at the first
@@ -142,6 +148,7 @@ class AppSettings extends ChangeNotifier {
     if (provider.canFetchModels && models.isEmpty) {
       model = '';
       taskModel = '';
+      reviewModel = '';
     }
     try {
       final stored = await _storage
@@ -161,8 +168,9 @@ class AppSettings extends ChangeNotifier {
     providerId = option.id;
     baseUrl = option.baseUrl;
     model = option.models.isNotEmpty ? option.models.first : '';
-    // The old provider's task model id means nothing here.
+    // The old provider's task and review model ids mean nothing here.
     taskModel = '';
+    reviewModel = '';
     models = const [];
     modelsFetchedAt = null;
     lastFetchError = null;
@@ -179,6 +187,12 @@ class AppSettings extends ChangeNotifier {
 
   Future<void> selectTaskModel(String value) async {
     taskModel = value;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> selectReviewModel(String value) async {
+    reviewModel = value;
     notifyListeners();
     await _save();
   }
@@ -245,6 +259,7 @@ class AppSettings extends ChangeNotifier {
         'providerId': providerId,
         'model': model,
         'taskModel': taskModel,
+        'reviewModel': reviewModel,
         'releaseChannel': releaseChannel.name,
         if (baseUrl != null) 'baseUrl': baseUrl,
         if (modelsFetchedAt != null)

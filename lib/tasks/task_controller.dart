@@ -12,6 +12,7 @@ import '../proactive/proactive_runner.dart';
 import '../settings/app_settings.dart';
 import '../skills/skill_store.dart';
 import 'task.dart';
+import 'task_planner.dart';
 import 'task_runner.dart';
 import 'task_store.dart';
 
@@ -25,12 +26,14 @@ class TaskController extends ChangeNotifier {
     this.skills,
     TaskStore? store,
     TaskRunner? runner,
+    TaskPlanner? planner,
     this.onPost,
     this.onSessionChanged,
   }) : store = store ?? TaskStore(dataDir: settings.dataDir),
        _runner =
            runner ??
-           TaskRunner(settings: settings, memory: memory, skills: skills) {
+           TaskRunner(settings: settings, memory: memory, skills: skills),
+       _planner = planner ?? DeviceTaskPlanner(settings) {
     this.store.addListener(notifyListeners);
   }
 
@@ -39,6 +42,7 @@ class TaskController extends ChangeNotifier {
   final SkillStore? skills;
   final TaskStore store;
   final TaskRunner _runner;
+  final TaskPlanner _planner;
 
   /// A message the review chose to post. Nothing is posted automatically.
   final void Function(String text)? onPost;
@@ -164,6 +168,7 @@ class TaskController extends ChangeNotifier {
     _pumping = true;
     try {
       await drain();
+      await _planUnplanned();
       final preferredTask = preferred == null ? null : store.byId(preferred);
       if (preferredTask != null) {
         if (preferredTask.status == TaskStatus.todo) await _run(preferredTask);
@@ -179,6 +184,9 @@ class TaskController extends ChangeNotifier {
 
   Future<void> _run(Task task) async {
     if (_running != null) return;
+    // A task created by createFromUser or the agent is unplanned until now;
+    // name it and choose its tools before the subagent starts.
+    if (!task.planned) await _plan(task, reviewTools: true);
     if (!ProactiveGate.tryStartProactive()) return;
     _running = task;
     try {
@@ -217,6 +225,33 @@ class TaskController extends ChangeNotifier {
       _running = null;
       ProactiveGate.endProactive();
     }
+  }
+
+  /// Names every task the models have not seen yet, including old finished ones
+  /// that predate the field. A task with no title hint stays as it is.
+  Future<void> _planUnplanned() async {
+    for (final task in store.list.reversed) {
+      if (task.planned) continue;
+      final runs = task.status == TaskStatus.todo ||
+          task.status == TaskStatus.running;
+      await _plan(task, reviewTools: runs);
+    }
+  }
+
+  /// One plan, applied once. A failed call keeps the hint title and the current
+  /// tools, and the task still runs.
+  Future<void> _plan(Task task, {required bool reviewTools}) async {
+    var plan = const TaskPlan();
+    try {
+      plan = await _planner.plan(task, reviewTools: reviewTools);
+    } catch (e) {
+      debugPrint('tasks: plan: $e');
+    }
+    if (plan.title != null) task.title = plan.title!;
+    if (plan.tools != null) task.tools = plan.tools!;
+    task.planned = true;
+    task.updatedAt = DateTime.now();
+    store.upsert(task);
   }
 
   /// A silent turn in the Chat session. It only reaches the transcript through

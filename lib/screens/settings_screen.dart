@@ -101,6 +101,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           onTap: () => _pickModel(context, task: true),
                         ),
                         _Row(
+                          label: 'Review model',
+                          value: settings.reviewModel.isEmpty
+                              ? 'same as Chat'
+                              : settings.reviewModel,
+                          onTap: () => _pickModel(context, review: true),
+                        ),
+                        _Row(
                           label: 'API key',
                           value: settings.hasKey ? 'in Keystore' : 'not set',
                           accent: !settings.hasKey,
@@ -324,16 +331,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  /// One sheet for both models. `task` adds a "same as Chat" entry and saves
-  /// through `selectTaskModel`; Chat keeps `selectModel` and has no empty choice.
-  Future<void> _pickModel(BuildContext context, {bool task = false}) async {
+  /// One sheet for the three models. `task` and `review` add a "same as Chat"
+  /// entry and save through their own setter; Chat has no empty choice.
+  Future<void> _pickModel(
+    BuildContext context, {
+    bool task = false,
+    bool review = false,
+  }) async {
     final settings = widget.settings;
     if (!settings.provider.canFetchModels && settings.provider.models.isEmpty) {
       return;
     }
-    final current = task ? settings.taskModel : settings.model;
+    final current = task
+        ? settings.taskModel
+        : review
+        ? settings.reviewModel
+        : settings.model;
     Future<void> pick(String value) => task
         ? settings.selectTaskModel(value)
+        : review
+        ? settings.selectReviewModel(value)
         : settings.selectModel(value);
 
     await showModalBottomSheet<void>(
@@ -396,7 +413,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ),
                   const Divider(height: 1, color: Pd.hairline),
-                  if (task)
+                  if (task || review)
                     ListTile(
                       title: const Text(
                         'Same as Chat',
