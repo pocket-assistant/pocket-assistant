@@ -76,6 +76,11 @@ void main() {
     // Perf is Developer Tools only, so a normal build has neither file.
     final perf = File('${data.path}/rootfs/root/.pi/agent/extensions/pocket-perf.ts');
     expect(perf.existsSync(), isFalse);
+    expect(
+      File('${data.path}/rootfs/root/.pi/agent/extensions/pocket-devtools.ts')
+          .existsSync(),
+      isFalse,
+    );
   });
 
   test('the perf extension follows the Developer Tools switch', () {
@@ -86,7 +91,16 @@ void main() {
     expect(perf.existsSync(), isTrue);
     expect(perf.readAsStringSync(), contains('perf_report'));
     expect(perf.readAsStringSync(), contains('perf.1.jsonl'));
+    // Tool durations come from the audit log, not a second copy in perf.jsonl.
     expect(perf.readAsStringSync(), contains('calls.jsonl'));
+    expect(perf.readAsStringSync(), contains('layer: "tool"'));
+
+    final devtools = File(
+      '${data.path}/rootfs/root/.pi/agent/extensions/pocket-devtools.ts',
+    );
+    expect(devtools.existsSync(), isTrue);
+    expect(devtools.readAsStringSync(), contains('perf_deep'));
+    expect(devtools.readAsStringSync(), contains('gfxinfo'));
 
     writer.write();
     expect(perf.existsSync(), isFalse);

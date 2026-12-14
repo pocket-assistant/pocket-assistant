@@ -97,7 +97,7 @@ List<String> buildPiArgs(
   String? model,
 }) {
   final deviceTools = devtools
-      ? ',device_info,device_logcat,device_dumpsys,device_screenshot,device_packages,device_activity'
+      ? ',device_info,device_logcat,device_dumpsys,device_screenshot,device_packages,device_activity,perf_deep'
       : '';
   // Read-only runs share the Chat session but get no shell, no edits and no
   // file writes. Home, the day snapshot and an explicit chat post are its only

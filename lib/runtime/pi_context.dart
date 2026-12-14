@@ -1260,12 +1260,17 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool(deviceTool(
     "device_dumpsys",
     "Device dumpsys",
-    "Read a whitelisted Android dumpsys service: activity, window, package, battery, wifi, display, power or meminfo. Read-only.",
+    "Read a whitelisted Android dumpsys service: activity, window, package, battery, wifi, display, power, meminfo or gfxinfo. gfxinfo needs a package and returns that app's frame stats. Read-only.",
     Type.Object({
-      service: Type.String({ description: "One of the whitelisted services" })
+      service: Type.String({ description: "One of the whitelisted services" }),
+      package: Type.Optional(
+        Type.String({
+          description: "App package for gfxinfo, e.g. app.pocketassistant"
+        })
+      )
     }),
     "dumpsys",
-    (params) => ({ service: params.service })
+    (params) => ({ service: params.service, package: params.package })
   ));
   pi.registerTool(deviceTool(
     "device_screenshot",
@@ -1290,6 +1295,18 @@ export default function (pi: ExtensionAPI) {
     "Show the current focused window and resumed activity. Read-only.",
     Type.Object({}),
     "activity"
+  ));
+  pi.registerTool(deviceTool(
+    "perf_deep",
+    "Deep performance capture",
+    "Capture a short system trace from this phone with perfetto (sched, freq, binder, gfx, view), save it under /workspace/.pocket/perf/ and return the path, its size and how to read it. Developer Tools only: it is device-wide, not just this app, and the file can be tens of MB. Say what was captured and where; do not guess at a cause without opening the trace.",
+    Type.Object({
+      seconds: Type.Optional(
+        Type.Number({ description: "Capture length, 2-30 seconds, default 10" })
+      )
+    }),
+    "perf_deep",
+    (params) => ({ seconds: params.seconds })
   ));
 }
 ''';

@@ -91,6 +91,7 @@ class PocketdServer {
     'display',
     'power',
     'meminfo',
+    'gfxinfo',
   };
 
   static const _writePaths = {'/input', '/push', '/install', '/am', '/exec'};
@@ -300,11 +301,9 @@ class PocketdServer {
         );
       case '/dumpsys':
         _expect(method, 'GET');
-        final service = (query['service'] ?? '').trim();
-        if (!_readServices.contains(service)) {
-          throw const FormatException('service is not on the read-only list');
-        }
-        return _Reply.text(await _exec(call, 'dumpsys $service'));
+        return _Reply.text(
+          await _dumpsys(call, query['service'], query['package']),
+        );
       case '/packages':
         _expect(method, 'GET');
         final thirdParty =
@@ -406,7 +405,8 @@ class PocketdServer {
     }
   }
 
-  /// The six tools the guest extension already calls, unchanged.
+  /// The actions the guest extension calls; each is a fixed command, never a
+  /// shell string from the model.
   Future<String> _legacy(_Call call, Map<String, Object?> data) async {
     final action = data['action'];
     switch (action) {
@@ -426,20 +426,96 @@ class PocketdServer {
           ),
         );
       case 'dumpsys':
-        final service = '${data['service'] ?? ''}'.trim();
-        if (!_readServices.contains(service)) {
-          throw const FormatException('service is not on the read-only list');
-        }
-        return _cap(await _exec(call, 'dumpsys $service'));
+        return _cap(
+          await _dumpsys(call, data['service'], data['package'] ?? data['pkg']),
+        );
       case 'screenshot':
         return (await _capture(call)).$2;
       case 'packages':
         return _packages(call, thirdParty: data['thirdParty'] == true);
       case 'activity':
         return _activity(call);
+      case 'perf_deep':
+        return _perfDeep(call, data['seconds']);
       default:
         throw const FormatException('unknown action');
     }
+  }
+
+  /// A short system trace through the phone's own perfetto, written beside the
+  /// timings so the agent can point at it. Device-wide and tens of MB, so it
+  /// lives behind Developer Tools like every other tool here.
+  Future<String> _perfDeep(_Call call, Object? seconds) async {
+    final secs = _int(seconds, 10, 2, 30);
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    final remote = '/data/local/tmp/pocket-perf-$stamp.perfetto-trace';
+    // binder_driver is perfetto's atrace category for binder traffic; there is
+    // no plain "binder" one.
+    final command =
+        'perfetto -o $remote -t ${secs}s sched freq binder_driver gfx view';
+    call.command = command;
+    final result = await executor.exec(
+      command,
+      timeout: Duration(seconds: secs + 60),
+    );
+    call.exit = result.exit;
+    if (result.unavailable) throw _Unavailable(result.err);
+    final output = '${result.out}\n${result.err}'.trim();
+    if (result.exit != 0) {
+      // No silent fallback: the agent gets the exact command and what perfetto
+      // said, which is the only way the user can report the device's refusal.
+      throw _HttpError(
+        400,
+        'perfetto refused the capture. Command: $command'
+        '${output.isEmpty ? '' : '. Output: $output'}',
+      );
+    }
+    try {
+      final bytes = await _readRemote(call, remote);
+      if (bytes.isEmpty) {
+        throw _HttpError(
+          400,
+          'perfetto wrote an empty trace. Command: $command'
+          '${output.isEmpty ? '' : '. Output: $output'}',
+        );
+      }
+      final dir = Directory('${layout.workspace}/.pocket/perf')
+        ..createSync(recursive: true);
+      final file = File('${dir.path}/perf-$stamp.perfetto-trace')
+        ..writeAsBytesSync(bytes);
+      final mb = (file.lengthSync() / (1024 * 1024)).toStringAsFixed(1);
+      return 'Captured a ${secs}s system trace ($mb MB) to '
+          '/workspace/.pocket/perf/${file.uri.pathSegments.last}.\n'
+          'This is a device-wide capture (Developer Tools only), not just Pocket '
+          'Assistant, and a longer one can be tens of MB. Open it at '
+          'https://ui.perfetto.dev in a desktop browser and drag the file in, or '
+          'pull it over the shared Developer Tools API. Then look at the Pocket '
+          'Assistant and proot threads: sched slices show what ran and when, freq '
+          'shows the cores dropping, binder shows cross-process calls, and gfx/view '
+          'show the frames that stalled. Command: $command';
+    } finally {
+      unawaited(_exec(call, "rm -f '$remote'").catchError((_) => ''));
+    }
+  }
+
+  /// One whitelisted dumpsys read. Only gfxinfo takes a package, and without
+  /// one it prints every app's frame stats instead of the app's.
+  Future<String> _dumpsys(_Call call, Object? service, Object? package) async {
+    final name = '${service ?? ''}'.trim();
+    if (!_readServices.contains(name)) {
+      throw const FormatException('service is not on the read-only list');
+    }
+    final pkg = '${package ?? ''}'.trim();
+    if (pkg.isEmpty) {
+      if (name == 'gfxinfo') {
+        throw const FormatException('gfxinfo needs a package');
+      }
+      return _exec(call, 'dumpsys $name');
+    }
+    if (name != 'gfxinfo') {
+      throw const FormatException('package only applies to gfxinfo');
+    }
+    return _exec(call, 'dumpsys gfxinfo ${_identifier(pkg, 'package')} framestats');
   }
 
   String _cap(String text, [int max = 200 * 1024]) {

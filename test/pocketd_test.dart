@@ -66,6 +66,11 @@ void main() {
           '  mCurrentFocus=Window{abc u0 com.android.settings/.Settings}\n'
           '  mFocusedApp=AppWindowToken{def token=com.android.settings}\n',
       'dumpsys wifi': 'Wi-Fi is enabled\n',
+      'dumpsys gfxinfo': 'frame stats for com.example.app\n',
+      'perfetto -o /data/local/tmp/pocket-perf-': '',
+      "stat -c %s '/data/local/tmp/pocket-perf-": '4',
+      "dd if='/data/local/tmp/pocket-perf-": base64.encode([1, 2, 3, 4]),
+      "rm -f '/data/local/tmp/pocket-perf-": '',
       'logcat -d -t 5 -s Foo': 'log line\n',
       'pm list packages -3':
           'package:com.example.one\npackage:com.example.two\n',
@@ -171,6 +176,39 @@ void main() {
 
     final dumpsys = await call(loopbackUrl, '/dumpsys?service=wifi');
     expect(dumpsys.json['text'], contains('Wi-Fi is enabled'));
+
+    // gfxinfo is only useful when it names the app; frame stats for everything
+    // on the phone answer a different question.
+    final gfx = await call(
+      loopbackUrl,
+      '/',
+      method: 'POST',
+      jsonBody: {
+        'action': 'dumpsys',
+        'service': 'gfxinfo',
+        'package': 'com.example.app',
+      },
+    );
+    expect(gfx.json['text'], contains('frame stats'));
+    expect(
+      executor.calls,
+      contains('dumpsys gfxinfo com.example.app framestats'),
+    );
+
+    final gfxRoute = await call(
+      loopbackUrl,
+      '/dumpsys?service=gfxinfo&package=com.example.app',
+    );
+    expect(gfxRoute.json['text'], contains('frame stats'));
+
+    final noPackage = await call(
+      loopbackUrl,
+      '/',
+      method: 'POST',
+      jsonBody: {'action': 'dumpsys', 'service': 'gfxinfo'},
+    );
+    expect(noPackage.status, 400);
+    expect('${noPackage.json['error']}', contains('needs a package'));
 
     final packages = await call(loopbackUrl, '/packages?thirdParty=1');
     expect(packages.json['text'], 'com.example.one\ncom.example.two');
@@ -421,5 +459,60 @@ void main() {
     final raw = File('${dir.path}/audit.jsonl').readAsStringSync();
     expect(raw, isNot(contains(loopbackToken)));
     expect(raw, isNot(contains(settings.remoteToken)));
+  });
+
+  test('perf_deep captures a trace and reports its path and size', () async {
+    final reply = await call(
+      loopbackUrl,
+      '/',
+      method: 'POST',
+      jsonBody: {'action': 'perf_deep', 'seconds': 5},
+    );
+    expect(reply.status, 200);
+    final text = '${reply.json['text']}';
+    expect(text, contains('/workspace/.pocket/perf/perf-'));
+    expect(text, contains('device-wide'));
+    expect(text, contains('Command: perfetto'));
+
+    final command = executor.calls.firstWhere(
+      (call) => call.startsWith('perfetto'),
+    );
+    expect(
+      command,
+      contains('-t 5s sched freq binder_driver gfx view'),
+    );
+    final written = Directory('${dir.path}/workspace/.pocket/perf')
+        .listSync()
+        .whereType<File>()
+        .single;
+    expect(written.readAsBytesSync(), [1, 2, 3, 4]);
+  });
+
+  test('a refused perfetto config is reported, not hidden', () async {
+    executor.replies.remove('perfetto -o /data/local/tmp/pocket-perf-');
+
+    final reply = await call(
+      loopbackUrl,
+      '/',
+      method: 'POST',
+      jsonBody: {'action': 'perf_deep', 'seconds': 2},
+    );
+    expect(reply.status, 400);
+    expect('${reply.json['error']}', contains('perfetto refused'));
+    expect('${reply.json['error']}', contains('Command: perfetto'));
+    expect('${reply.json['error']}', contains('unexpected: perfetto'));
+    expect(Directory('${dir.path}/workspace/.pocket/perf').existsSync(), isFalse);
+
+    // A perfetto that exits 0 with nothing on disk is a failure too.
+    executor.replies['perfetto -o /data/local/tmp/pocket-perf-'] = '';
+    executor.replies["stat -c %s '/data/local/tmp/pocket-perf-"] = '0';
+    final empty = await call(
+      loopbackUrl,
+      '/',
+      method: 'POST',
+      jsonBody: {'action': 'perf_deep', 'seconds': 2},
+    );
+    expect(empty.status, 400);
+    expect('${empty.json['error']}', contains('empty trace'));
   });
 }

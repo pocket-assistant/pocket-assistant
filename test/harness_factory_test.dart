@@ -61,9 +61,13 @@ void main() {
       buildPiArgs(settings, readOnly: true, onlyTools: const ['read', 'perf_report']),
     ]) {
       expect(toolsOf(args), isNot(contains('perf_report')));
+      expect(toolsOf(args), isNot(contains('perf_deep')));
     }
 
-    expect(toolsOf(buildPiArgs(settings, devtools: true)), contains('perf_report'));
+    expect(
+      toolsOf(buildPiArgs(settings, devtools: true)),
+      containsAll(['perf_report', 'perf_deep']),
+    );
     expect(
       toolsOf(buildPiArgs(settings, readOnly: true, devtools: true)),
       contains('perf_report'),

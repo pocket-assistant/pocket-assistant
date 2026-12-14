@@ -100,7 +100,8 @@ same content is hosted at
 | `read_changelog` | What changed in previous releases, filtered for the installed build and channel. Omit `versions` for the list, pass a count or `all`. |
 | `create_task`, `start_task`, `check_tasks` | File read-only work for a subagent, start it now, and read the results. The app names the task with the Task model and the Review model chooses its read-only tools; `create_task`'s title and tools are only hints. |
 | `post_to_chat` | One short message to Chat from a proactive or task run; nothing posts otherwise. |
-| `device_info`, `device_logcat`, `device_dumpsys`, `device_screenshot`, `device_packages`, `device_activity` | The phone's shell through Developer Tools, when it is on. Read-only here; writes belong to the LA agent. |
+| `device_info`, `device_logcat`, `device_dumpsys`, `device_screenshot`, `device_packages`, `device_activity` | The phone's shell through Developer Tools, when it is on. Read-only here; writes belong to the LA agent. `device_dumpsys` takes an optional `package`, required for `gfxinfo`, which returns that app's frame stats. |
+| `perf_deep` | A short system trace through the phone's own `perfetto` (sched, freq, binder, gfx, view), written under `/workspace/.pocket/perf/` with its path and size. Developer Tools only: it covers the whole phone, not just this app, and can be tens of MB. Open it at `ui.perfetto.dev`. |
 | `report_bug` | Queue a report for this app or harness. It takes an optional `area` (`app`, `home`, `preview`, `tasks`, `proactive`, `chat`, `connectors`, `runtime`, `other`) so triage can filter by label; the app attaches the build and device and files a GitHub issue through the sign-in in Settings → Report a bug. |
 | `remember`, `recall` | Durable memory, when memory is enabled. |
 | MCP tools | Nango integrations, exposed through codemode, not as ordinary tools. |
