@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 
 import '../agent/agent_harness.dart';
 import '../agent/harness_factory.dart';
+import '../agent/pi_worker.dart';
+import '../agent/worker_pool.dart';
 import '../memory/memory_store.dart';
 import '../settings/app_settings.dart';
 import '../skills/skill_store.dart';
@@ -20,43 +22,82 @@ String? taskModelFor(Task task, AppSettings settings) {
 /// One task subagent turn. It runs in its own Pi session with no shell and no
 /// edits: the subagent can read and report, not change the phone. Completion is
 /// a command the controller applies; the turn itself only says it ended.
+///
+/// With a [workers] pool the run takes a warm read-only worker and starts a
+/// fresh session in it; without one (tests, or no pool) it cold-starts Pi. The
+/// task's planned tool list is advisory on a warm worker, which carries the full
+/// read-only set; [strictTaskTools] cold-starts instead when the list is narrower.
 class TaskRunner {
   TaskRunner({
     required this.settings,
     this.memory,
     this.skills,
     this.harnessOverride,
+    this.workers,
+    this.strictTaskTools = false,
   });
 
   final AppSettings settings;
   final MemoryStore? memory;
   final SkillStore? skills;
 
+  /// The app's read-only pool; null cold-starts every run.
+  final WorkerPool? workers;
+
+  /// Honour the Review model's narrower tool list at the cost of a cold start.
+  /// Off by default: the warm worker's full read-only set covers the task.
+  final bool strictTaskTools;
+
   /// Injected by tests, which run a fake instead of Pi.
   final AgentHarness Function()? harnessOverride;
 
-  AgentHarness? _harness;
+  final Set<AgentHarness> _active = {};
+  final Set<AgentWorker> _warm = {};
 
-  /// The id the subagent's complete_task and block_task report on. Written for
-  /// the duration of the run so the extension never guesses which task it is.
   File get _current =>
       File('${settings.dataDir.path}/workspace/.pocket/task-current');
 
   /// `running` means the turn ended and the controller still has to drain the
   /// subagent's command; `failed` means it could not run or errored.
   Future<TaskStatus> run(Task task) async {
+    final override = harnessOverride;
+    final warm = override == null && _runsWarm(task);
+    final lease = warm ? await workers!.acquire() : null;
+    if (warm && lease == null) return TaskStatus.failed;
+    // Each run names its own file so two warm workers, or a strict cold run
+    // beside one, cannot overwrite which task complete_task reports on.
+    final guestFile = lease == null && override == null
+        ? 'task-${task.id}.current'
+        : null;
+    final file = lease != null
+        ? File(lease.worker.taskFile)
+        : guestFile != null
+        ? File('${settings.dataDir.path}/workspace/.pocket/$guestFile')
+        : _current;
     try {
-      _current.parent.createSync(recursive: true);
-      _current.writeAsStringSync(task.id);
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(task.id);
     } catch (e) {
       debugPrint('tasks: could not mark the current task: $e');
+      await lease?.release();
       return TaskStatus.failed;
     }
     AgentHarness? harness;
     try {
-      final override = harnessOverride;
       if (override != null) {
         harness = override();
+        _active.add(harness);
+        await harness
+            .send(buildTaskPrompt(task))
+            .forEach((event) {})
+            .timeout(const Duration(minutes: 10));
+      } else if (lease != null) {
+        final worker = lease.worker;
+        _warm.add(worker);
+        await worker
+            .run(buildTaskPrompt(task), origin: 'task:${task.id}')
+            .forEach((event) {})
+            .timeout(const Duration(minutes: 10));
       } else {
         final choice = await buildHarness(
           settings,
@@ -66,6 +107,7 @@ class TaskRunner {
           sessionId: 'task-${task.id}',
           onlyTools: task.tools,
           extraTools: const ['complete_task', 'block_task'],
+          taskFile: guestFile,
           model: taskModelFor(task, settings),
           origin: 'task:${task.id}',
         );
@@ -74,35 +116,58 @@ class TaskRunner {
           return TaskStatus.failed;
         }
         harness = choice.harness;
+        _active.add(harness);
+        await harness
+            .send(buildTaskPrompt(task))
+            .forEach((event) {})
+            .timeout(const Duration(minutes: 10));
       }
-      _harness = harness;
-      await harness
-          .send(buildTaskPrompt(task))
-          .forEach((event) {})
-          .timeout(const Duration(minutes: 10));
       return TaskStatus.running;
     } on TimeoutException {
+      // The stream is cancelled, but Pi keeps working. Kill the process so the
+      // next run on this worker does not share it with a stale turn.
+      await lease?.worker.abort();
       return TaskStatus.failed;
     } catch (e) {
       debugPrint('tasks: $e');
       return TaskStatus.failed;
     } finally {
-      _harness = null;
-      await harness?.dispose();
+      if (harness != null) _active.remove(harness);
+      if (lease != null) _warm.remove(lease.worker);
+      await lease?.release();
+      if (harness != null) await harness.dispose();
       try {
-        if (_current.existsSync()) _current.deleteSync();
+        if (file.existsSync()) file.deleteSync();
       } catch (e) {
         debugPrint('tasks: could not clear the current task: $e');
       }
     }
   }
 
+  bool _runsWarm(Task task) =>
+      workers != null && !(strictTaskTools && _narrower(task));
+
+  /// The Review model chose fewer tools than the warm set. A warm worker would
+  /// ignore that; a cold start is the only way to honour it.
+  bool _narrower(Task task) {
+    if (task.tools.isEmpty) return false;
+    final kept = task.tools.where(readOnlyToolNames.contains).toSet();
+    return kept.length < readOnlyToolNames.length;
+  }
+
   /// The user started a turn or the app is leaving; the subagent stops rather
   /// than finishing against a session nobody is watching.
   Future<void> cancel() async {
-    final harness = _harness;
-    _harness = null;
-    await harness?.dispose();
+    final harnesses = List<AgentHarness>.of(_active);
+    final warm = List<AgentWorker>.of(_warm);
+    _active.clear();
+    _warm.clear();
+    for (final worker in warm) {
+      await worker.abort();
+    }
+    for (final harness in harnesses) {
+      await harness.dispose();
+    }
   }
 }
 

@@ -13,6 +13,7 @@ Future<RpcHarness> fakePi(
   CallAudit? audit,
   String origin = 'chat',
   String sessionId = 'pocket',
+  bool freshSession = false,
 }) async {
   final directory = await Directory.systemTemp.createTemp('rpc_harness_test_');
   final file = File('${directory.path}/pi.sh');
@@ -25,6 +26,7 @@ Future<RpcHarness> fakePi(
     audit: audit,
     origin: origin,
     sessionId: sessionId,
+    freshSession: freshSession,
   );
   addTearDown(() async {
     await harness.dispose();
@@ -154,11 +156,79 @@ read -r again
     await harness.dispose();
   });
 
+  test(
+    'a fresh-session worker switches sessions and keeps the process',
+    () async {
+      final directory = Directory.systemTemp.createTempSync('rpc_session_');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final audit = CallAudit(directory: directory);
+      final harness = await fakePi(
+        r'''
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed 's/.*"id":"\([^"]*\)".*/\1/')
+  case "$line" in
+    *'"type":"new_session"'*)
+      printf '{"id":"%s","type":"response","command":"new_session","success":true,"data":{"cancelled":false}}\n' "$id"
+      ;;
+    *'"type":"get_state"'*)
+      printf '{"id":"%s","type":"response","command":"get_state","success":true,"data":{"sessionId":"s-42"}}\n' "$id"
+      ;;
+    *'"type":"prompt"'*)
+      printf '%s\n' '{"type":"tool_execution_start","toolCallId":"c1","toolName":"read","args":{}}'
+      printf '%s\n' '{"type":"tool_execution_end","toolCallId":"c1","result":"ok","isError":false,"durationMs":2}'
+      printf '%s\n' '{"type":"agent_settled","aborted":false}'
+      ;;
+  esac
+done
+''',
+        audit: audit,
+        freshSession: true,
+      );
+
+      harness.origin = 'task:t-9';
+      final first = await harness.send('one').toList();
+
+      expect(first.whereType<AgentFailed>(), isEmpty);
+      expect(first.whereType<AgentSettled>(), hasLength(1));
+      // get_state names the session new_session created, not the launch id.
+      expect(harness.sessionId, 's-42');
+      final row = jsonDecode(audit.tail().single) as Map<String, Object?>;
+      expect(row['session'], 's-42');
+      expect(row['origin'], 'task:t-9');
+
+      harness.origin = 'review';
+      final second = await harness.send('two').toList();
+      expect(second.whereType<AgentSettled>(), hasLength(1));
+      expect(
+        jsonDecode(audit.tail().last)['origin'],
+        'review',
+        reason: 'a warm worker relabels each run',
+      );
+    },
+  );
+
+  test(
+    'a refused new_session fails the run instead of reusing context',
+    () async {
+      final harness = await fakePi(r'''
+read -r line
+id=$(printf '%s' "$line" | sed 's/.*"id":"\([^"]*\)".*/\1/')
+printf '{"id":"%s","type":"response","command":"new_session","success":false,"error":"cancelled"}\n' "$id"
+''', freshSession: true);
+
+      final events = await harness.send('go').toList();
+
+      expect(failureOf(events), contains('fresh session'));
+      expect(harness.sessionId, 'pocket');
+    },
+  );
+
   test('tool events become audit records with origin and parent', () async {
     final directory = Directory.systemTemp.createTempSync('rpc_audit_');
     addTearDown(() => directory.deleteSync(recursive: true));
     final audit = CallAudit(directory: directory);
-    final harness = await fakePi(r'''
+    final harness = await fakePi(
+      r'''
 read -r line
 printf '%s
 ' '{"type":"tool_execution_start","toolCallId":"c1","toolName":"codemode","args":{"code":"await tools.read()"}}'
@@ -170,7 +240,11 @@ printf '%s
 ' '{"type":"tool_execution_end","toolCallId":"c1","result":{"ok":true},"isError":false,"durationMs":9}'
 printf '%s
 ' '{"type":"agent_settled","aborted":false}'
-''', audit: audit, origin: 'task:t-1', sessionId: 'task-t-1');
+''',
+      audit: audit,
+      origin: 'task:t-1',
+      sessionId: 'task-t-1',
+    );
 
     final events = await harness.send('go').toList();
 
@@ -249,9 +323,7 @@ printf '%s
         .readAsLinesSync()
         .map((line) => jsonDecode(line) as Map<String, Object?>)
         .toList();
-    final names = rows
-        .map((row) => '${row['layer']}/${row['name']}')
-        .toList();
+    final names = rows.map((row) => '${row['layer']}/${row['name']}').toList();
     expect(
       names,
       containsAll(['harness/cold_start', 'model/first_token', 'turn/total']),

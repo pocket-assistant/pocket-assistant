@@ -269,7 +269,7 @@ version, and `AGENTS.md` for the repo-specific traps.
 |---|---|
 | **Home** | The agent's A2UI board with the Pocket catalog. The app supplies the frame, empty state, composing state and action bridge. The date in the empty state is the app's; every card on a board is the agent's |
 | **Chat** | One persistent session: a status line while Pi works, then the final answer. No tool cards, ever. Home actions arrive as visible user turns; the composer is inert while a turn is in flight |
-| **Tasks** | The agent files tasks; a read-only subagent runs one at a time and reports back. The user can start, stop, delete and open a review prompt in Chat |
+| **Tasks** | The agent files tasks; read-only subagents run up to the pool size (two), queue the rest, and report back. The user can start, stop, delete and open a review prompt in Chat |
 | **Proactivity** | The loop's controls: enabled, interval chips, per-weekday off hours, city, °C/°F, calendar permission, last outcome, **Run now** |
 | **Settings → Providers** | Provider list and model picker. Choosing a provider starts its model fetch; the key stays on the Settings screen |
 | **Settings** | Provider/model/key, version, updates, runtime install. The key is written only to secure storage |

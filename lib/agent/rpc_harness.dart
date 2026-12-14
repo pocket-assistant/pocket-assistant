@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -12,7 +13,7 @@ import 'agent_harness.dart';
 /// Only the records the UI needs are interpreted. Everything else is ignored on
 /// purpose — a client that reacts to every event eventually renders tool calls,
 /// and Chat is not allowed to show those.
-class RpcHarness implements AgentHarness {
+class RpcHarness implements AgentHarness, RunOrigin {
   RpcHarness({
     required this.executable,
     required this.arguments,
@@ -22,6 +23,7 @@ class RpcHarness implements AgentHarness {
     this.audit,
     this.sessionId = 'pocket',
     this.origin = 'chat',
+    this.freshSession = false,
   });
 
   /// Usually the proot binary; it launches Pi inside the Alpine rootfs.
@@ -37,11 +39,20 @@ class RpcHarness implements AgentHarness {
   /// Side channel for the call audit. Null keeps the old behaviour: tool events
   /// stay invisible to the app.
   final CallAudit? audit;
-  final String sessionId;
+
+  /// The active Pi session. A warm worker replaces it per run, so this is read
+  /// at the time a row is written rather than captured at construction.
+  String sessionId;
 
   /// `chat`, `proactive`, `task:<id>` or `review`. Proactive and review share
-  /// a Pi session, so the session id alone cannot tell them apart.
-  final String origin;
+  /// a Pi session, so the session id alone cannot tell them apart. A warm worker
+  /// sets this before each run.
+  String origin;
+
+  /// Start a new session inside the live process before each prompt. This is
+  /// what makes one warm read-only worker safe to reuse: no run inherits the
+  /// previous run's messages.
+  final bool freshSession;
 
   Process? _process;
   StreamSubscription<String>? _stdout;
@@ -56,6 +67,7 @@ class RpcHarness implements AgentHarness {
     // Each turn starts empty. Reusing the previous buffer makes turn two repeat
     // turn one, which reads as the model answering twice.
     _buffer = '';
+    final runOrigin = origin;
 
     final turnClock = Stopwatch()..start();
     // Only a process this turn started is a cold start; a warm Pi's first record
@@ -68,6 +80,15 @@ class RpcHarness implements AgentHarness {
     } on ProcessException catch (e) {
       yield AgentFailed('Pi could not start: ${e.message}');
       return;
+    }
+
+    if (freshSession) {
+      final switched = await _beginSession(process);
+      if (!switched) {
+        _resetProcess(process);
+        yield const AgentFailed('Pi could not start a fresh session.');
+        return;
+      }
     }
 
     final id = 'req-${_nextId++}';
@@ -127,7 +148,7 @@ class RpcHarness implements AgentHarness {
               'harness',
               'cold_start',
               ms: watch.elapsedMilliseconds,
-              meta: {'origin': origin},
+              meta: {'origin': runOrigin},
             );
           }
         }
@@ -143,19 +164,19 @@ class RpcHarness implements AgentHarness {
                   'model',
                   'first_token',
                   ms: waited.elapsedMilliseconds,
-                  meta: {'origin': origin},
+                  meta: {'origin': runOrigin},
                 );
               }
               yield AgentTextDelta(_accumulate(delta));
             }
           }
         } else if (type == 'tool_execution_start') {
-          _recordToolEvent(record, id);
+          _recordToolEvent(record, id, runOrigin);
           // Tools exist but never surface in Chat; the label is all the user sees.
           yield const AgentStatusChanged('Working…');
         } else if (type == 'tool_execution_end') {
           // Tool durations live in CallAudit's calls.jsonl; one source of truth.
-          _recordToolEvent(record, id);
+          _recordToolEvent(record, id, runOrigin);
         } else if (type == 'response') {
           // A prompt that Pi refuses is answered with success:false, not with an
           // agent event. Waiting for agent_settled here would hang forever.
@@ -210,7 +231,13 @@ class RpcHarness implements AgentHarness {
       deadline?.cancel();
       if (identical(_turnRecords, turn)) _turnRecords = null;
       await turn.close();
-      _timeTurn(turnClock, settled: settled, cpuBefore: cpuBefore, process: process);
+      _timeTurn(
+        turnClock,
+        runOrigin,
+        settled: settled,
+        cpuBefore: cpuBefore,
+        process: process,
+      );
     }
   }
 
@@ -218,7 +245,8 @@ class RpcHarness implements AgentHarness {
   /// sampler: coarse on purpose. It separates "CPU" from "waiting"; attributing
   /// time inside the turn needs the deep dive in docs/OPTIMIZE.md.
   void _timeTurn(
-    Stopwatch clock, {
+    Stopwatch clock,
+    String origin, {
     required bool settled,
     int? cpuBefore,
     Process? process,
@@ -244,8 +272,67 @@ class RpcHarness implements AgentHarness {
     PerfLog.flush();
   }
 
+  /// Starts an empty session in the live process. `new_session` is Pi 1.8's RPC
+  /// command for it; `get_state` supplies the id the new session got, which is
+  /// what audit and perf rows must name.
+  Future<bool> _beginSession(Process process) async {
+    final switched = await _request(process, 'new_session');
+    if (switched == null || switched['success'] != true) return false;
+    final data = switched['data'];
+    if (data is Map && data['cancelled'] == true) return false;
+    final state = await _request(process, 'get_state');
+    if (state == null || state['success'] != true) return false;
+    final info = state['data'];
+    final id = info is Map ? info['sessionId'] : null;
+    if (id is String && id.isNotEmpty) sessionId = id;
+    return true;
+  }
+
+  /// One RPC command and its response. Records that arrive while no turn is
+  /// running have nowhere else to go, so this owns the stdout route briefly.
+  Future<Map<String, Object?>?> _request(Process process, String type) async {
+    final id = 'session-${_nextId++}';
+    final records = StreamController<Map<String, Object?>>();
+    final response = Completer<Map<String, Object?>?>();
+    final subscription = records.stream.listen(
+      (record) {
+        if (record['type'] == 'response' &&
+            record['id'] == id &&
+            !response.isCompleted) {
+          response.complete(record);
+        }
+      },
+      onError: (Object error, StackTrace stack) {
+        if (!response.isCompleted) response.completeError(error, stack);
+      },
+      onDone: () {
+        // The process exited while the command was in flight.
+        if (!response.isCompleted) response.complete(null);
+      },
+    );
+    final previous = _turnRecords;
+    _turnRecords = records;
+    try {
+      process.stdin.writeln(jsonEncode({'id': id, 'type': type}));
+      await process.stdin.flush();
+      return await response.future.timeout(const Duration(seconds: 30));
+    } on TimeoutException {
+      return null;
+    } catch (_) {
+      return null;
+    } finally {
+      await subscription.cancel();
+      if (identical(_turnRecords, records)) _turnRecords = previous;
+      await records.close();
+    }
+  }
+
   /// The audit never fails a turn: a broken sink is logged and forgotten.
-  void _recordToolEvent(Map<String, Object?> record, String turn) {
+  void _recordToolEvent(
+    Map<String, Object?> record,
+    String turn,
+    String origin,
+  ) {
     final audit = this.audit;
     if (audit == null) return;
     try {
@@ -296,15 +383,18 @@ class RpcHarness implements AgentHarness {
       environment: environment,
     );
     _pending.clear();
-    process.stderr.transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
-      _pending.add(line);
-      // Only the tail is ever shown with an error; a long session must not keep
-      // every warning it ever printed.
-      if (_pending.length > 50) _pending.removeAt(0);
-      // Pi writes diagnostics to stderr and protocol records to stdout; without this
-      // an MCP server that fails to connect is invisible on the device.
-      debugPrint('pi: $line');
-    });
+    process.stderr
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen((line) {
+          _pending.add(line);
+          // Only the tail is ever shown with an error; a long session must not keep
+          // every warning it ever printed.
+          if (_pending.length > 50) _pending.removeAt(0);
+          // Pi writes diagnostics to stderr and protocol records to stdout; without this
+          // an MCP server that fails to connect is invisible on the device.
+          debugPrint('pi: $line');
+        });
     _listenTo(process);
     process.exitCode.then((_) {
       if (identical(_process, process)) _process = null;

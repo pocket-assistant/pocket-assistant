@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../agent/agent_harness.dart';
 import '../agent/harness_factory.dart';
+import '../agent/worker_pool.dart';
 import '../memory/memory_store.dart';
 import '../settings/app_settings.dart';
 import '../skills/skill_store.dart';
@@ -24,16 +25,26 @@ class ProactiveRunner {
     required this.settings,
     this.memory,
     this.skills,
+    this.workers,
   });
 
   final AppSettings settings;
   final MemoryStore? memory;
   final SkillStore? skills;
 
+  /// The app's read-only pool. Null cold-starts one Pi for the run.
+  final WorkerPool? workers;
+
   AgentHarness? _harness;
+  WorkerLease? _lease;
+  bool _cancelled = false;
 
   /// Returns `updated`, `nothing`, `failed` or `unavailable`.
   Future<String> run(DayContext context) async {
+    _cancelled = false;
+    final pool = workers;
+    if (pool != null) return _runWarm(pool, context);
+
     HarnessChoice choice;
     try {
       choice = await buildHarness(
@@ -72,18 +83,65 @@ class ProactiveRunner {
     return failed ? 'failed' : 'ran';
   }
 
-  /// The user started a turn. A background process must not share the Chat
-  /// session with a live one, so the run is stopped rather than queued.
+  Future<String> _runWarm(WorkerPool pool, DayContext context) async {
+    final lease = await pool.acquire();
+    if (lease == null) return 'unavailable';
+    // The user started a turn while this run was queued behind the pool.
+    if (_cancelled) {
+      await lease.release();
+      return 'failed';
+    }
+    _lease = lease;
+    var failed = false;
+    try {
+      await lease.worker
+          .run(buildProactivePrompt(context), origin: 'proactive')
+          .forEach((event) {
+            if (event is AgentFailed) failed = true;
+          })
+          .timeout(const Duration(minutes: 2));
+    } on TimeoutException {
+      // The cancelled stream does not stop Pi; kill the stale turn before the
+      // worker goes back to the pool.
+      await lease.worker.abort();
+      failed = true;
+    } catch (_) {
+      failed = true;
+    } finally {
+      _lease = null;
+      await lease.release();
+    }
+    return failed ? 'failed' : 'ran';
+  }
+
+  /// The user started a turn. Stop the run rather than queue behind it; the
+  /// worker returns to the pool on the next run.
   Future<void> cancel() async {
+    _cancelled = true;
     final harness = _harness;
+    final lease = _lease;
     _harness = null;
+    _lease = null;
+    // The run's own finally releases the worker once the killed process's
+    // stream ends; releasing here would hand it out mid-abort.
+    await lease?.worker.abort();
     await harness?.dispose();
   }
 }
 
+/// Serializes the file's read-and-delete: two warm workers can finish at once,
+/// and a concurrent drain would delete a line the other never read.
+Future<void> _chatPostDrain = Future.value();
+
 /// Messages a proactive turn chose to post, drained after the run. The friend
 /// appends to the file; the app owns the transcript.
-Future<List<String>> drainChatPosts(Directory dataDir) async {
+Future<List<String>> drainChatPosts(Directory dataDir) {
+  final next = _chatPostDrain.then((_) => _drainChatPosts(dataDir));
+  _chatPostDrain = next.then((_) {}, onError: (Object _) {});
+  return next;
+}
+
+Future<List<String>> _drainChatPosts(Directory dataDir) async {
   final file = File('${dataDir.path}/workspace/.pocket/chat-post.jsonl');
   if (!file.existsSync()) return const [];
   final texts = <String>[];

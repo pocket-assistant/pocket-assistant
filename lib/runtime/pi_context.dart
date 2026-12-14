@@ -804,7 +804,9 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 const dir = "/workspace/.pocket";
 const commands = dir + "/task-commands.jsonl";
 const store = dir + "/tasks.json";
-const current = dir + "/task-current";
+// The app gives each warm worker its own file; the fallback keeps a cold
+// process working.
+const current = process.env.POCKET_TASK_FILE || dir + "/task-current";
 
 function append(command: Record<string, unknown>) {
   mkdirSync(dir, { recursive: true });

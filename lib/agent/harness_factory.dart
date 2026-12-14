@@ -83,6 +83,22 @@ class MissingKeyHarness implements AgentHarness {
   Future<void> dispose() async {}
 }
 
+/// The tools a read-only run may use. A task's planned list is filtered against
+/// this set, so a subagent cannot be widened into bash or edits by asking.
+const readOnlyToolNames = {
+  'read',
+  'grep',
+  'find',
+  'ls',
+  'codemode',
+  'render_home',
+  'read_day',
+  'preview_home',
+  'read_docs',
+  'read_changelog',
+  'post_to_chat',
+};
+
 /// Pi's argv for one session. The built-in tools run inside the PRoot rootfs,
 /// and codemode lets the model call them from JavaScript. Pi does not ask before
 /// a tool call, so the rootfs is the boundary.
@@ -95,35 +111,23 @@ List<String> buildPiArgs(
   List<String> extraTools = const [],
   List<String>? onlyTools,
   String? model,
+  bool ephemeral = false,
 }) {
   final deviceTools = devtools
       ? ',device_info,device_logcat,device_dumpsys,device_screenshot,device_packages,device_activity,perf_deep'
       : '';
-  // Read-only runs share the Chat session but get no shell, no edits and no
-  // file writes. Home, the day snapshot and an explicit chat post are its only
-  // outputs, and it cannot touch the device tools.
+  // Read-only runs get no shell, no edits and no file writes. Home, the day
+  // snapshot and an explicit chat post are its only outputs, and it cannot
+  // touch the device tools.
   //
-  // A task names the tools it needs; only names in this set survive, so a main
-  // agent cannot widen a subagent into bash or edits by asking for them.
-  const readOnlyNames = {
-    'read',
-    'grep',
-    'find',
-    'ls',
-    'codemode',
-    'render_home',
-    'read_day',
-    'preview_home',
-    'read_docs',
-    'read_changelog',
-    'post_to_chat',
-  };
+  // A task names the tools it needs; only names in readOnlyToolNames survive,
+  // so a main agent cannot widen a subagent into bash or edits by asking.
   final requested = onlyTools
-      ?.where((name) => readOnlyNames.contains(name))
+      ?.where((name) => readOnlyToolNames.contains(name))
       .toList(growable: false);
   final base = readOnly
       ? (requested == null || requested.isEmpty
-            ? readOnlyNames.toList(growable: false)
+            ? readOnlyToolNames.toList(growable: false)
             : requested)
       : const [
           'read',
@@ -151,8 +155,16 @@ List<String> buildPiArgs(
   final extra = extraTools.isEmpty ? '' : ',${extraTools.join(',')}';
   final args = <String>[
     '--mode', 'rpc',
-    '--session-dir', '/workspace/.pi/sessions',
-    '--session-id', sessionId,
+    // A warm worker switches sessions with new_session per run; persisting
+    // dozens of throwaway session files would only fill the workspace.
+    if (ephemeral)
+      '--no-session'
+    else ...[
+      '--session-dir',
+      '/workspace/.pi/sessions',
+      '--session-id',
+      sessionId,
+    ],
     // --tools is an allowlist. An extension tool that is not named here is
     // registered but disabled, so remember only appears when memory is on.
     '--tools',
@@ -181,6 +193,9 @@ Future<HarnessChoice> buildHarness(
   List<String>? onlyTools,
   String? model,
   String origin = 'chat',
+  bool freshSession = false,
+  bool ephemeral = false,
+  String? taskFile,
 }) async {
   // Credentials come before the runtime: launching Pi without a key only turns
   // a Settings omission into a process that fails later, less clearly.
@@ -302,6 +317,11 @@ Future<HarnessChoice> buildHarness(
       );
     }
     if (git != null) environment.addAll(git.environment);
+    // The tasks extension reads this instead of one shared task-current file:
+    // two warm workers must never complete each other's tasks.
+    if (taskFile != null) {
+      environment['POCKET_TASK_FILE'] = '/workspace/.pocket/$taskFile';
+    }
 
     final harness = RpcHarness(
       executable: layout.proot,
@@ -316,6 +336,7 @@ Future<HarnessChoice> buildHarness(
           extraTools: extraTools,
           onlyTools: onlyTools,
           model: chosenModel,
+          ephemeral: ephemeral,
         ),
       ]),
       workingDirectory: layout.dataDir.path,
@@ -323,6 +344,7 @@ Future<HarnessChoice> buildHarness(
       audit: CallAudit(directory: Directory('${layout.workspace}/.pocket')),
       sessionId: sessionId,
       origin: origin,
+      freshSession: freshSession,
     );
 
     AgentHarness managed = harness;
@@ -348,11 +370,17 @@ Future<HarnessChoice> buildHarness(
 }
 
 /// Keeps the git/gh proxy alive for exactly as long as the harness that needs it.
-class _GitHubHarness implements AgentHarness {
+class _GitHubHarness implements AgentHarness, RunOrigin {
   _GitHubHarness(this._inner, this._proxy);
 
   final AgentHarness _inner;
   final GitHubProxy _proxy;
+
+  @override
+  set origin(String value) {
+    final inner = _inner;
+    if (inner is RunOrigin) (inner as RunOrigin).origin = value;
+  }
 
   @override
   Stream<AgentEvent> send(String text) => _inner.send(text);

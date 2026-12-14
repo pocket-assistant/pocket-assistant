@@ -4,7 +4,6 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pocketassistant/agent/agent_harness.dart';
-import 'package:pocketassistant/proactive/proactive_gate.dart';
 import 'package:pocketassistant/settings/app_settings.dart';
 import 'package:pocketassistant/tasks/task.dart';
 import 'package:pocketassistant/tasks/task_controller.dart';
@@ -45,7 +44,6 @@ void main() {
     current = File('${data.path}/workspace/.pocket/task-current');
     commands = File('${data.path}/workspace/.pocket/task-commands.jsonl');
     settings = AppSettings(dataDir: data);
-    ProactiveGate.endProactive();
   });
   tearDown(() => data.deleteSync(recursive: true));
 

@@ -79,10 +79,14 @@ same content is hosted at
   `home.png` (rendered Home), `memory-inbox.jsonl`, `report-inbox.jsonl`
   (bug drafts the app files), the docs copy and `changelog.md` (release notes
   for this build).
-- Chat is the `pocket` session. A proactive run has its own
-  `pocket-proactive` session, a review has `pocket-review`, and a task subagent
-  gets `task-<id>`. None of them sees or appends to the Chat session; only
-  `post_to_chat` puts a line in the transcript.
+- Chat is the `pocket` session. A proactive run, a review and a task subagent
+  each start an empty session in one of two warm read-only workers; none of
+  them sees or appends to the Chat session. At most two background runs overlap,
+  and a third waits in the pool. Only `post_to_chat` puts a line in the
+  transcript.
+- The two workers keep the full read-only tool set. When the Review model picks
+  a narrower list for a task, that list is advisory unless the app was built
+  with `strictTaskTools`, which cold-starts the task with exactly that list.
 - A line the app posts is labelled `[proactive]`, `[task]` or `[review]`, and
   the app adds that line to your next prompt so a vague follow-up has something
   to point at. It is context from the app, not a request the user typed.
@@ -98,7 +102,7 @@ same content is hosted at
 | `preview_home` | Return the rendered Home screenshot. |
 | `read_docs` | Read this handbook (sections by topic, or `all`). |
 | `read_changelog` | What changed in previous releases, filtered for the installed build and channel. Omit `versions` for the list, pass a count or `all`. |
-| `create_task`, `start_task`, `check_tasks` | File read-only work for a subagent, start it now, and read the results. The app names the task with the Task model and the Review model chooses its read-only tools; `create_task`'s title and tools are only hints. |
+| `create_task`, `start_task`, `check_tasks` | File read-only work for a subagent, start it now, and read the results. The app names the task with the Task model and the Review model chooses its read-only tools; `create_task`'s title and tools are only hints, and the planned list is advisory on a warm worker. |
 | `post_to_chat` | One short message to Chat from a proactive or task run; nothing posts otherwise. |
 | `device_info`, `device_logcat`, `device_dumpsys`, `device_screenshot`, `device_packages`, `device_activity` | The phone's shell through Developer Tools, when it is on. Read-only here; writes belong to the LA agent. `device_dumpsys` takes an optional `package`, required for `gfxinfo`, which returns that app's frame stats. |
 | `perf_deep` | A short system trace through the phone's own `perfetto` (sched, freq, binder, gfx, view), written under `/workspace/.pocket/perf/` with its path and size. Developer Tools only: it covers the whole phone, not just this app, and can be tens of MB. Open it at `ui.perfetto.dev`. |
@@ -183,6 +187,7 @@ ChatScreen ── Conversation ── RpcHarness ── stdin/stdout JSONL ─�
 |---|---|---|
 | UI | `lib/screens/chat_screen.dart`, `lib/agent/conversation.dart` | One transcript, one status line, one answer |
 | Harness | `lib/agent/rpc_harness.dart` | Pi's JSONL RPC over a child process |
+| Workers | `lib/agent/pi_worker.dart`, `lib/agent/worker_pool.dart` | Warm read-only Pi processes, one session per run |
 | Choice | `lib/agent/harness_factory.dart` | Builds a real harness or explains why not |
 | Process | `lib/runtime/proot_runtime.dart` | PRoot argv and environment |
 | Paths | `lib/runtime/runtime_layout.dart` | Where every artefact lives, and `isReady` |
@@ -264,6 +269,45 @@ notification from appearing in the next answer.
 
 The text buffer is reset at the top of every `send`. Reusing it makes turn two
 repeat turn one, which reads as the model answering twice.
+
+### Warm read-only workers
+
+Chat keeps one Pi process for one conversation. Task runs, task reviews and
+proactive runs are different: they are independent, and each needs a clean
+session. They share a pool of **two warm read-only workers** instead of starting
+Pi per run.
+
+```
+WorkerPool (capacity 2)
+  ├── WarmPiWorker 0 ── Pi (read-only tools) ── new_session → prompt → settle
+  └── WarmPiWorker 1 ── Pi (read-only tools) ── new_session → prompt → settle
+```
+
+Each worker is one persistent RPC process started with `--no-session` and the
+fixed read-only allowlist plus `complete_task`/`block_task`. Before every run
+`RpcHarness` sends:
+
+```json
+{"id":"session-1","type":"new_session"}
+{"id":"session-2","type":"get_state"}
+```
+
+`new_session` (Pi 1.8, RPC) starts an empty session in the live process. Its
+response does not carry the new id, so `get_state` supplies it; audit and perf
+rows then name the session that actually ran, not the process's launch id. The
+next command is the normal `prompt` with the run's origin
+(`task:<id>`, `review`, `proactive`) in the audit rows. A refused or timed-out
+switch kills the process and fails the run rather than reusing old context.
+
+The pool is the only limit on background concurrency: two workers mean two of a
+task, a review and a proactive run at once. A third waits in the pool's queue.
+Chat has its own single turn and never waits on the pool; a background run never
+blocks the user. A task's `task-current` file is per worker (via
+`POCKET_TASK_FILE`), so two subagents cannot complete each other's tasks.
+
+The Review model's narrower tool list is advisory on a warm worker, which keeps
+the full read-only set. `strictTaskTools` (off by default) cold-starts a task
+whose planned list is narrower, with exactly that list.
 
 ### Timeouts and failure
 
@@ -565,19 +609,19 @@ A settings change does not throw the transcript away. `Conversation` owns the
 messages, `replaceHarness` disposes the old process and swaps in the new one,
 and Pi reloads its own session from disk.
 
-### Proactive
+### Proactive, tasks and reviews
 
-A separate process per run: `buildHarness(..., sessionId: 'pocket-proactive',
-readOnly: true)`, the same memory, skills and `mcp.json`, and `dispose()` in a
-`finally`. It has its own session, so it neither inherits nor appends to the Chat
-conversation, and a read-only tool allowlist on top; `post_to_chat` is its only
-message path. A finished task is reviewed in `pocket-review` the same way. `ProactiveRunner` puts a
-2-minute ceiling on the whole turn, well inside the harness's own 15-minute
-timeout.
+They take a worker from the pool, start a fresh session in it, and release the
+worker in a `finally`. The process, extensions, rootfs and `mcp.json` are shared
+with the other worker; only the session is new. Each run has an origin in the
+audit log and a 2-minute ceiling (tasks: 10 minutes), well inside the harness's
+own 15-minute timeout.
 
-The loop wakes on launch, on resume, on an in-app timer, and from a WorkManager
-worker when the app is closed, at the user's interval. A run is skipped while
-Chat is busy.
+The proactive loop wakes on launch, on resume, on an in-app timer, and from a
+WorkManager worker when the app is closed, at the user's interval. It no longer
+waits for Chat to be idle: the two run side by side on different processes.
+Chat still cancels an in-flight proactive run before a user turn, because both
+may write Home and the user's action should win.
 
 ### When the harness is rebuilt
 
@@ -624,15 +668,16 @@ fresh one.
   `connectors.json`, or the memory and skill stores. Those are app-owned files,
   and the guest's copies are regenerated on every harness build.
 
-### Read-only proactive runs
+### Read-only runs
 
 The proactive prompt says the run is read-only, and the run is expected to answer
 `NOTHING` rather than change the board when there is nothing worth showing.
-That is an instruction, **not an enforced restriction**: the proactive session
-gets the same tool allowlist as Chat, so a model that ignores the prompt could
-still write. The intended output is one `render_home` call, and the app bounds
-and validates whatever it reads back, so a direct write to `home.json` gets the
-same validation as a composed board.
+That is backed by the allowlist: a read-only worker has no `bash`, `write` or
+`edit`, and the tasks extension only appends commands the app applies. The
+intended output is one `render_home` call, and the app bounds and validates
+whatever it reads back, so a direct write to `home.json` gets the same
+validation as a composed board. There is still no approval gate: a read-only run
+can read anything in `/workspace` and call `post_to_chat`.
 
 ### The approval gate is not built
 
@@ -674,8 +719,12 @@ a credential; the guest receives only the certificate.
 - **One GitHub account.** `GitHubProxy.forConnectors` uses the first `github`
   connection; multiple accounts would need a host path and token per connection.
 - **Session tokens expire before long sessions do.** The five-minute margin
-  restart covers most of it; a session that outlives its token without crossing
-  that check loses its MCP tools silently.
+  restart covers Chat. A warm worker reads `mcp.json` once when it starts and
+  keeps that session until the app restarts or the worker dies, so a background
+  run can lose its MCP tools after the token expires.
+- **Two extra Pi processes.** The pool holds up to two warm Pi processes with
+  the rootfs mapped, each with its own session and MCP connections. They are
+  built lazily on the first background run, not at launch.
 - **No backend.** Everything — settings, memory, skills, sessions, the runtime —
   lives on the device. Nango and the model provider are the only services the
   app itself needs.
@@ -1023,7 +1072,7 @@ budget: enabled · today's off hours · interval since the last run
 DayContext: time · calendar · weather · memory · last outcome
         │
         ▼
-one Pi turn in the pocket-proactive session (read-only)
+one Pi turn in a fresh session on a warm read-only worker
         │
         ▼
 render_home → Home reloads, or nothing changes
@@ -1039,10 +1088,12 @@ render_home → Home reloads, or nothing changes
 | WorkManager | `ProactiveWorker` → `BackgroundProactive.runTick()` | wakes a closed app; the platform floor is 15 minutes |
 | Manual | `ProactiveController.runNow()` | `force: true`, bypasses enabled, off hours and the interval |
 
-Two guards run before anything else: a run already in flight is skipped
-(`ProactiveGate`), and Chat busy skips a run (`isChatBusy`), so a user turn
-always wins. A WorkManager wake is not an exact alarm: the platform may delay
-it, and the run itself decides whether the interval has passed.
+One guard runs before anything else: a run already in flight is skipped. The
+pool's two workers bound the work, not Chat: a proactive run can overlap a task
+or a Chat turn. Chat still cancels a live proactive run before a user turn,
+because both may write Home. A WorkManager wake is not an exact alarm: the
+platform may delay it, and the run itself decides whether the interval has
+passed.
 
 ## Interval and off hours
 
@@ -1162,11 +1213,12 @@ delete Home.
 
 `lib/proactive/proactive_runner.dart` performs exactly one agent turn.
 
-- It builds a read-only harness with `sessionId: 'pocket-proactive'`, its own
-  session. A run does not inherit the Chat conversation and its turn never
-  lands in the transcript; `post_to_chat` is the only way it speaks to the
-  user. The same split is why nothing has to restart Pi after a run: the Chat
-  session was never touched.
+- It takes a worker from the read-only pool and starts a fresh session in it
+  (`new_session`), so a run does not inherit the Chat conversation or a previous
+  run's context, and its turn never lands in the transcript; `post_to_chat` is
+  the only way it speaks to the user. The same split is why nothing has to
+  restart Pi after a run: the Chat session was never touched. Without a pool
+  (the WorkManager isolate), it cold-starts its own read-only Pi instead.
 - It shares the app's memory, skills and generated extensions, and it is built
   without connectors, so it never receives the git/gh proxy.
 - It shares the app-wide `ProviderProxy`. The proxy belongs to the app, not to a
@@ -1197,12 +1249,12 @@ has no shell, edits or writes, and its outputs are Home and one optional
 `lib/proactive/proactive_controller.dart` owns selection, context, the run and
 the outcome. `maybeRun` works in this order:
 
-1. Skip if a run is in flight or Chat is busy.
+1. Skip if a run is already in flight.
 2. Check `store.canRun(now)` unless forced.
 3. Read the calendar through `CalendarAccess`.
 4. Set `running` and status `Reading your day…`.
 5. Build the `DayContext`, fetching weather with the 30-minute cache.
-6. Write `day.json`, then run one turn.
+6. Write `day.json`, then borrow a worker and run one turn.
 7. Drain `chat-post.jsonl` into Chat; nothing posts unless the run called
    `post_to_chat`. The post is labelled `[proactive]` in the transcript, and the
    next Chat prompt carries it once so "what about that?" has a referent.
@@ -2340,7 +2392,7 @@ version, and `AGENTS.md` for the repo-specific traps.
 |---|---|
 | **Home** | The agent's A2UI board with the Pocket catalog. The app supplies the frame, empty state, composing state and action bridge. The date in the empty state is the app's; every card on a board is the agent's |
 | **Chat** | One persistent session: a status line while Pi works, then the final answer. No tool cards, ever. Home actions arrive as visible user turns; the composer is inert while a turn is in flight |
-| **Tasks** | The agent files tasks; a read-only subagent runs one at a time and reports back. The user can start, stop, delete and open a review prompt in Chat |
+| **Tasks** | The agent files tasks; read-only subagents run up to the pool size (two), queue the rest, and report back. The user can start, stop, delete and open a review prompt in Chat |
 | **Proactivity** | The loop's controls: enabled, interval chips, per-weekday off hours, city, °C/°F, calendar permission, last outcome, **Run now** |
 | **Settings → Providers** | Provider list and model picker. Choosing a provider starts its model fetch; the key stays on the Settings screen |
 | **Settings** | Provider/model/key, version, updates, runtime install. The key is written only to secure storage |

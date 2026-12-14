@@ -21,7 +21,7 @@ budget: enabled · today's off hours · interval since the last run
 DayContext: time · calendar · weather · memory · last outcome
         │
         ▼
-one Pi turn in the pocket-proactive session (read-only)
+one Pi turn in a fresh session on a warm read-only worker
         │
         ▼
 render_home → Home reloads, or nothing changes
@@ -37,10 +37,12 @@ render_home → Home reloads, or nothing changes
 | WorkManager | `ProactiveWorker` → `BackgroundProactive.runTick()` | wakes a closed app; the platform floor is 15 minutes |
 | Manual | `ProactiveController.runNow()` | `force: true`, bypasses enabled, off hours and the interval |
 
-Two guards run before anything else: a run already in flight is skipped
-(`ProactiveGate`), and Chat busy skips a run (`isChatBusy`), so a user turn
-always wins. A WorkManager wake is not an exact alarm: the platform may delay
-it, and the run itself decides whether the interval has passed.
+One guard runs before anything else: a run already in flight is skipped. The
+pool's two workers bound the work, not Chat: a proactive run can overlap a task
+or a Chat turn. Chat still cancels a live proactive run before a user turn,
+because both may write Home. A WorkManager wake is not an exact alarm: the
+platform may delay it, and the run itself decides whether the interval has
+passed.
 
 ## Interval and off hours
 
@@ -160,11 +162,12 @@ delete Home.
 
 `lib/proactive/proactive_runner.dart` performs exactly one agent turn.
 
-- It builds a read-only harness with `sessionId: 'pocket-proactive'`, its own
-  session. A run does not inherit the Chat conversation and its turn never
-  lands in the transcript; `post_to_chat` is the only way it speaks to the
-  user. The same split is why nothing has to restart Pi after a run: the Chat
-  session was never touched.
+- It takes a worker from the read-only pool and starts a fresh session in it
+  (`new_session`), so a run does not inherit the Chat conversation or a previous
+  run's context, and its turn never lands in the transcript; `post_to_chat` is
+  the only way it speaks to the user. The same split is why nothing has to
+  restart Pi after a run: the Chat session was never touched. Without a pool
+  (the WorkManager isolate), it cold-starts its own read-only Pi instead.
 - It shares the app's memory, skills and generated extensions, and it is built
   without connectors, so it never receives the git/gh proxy.
 - It shares the app-wide `ProviderProxy`. The proxy belongs to the app, not to a
@@ -195,12 +198,12 @@ has no shell, edits or writes, and its outputs are Home and one optional
 `lib/proactive/proactive_controller.dart` owns selection, context, the run and
 the outcome. `maybeRun` works in this order:
 
-1. Skip if a run is in flight or Chat is busy.
+1. Skip if a run is already in flight.
 2. Check `store.canRun(now)` unless forced.
 3. Read the calendar through `CalendarAccess`.
 4. Set `running` and status `Reading your day…`.
 5. Build the `DayContext`, fetching weather with the 30-minute cache.
-6. Write `day.json`, then run one turn.
+6. Write `day.json`, then borrow a worker and run one turn.
 7. Drain `chat-post.jsonl` into Chat; nothing posts unless the run called
    `post_to_chat`. The post is labelled `[proactive]` in the transcript, and the
    next Chat prompt carries it once so "what about that?" has a referent.

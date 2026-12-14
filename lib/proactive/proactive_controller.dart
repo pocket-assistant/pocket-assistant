@@ -3,11 +3,11 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../a2ui/home_controller.dart';
+import '../agent/worker_pool.dart';
 import '../memory/memory_store.dart';
 import '../settings/app_settings.dart';
 import '../skills/skill_store.dart';
 import 'day_context.dart';
-import 'proactive_gate.dart';
 import 'proactive_runner.dart';
 import 'proactive_store.dart';
 
@@ -22,7 +22,7 @@ class ProactiveController extends ChangeNotifier {
     required this.home,
     this.memory,
     this.skills,
-    this.isChatBusy,
+    this.workers,
     this.onPost,
     ProactiveStore? store,
     WeatherClient? weather,
@@ -34,13 +34,16 @@ class ProactiveController extends ChangeNotifier {
               settings: settings,
               memory: memory,
               skills: skills,
+              workers: workers,
             );
 
   final AppSettings settings;
   final HomeController home;
   final MemoryStore? memory;
   final SkillStore? skills;
-  final bool Function()? isChatBusy;
+
+  /// The shared read-only pool. Null cold-starts the run.
+  final WorkerPool? workers;
 
   /// A message the run chose to post to Chat. Nothing is posted automatically.
   final void Function(String text)? onPost;
@@ -50,6 +53,7 @@ class ProactiveController extends ChangeNotifier {
   final ProactiveRunner _runner;
 
   bool _running = false;
+  bool _cancelled = false;
   String? _status;
   WeatherSnapshot? _weather;
   DateTime? _weatherAt;
@@ -64,21 +68,27 @@ class ProactiveController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Stop a background turn because the user is about to use Chat.
-  Future<void> cancel() => _runner.cancel();
+  /// Stop a background turn because the user is about to use Chat. A run still
+  /// reading the day is stopped before it borrows a worker.
+  Future<void> cancel() async {
+    _cancelled = true;
+    await _runner.cancel();
+  }
 
   Future<void> maybeRun({bool force = false}) async {
-    if (!ProactiveGate.tryStartProactive()) return;
+    // Claimed before the first await so two triggers cannot both start a run.
+    if (_running) return;
+    _running = true;
+    _cancelled = false;
     try {
       await _maybeRun(force: force);
     } finally {
-      ProactiveGate.endProactive();
+      _running = false;
+      notifyListeners();
     }
   }
 
   Future<void> _maybeRun({required bool force}) async {
-    if (_running) return;
-    if (isChatBusy?.call() ?? false) return;
     final now = DateTime.now();
     if (!force && !store.canRun(now)) return;
 
@@ -88,7 +98,6 @@ class ProactiveController extends ChangeNotifier {
     final signal = force ? 'manual' : 'scheduled';
     if (!force && !store.canRun(DateTime.now())) return;
 
-    _running = true;
     _status = 'Reading your day…';
     notifyListeners();
     try {
@@ -104,6 +113,8 @@ class ProactiveController extends ChangeNotifier {
       // The same snapshot Chat's read_day tool sees. Written before the run so
       // a follow-up question starts from the day the board was built from.
       await writeDayContext(context, dataDir: settings.dataDir);
+      // The user started a turn while the day was being read.
+      if (_cancelled) return;
       final outcome = await _runner.run(context);
       // Only a run that called post_to_chat writes here; the file is the seam
       // between the guest and the transcript.
@@ -129,7 +140,6 @@ class ProactiveController extends ChangeNotifier {
       debugPrint('proactive: $e');
       _status = 'The run failed; Home is unchanged.';
     } finally {
-      _running = false;
       notifyListeners();
     }
   }

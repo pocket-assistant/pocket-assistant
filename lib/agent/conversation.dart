@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import '../proactive/proactive_gate.dart';
 import 'agent_harness.dart';
 import 'attachment.dart';
 
@@ -49,7 +48,6 @@ class Conversation extends ChangeNotifier {
   String? _status;
   String? _error;
   bool _busy = false;
-  bool _chatHeld = false;
 
   /// What the app posted since the last turn. It is not part of the Chat
   /// session, so the next prompt carries it as one labelled line.
@@ -127,8 +125,6 @@ class Conversation extends ChangeNotifier {
   }) async {
     if (_busy) return;
     _busy = true;
-    _chatHeld = true;
-    ProactiveGate.startChat();
     _error = null;
     if (echo) {
       _messages.add(
@@ -239,10 +235,6 @@ class Conversation extends ChangeNotifier {
     }
     _status = null;
     _busy = false;
-    if (_chatHeld) {
-      _chatHeld = false;
-      ProactiveGate.endChat();
-    }
     _reply = null;
     if (identical(_turnDone, completer)) _turnDone = null;
     _sub?.cancel();
@@ -263,10 +255,6 @@ class Conversation extends ChangeNotifier {
     }
     _status = null;
     _busy = false;
-    if (_chatHeld) {
-      _chatHeld = false;
-      ProactiveGate.endChat();
-    }
     final turn = _turnDone;
     _turnDone = null;
     if (turn != null && !turn.isCompleted) turn.complete();

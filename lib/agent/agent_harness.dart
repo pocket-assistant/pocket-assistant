@@ -29,6 +29,13 @@ class AgentFailed extends AgentEvent {
   final String message;
 }
 
+/// A harness that can label its next run. Audit rows and perf spans use the
+/// label, so a warm worker reports the task that used it rather than the
+/// process that served it.
+abstract interface class RunOrigin {
+  set origin(String value);
+}
+
 /// What the app needs from a running Pi, and nothing else.
 abstract interface class AgentHarness {
   /// Start a turn. [text] is the user's message, verbatim.

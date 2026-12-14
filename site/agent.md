@@ -19,10 +19,14 @@ same content is hosted at
   `home.png` (rendered Home), `memory-inbox.jsonl`, `report-inbox.jsonl`
   (bug drafts the app files), the docs copy and `changelog.md` (release notes
   for this build).
-- Chat is the `pocket` session. A proactive run has its own
-  `pocket-proactive` session, a review has `pocket-review`, and a task subagent
-  gets `task-<id>`. None of them sees or appends to the Chat session; only
-  `post_to_chat` puts a line in the transcript.
+- Chat is the `pocket` session. A proactive run, a review and a task subagent
+  each start an empty session in one of two warm read-only workers; none of
+  them sees or appends to the Chat session. At most two background runs overlap,
+  and a third waits in the pool. Only `post_to_chat` puts a line in the
+  transcript.
+- The two workers keep the full read-only tool set. When the Review model picks
+  a narrower list for a task, that list is advisory unless the app was built
+  with `strictTaskTools`, which cold-starts the task with exactly that list.
 - A line the app posts is labelled `[proactive]`, `[task]` or `[review]`, and
   the app adds that line to your next prompt so a vague follow-up has something
   to point at. It is context from the app, not a request the user typed.
@@ -38,7 +42,7 @@ same content is hosted at
 | `preview_home` | Return the rendered Home screenshot. |
 | `read_docs` | Read this handbook (sections by topic, or `all`). |
 | `read_changelog` | What changed in previous releases, filtered for the installed build and channel. Omit `versions` for the list, pass a count or `all`. |
-| `create_task`, `start_task`, `check_tasks` | File read-only work for a subagent, start it now, and read the results. The app names the task with the Task model and the Review model chooses its read-only tools; `create_task`'s title and tools are only hints. |
+| `create_task`, `start_task`, `check_tasks` | File read-only work for a subagent, start it now, and read the results. The app names the task with the Task model and the Review model chooses its read-only tools; `create_task`'s title and tools are only hints, and the planned list is advisory on a warm worker. |
 | `post_to_chat` | One short message to Chat from a proactive or task run; nothing posts otherwise. |
 | `device_info`, `device_logcat`, `device_dumpsys`, `device_screenshot`, `device_packages`, `device_activity` | The phone's shell through Developer Tools, when it is on. Read-only here; writes belong to the LA agent. `device_dumpsys` takes an optional `package`, required for `gfxinfo`, which returns that app's frame stats. |
 | `perf_deep` | A short system trace through the phone's own `perfetto` (sched, freq, binder, gfx, view), written under `/workspace/.pocket/perf/` with its path and size. Developer Tools only: it covers the whole phone, not just this app, and can be tens of MB. Open it at `ui.perfetto.dev`. |

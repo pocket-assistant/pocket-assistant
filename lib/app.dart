@@ -9,6 +9,9 @@ import 'package:path_provider/path_provider.dart';
 
 import 'a2ui/home_controller.dart';
 import 'agent/conversation.dart';
+import 'agent/harness_factory.dart';
+import 'agent/pi_worker.dart';
+import 'agent/worker_pool.dart';
 import 'a2ui/home_preview.dart';
 import 'background/background_proactive.dart';
 import 'memory/memory_store.dart';
@@ -333,6 +336,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   late final HomePreviewRequest _previewRequest;
   late final ProactiveController _proactive;
   late final TaskController _tasks;
+  late final WorkerPool _workers;
   Timer? _timer;
   Timer? _homeTicker;
   Timer? _taskTicker;
@@ -350,12 +354,15 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     )..start();
     _home.addListener(_captureHome);
     unawaited(_home.load());
+    // The warm read-only workers tasks, reviews and proactive runs share. Chat
+    // builds its own harness and never waits on this pool.
+    _workers = WorkerPool(build: _buildWorker);
     _proactive = ProactiveController(
       settings: widget.settings,
       home: _home,
       memory: widget.memory,
       skills: widget.skills,
-      isChatBusy: () => _chatKey.currentState?.busy ?? false,
+      workers: _workers,
       onPost: (text) => _chatKey.currentState?.post(
         text,
         source: MessageSource.proactive,
@@ -370,6 +377,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       settings: widget.settings,
       memory: widget.memory,
       skills: widget.skills,
+      workers: _workers,
       onPost: (text) => _chatKey.currentState?.post(
         text,
         source: MessageSource.task,
@@ -417,6 +425,34 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     });
   }
 
+  /// One warm read-only worker. It keeps the fixed read-only allowlist plus
+  /// complete_task/block_task, and starts a fresh session per run, so the pool
+  /// can hand it to a task, a review or a proactive run without context leaks.
+  Future<AgentWorker?> _buildWorker(int slot) async {
+    final file = 'task-worker-$slot.current';
+    // No connectors: background work never had git/gh, and a second
+    // GitHubProxy would fight Chat over .gitconfig and the listener ports.
+    final choice = await buildHarness(
+      widget.settings,
+      memory: widget.memory,
+      skills: widget.skills,
+      readOnly: true,
+      freshSession: true,
+      ephemeral: true,
+      extraTools: const ['complete_task', 'block_task'],
+      taskFile: file,
+      origin: 'worker',
+    );
+    if (!choice.real) {
+      await choice.harness.dispose();
+      return null;
+    }
+    return WarmPiWorker(
+      choice.harness,
+      taskFile: '${widget.settings.dataDir.path}/workspace/.pocket/$file',
+    );
+  }
+
   @override
   void dispose() {
     _timer?.cancel();
@@ -428,6 +464,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     _home.dispose();
     _proactive.dispose();
     _tasks.dispose();
+    unawaited(_workers.dispose());
     super.dispose();
   }
 

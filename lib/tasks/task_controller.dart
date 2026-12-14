@@ -6,8 +6,8 @@ import 'package:flutter/foundation.dart';
 
 import '../agent/agent_harness.dart';
 import '../agent/harness_factory.dart';
+import '../agent/worker_pool.dart';
 import '../memory/memory_store.dart';
-import '../proactive/proactive_gate.dart';
 import '../proactive/proactive_runner.dart';
 import '../settings/app_settings.dart';
 import '../skills/skill_store.dart';
@@ -16,9 +16,9 @@ import 'task_planner.dart';
 import 'task_runner.dart';
 import 'task_store.dart';
 
-/// Drives the task list: drains what the agent filed, runs one subagent at a
-/// time, then reviews the result in its own session. One turn at a time, on the
-/// same gate as the proactive run.
+/// Drives the task list: drains what the agent filed, runs subagents up to the
+/// pool size, queues the rest, and reviews finished tasks while other tasks run.
+/// Chat is not part of this queue; it has its own single turn.
 class TaskController extends ChangeNotifier {
   TaskController({
     required this.settings,
@@ -27,11 +27,19 @@ class TaskController extends ChangeNotifier {
     TaskStore? store,
     TaskRunner? runner,
     TaskPlanner? planner,
+    this.workers,
+    this.strictTaskTools = false,
     this.onPost,
   }) : store = store ?? TaskStore(dataDir: settings.dataDir),
        _runner =
            runner ??
-           TaskRunner(settings: settings, memory: memory, skills: skills),
+           TaskRunner(
+             settings: settings,
+             memory: memory,
+             skills: skills,
+             workers: workers,
+             strictTaskTools: strictTaskTools,
+           ),
        _planner = planner ?? DeviceTaskPlanner(settings) {
     this.store.addListener(notifyListeners);
   }
@@ -43,11 +51,24 @@ class TaskController extends ChangeNotifier {
   final TaskRunner _runner;
   final TaskPlanner _planner;
 
+  /// The shared read-only pool. Without one, tasks run one at a time.
+  final WorkerPool? workers;
+
+  /// Honour the Review model's narrower tool list by cold-starting. Off by
+  /// default; see [TaskRunner.strictTaskTools].
+  final bool strictTaskTools;
+
+  int get _capacity => workers?.capacity ?? 1;
+
   /// A message the review chose to post. Nothing is posted automatically.
   final void Function(String text)? onPost;
 
-  bool _pumping = false;
-  Task? _running;
+  Future<void>? _pumpTask;
+  Completer<void>? _wake;
+  bool _again = false;
+  final Set<String> _running = {};
+  final Set<String> _reviewing = {};
+  String? _preferred;
 
   File get _commands =>
       File('${settings.dataDir.path}/workspace/.pocket/task-commands.jsonl');
@@ -75,8 +96,7 @@ class TaskController extends ChangeNotifier {
         if (line.trim().isEmpty) continue;
         try {
           final decoded = jsonDecode(line);
-          if (decoded is Map &&
-              _apply(Map<String, Object?>.from(decoded))) {
+          if (decoded is Map && _apply(Map<String, Object?>.from(decoded))) {
             changed = true;
           }
         } catch (_) {
@@ -132,12 +152,38 @@ class TaskController extends ChangeNotifier {
     return true;
   }
 
-  /// Run the next thing that needs doing: the oldest todo, then one review. The
-  /// app calls this on resume, after a Chat turn, and while Tasks is open.
-  Future<void> pump() => _pump();
+  /// Fill every free worker with work: a finished task's review first, then the
+  /// oldest todos, and keep going as runs finish. The app calls this on resume,
+  /// after a Chat turn, and while Tasks is open; it returns when this wave of
+  /// work is done.
+  Future<void> pump() {
+    final running = _pumpTask;
+    if (running != null) {
+      _again = true;
+      // Wake the round so a free worker is used now, not when the slowest
+      // current run happens to finish.
+      final wake = _wake;
+      if (wake != null && !wake.isCompleted) wake.complete();
+      return running;
+    }
+    final task = _pumpLoop();
+    _pumpTask = task;
+    return task;
+  }
 
-  /// The user pressed Start on a todo task.
-  Future<void> start(String id) => _pump(preferred: id);
+  /// The user pressed Start on a todo task. With a free worker it starts now;
+  /// otherwise it is queued for the pump that finishes the current runs.
+  Future<void> start(String id) async {
+    final task = store.byId(id);
+    if (task == null || task.status != TaskStatus.todo) return;
+    if (_running.length < _capacity) {
+      await _run(task);
+      unawaited(pump());
+      return;
+    }
+    _preferred = id;
+    unawaited(pump());
+  }
 
   /// The user typed a task in Tasks. It is filed and started without the main
   /// agent, and its result stays in the list instead of being announced.
@@ -159,33 +205,79 @@ class TaskController extends ChangeNotifier {
     await start(task.id);
   }
 
-  Future<void> _pump({String? preferred}) async {
-    if (_pumping) return;
-    _pumping = true;
+  Future<void> _pumpLoop() async {
     try {
-      await drain();
-      await _planUnplanned();
-      final preferredTask = preferred == null ? null : store.byId(preferred);
-      if (preferredTask != null) {
-        if (preferredTask.status == TaskStatus.todo) await _run(preferredTask);
-      } else {
-        final next = _nextToRun();
-        if (next != null) await _run(next);
-      }
-      await _reviewNext();
+      do {
+        _again = false;
+        await drain();
+        await _planUnplanned();
+        final pending = <Future<void>>[..._startReviews(), ..._startRuns()];
+        // Await one run at a time, then refill the freed worker. Waiting for
+        // all of them would keep a review behind the slowest task.
+        while (pending.isNotEmpty) {
+          final wake = Completer<void>();
+          _wake = wake;
+          final done = await Future.any<Object?>([
+            ...pending.map(
+              (future) =>
+                  future.then<Object?>((_) => _FinishedRun(future)),
+            ),
+            wake.future.then<Object?>((_) => null),
+          ]);
+          _wake = null;
+          // A wake is not a finished run; a real one is removed before refill.
+          if (done is _FinishedRun) pending.remove(done.future);
+          pending.addAll(_startReviews());
+          pending.addAll(_startRuns());
+        }
+      } while (_again);
+    } catch (e) {
+      // A scheduler round must not take the app down; the next tick retries.
+      debugPrint('tasks: pump: $e');
     } finally {
-      _pumping = false;
+      _wake = null;
+      _pumpTask = null;
     }
   }
 
+  /// Starts a review for every finished task that has one waiting and a free
+  /// worker. Reviews come first: a task that just finished is worth delivering
+  /// while another task still runs.
+  List<Future<void>> _startReviews() {
+    final started = <Future<void>>[];
+    final free = _capacity - _running.length - _reviewing.length;
+    if (free <= 0) return started;
+    for (final task in _unreviewed()) {
+      if (started.length >= free) break;
+      started.add(_review(task));
+    }
+    return started;
+  }
+
+  List<Future<void>> _startRuns() {
+    final started = <Future<void>>[];
+    final free = _capacity - _running.length - _reviewing.length;
+    if (free <= 0) return started;
+    final wanted = _preferred;
+    _preferred = null;
+    final preferred = wanted == null ? null : store.byId(wanted);
+    if (preferred != null && preferred.status == TaskStatus.todo) {
+      started.add(_run(preferred));
+    }
+    for (final task in _runnable()) {
+      if (started.length >= free) break;
+      if (_running.contains(task.id)) continue;
+      started.add(_run(task));
+    }
+    return started;
+  }
+
   Future<void> _run(Task task) async {
-    if (_running != null) return;
-    // A task created by createFromUser or the agent is unplanned until now;
-    // name it and choose its tools before the subagent starts.
-    if (!task.planned) await _plan(task, reviewTools: true);
-    if (!ProactiveGate.tryStartProactive()) return;
-    _running = task;
+    if (!_running.add(task.id)) return;
     try {
+      // A task created by createFromUser or the agent is unplanned until now;
+      // name it and choose its tools before the subagent starts.
+      if (!task.planned) await _plan(task, reviewTools: true);
       task.status = TaskStatus.running;
       task.updatedAt = DateTime.now();
       store.upsert(task);
@@ -218,8 +310,7 @@ class TaskController extends ChangeNotifier {
     } catch (e) {
       debugPrint('tasks: $e');
     } finally {
-      _running = null;
-      ProactiveGate.endProactive();
+      _running.remove(task.id);
     }
   }
 
@@ -228,8 +319,8 @@ class TaskController extends ChangeNotifier {
   Future<void> _planUnplanned() async {
     for (final task in store.list.reversed) {
       if (task.planned) continue;
-      final runs = task.status == TaskStatus.todo ||
-          task.status == TaskStatus.running;
+      final runs =
+          task.status == TaskStatus.todo || task.status == TaskStatus.running;
       await _plan(task, reviewTools: runs);
     }
   }
@@ -250,42 +341,47 @@ class TaskController extends ChangeNotifier {
     store.upsert(task);
   }
 
-  /// A silent turn in `pocket-review`. It only reaches the transcript through
-  /// post_to_chat, and it runs once per task; a busy gate defers to the next pump.
-  Future<void> _reviewNext() async {
-    final task = _oldestUnreviewed();
-    if (task == null) return;
-    if (!ProactiveGate.tryStartProactive()) return;
+  /// A silent review in a fresh read-only session. It only reaches the
+  /// transcript through post_to_chat, and it runs once per task.
+  Future<void> _review(Task task) async {
+    if (!_reviewing.add(task.id)) return;
     AgentHarness? harness;
+    WorkerLease? lease;
     try {
-      final choice = await buildHarness(
-        settings,
-        memory: memory,
-        skills: skills,
-        readOnly: true,
-        sessionId: reviewSessionId,
-        origin: 'review',
-      );
-      if (!choice.real) {
-        await choice.harness.dispose();
-        return;
-      }
-      harness = choice.harness;
-      try {
-        final watch = Stopwatch()..start();
-        try {
-          await harness
-              .send(buildReviewPrompt(task))
-              .forEach((event) {})
-              .timeout(const Duration(minutes: 2));
-        } finally {
-          watch.stop();
-          debugPrint('tasks: review ${watch.elapsedMilliseconds}ms');
+      final pool = workers;
+      if (pool != null) {
+        lease = await pool.acquire();
+        if (lease == null) return;
+      } else {
+        final choice = await buildHarness(
+          settings,
+          memory: memory,
+          skills: skills,
+          readOnly: true,
+          sessionId: reviewSessionId,
+          origin: 'review',
+        );
+        if (!choice.real) {
+          await choice.harness.dispose();
+          return;
         }
+        harness = choice.harness;
+      }
+      final watch = Stopwatch()..start();
+      try {
+        final stream = lease != null
+            ? lease.worker.run(buildReviewPrompt(task), origin: 'review')
+            : harness!.send(buildReviewPrompt(task));
+        await stream.forEach((event) {}).timeout(const Duration(minutes: 2));
       } on TimeoutException {
-        // The review is best effort; the task is finished either way.
+        // The review is best effort; kill the stale turn before reusing the
+        // worker for something else.
+        await lease?.worker.abort();
       } catch (e) {
         debugPrint('tasks: review: $e');
+      } finally {
+        watch.stop();
+        debugPrint('tasks: review ${watch.elapsedMilliseconds}ms');
       }
       for (final text in await drainChatPosts(settings.dataDir)) {
         onPost?.call(text);
@@ -293,57 +389,51 @@ class TaskController extends ChangeNotifier {
     } catch (e) {
       debugPrint('tasks: review: $e');
     } finally {
+      await lease?.release();
       await harness?.dispose();
+      _reviewing.remove(task.id);
       task.reviewed = true;
       task.updatedAt = DateTime.now();
       store.upsert(task);
-      ProactiveGate.endProactive();
     }
   }
 
-  /// Stop the running task. Its result is gone; the user asked for that.
+  /// Stop every running task. Their results are gone; the user asked for that.
   Future<void> cancel() async {
-    final task = _running;
+    final tasks = _running.map(store.byId).whereType<Task>().toList();
     await _runner.cancel();
-    if (task == null) return;
-    task.status = TaskStatus.blocked;
-    task.blockReason = 'stopped';
-    task.updatedAt = DateTime.now();
-    store.upsert(task);
-  }
-
-  /// The oldest task waiting for a subagent: a todo, or a running one whose
-  /// start command arrived after the previous pump.
-  Task? _nextToRun() {
-    Task? oldest;
-    for (final task in store.list) {
-      if (task.status != TaskStatus.todo &&
-          task.status != TaskStatus.running) {
-        continue;
-      }
-      if (oldest == null || task.createdAt.isBefore(oldest.createdAt)) {
-        oldest = task;
-      }
+    for (final task in tasks) {
+      task.status = TaskStatus.blocked;
+      task.blockReason = 'stopped';
+      task.updatedAt = DateTime.now();
+      store.upsert(task);
     }
-    return oldest;
   }
 
-  Task? _oldestUnreviewed() {
-    Task? oldest;
-    for (final task in store.list) {
-      if (task.reviewed) continue;
+  /// Oldest first, so the queue drains in the order the user filed it.
+  List<Task> _runnable() {
+    final tasks =
+        store.list
+            .where(
+              (task) =>
+                  task.status == TaskStatus.todo ||
+                  task.status == TaskStatus.running,
+            )
+            .toList()
+          ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    return tasks;
+  }
+
+  List<Task> _unreviewed() {
+    final tasks = store.list.where((task) {
+      if (task.reviewed) return false;
       // A user task is not reviewed automatically; "Ask Chief to review" in
       // the sheet is the manual path.
-      if (!task.notifyOnDone) continue;
-      if (task.status == TaskStatus.todo ||
-          task.status == TaskStatus.running) {
-        continue;
-      }
-      if (oldest == null || task.createdAt.isBefore(oldest.createdAt)) {
-        oldest = task;
-      }
-    }
-    return oldest;
+      if (!task.notifyOnDone) return false;
+      return task.status != TaskStatus.todo &&
+          task.status != TaskStatus.running;
+    }).toList()..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    return tasks;
   }
 
   @override
@@ -352,6 +442,14 @@ class TaskController extends ChangeNotifier {
     store.removeListener(notifyListeners);
     super.dispose();
   }
+}
+
+/// Wraps a finished run so [Future.any] returns the run itself, not its value:
+/// `then` flattens a future returned by its callback, so a bare future cannot
+/// be used as the marker.
+class _FinishedRun {
+  const _FinishedRun(this.future);
+  final Future<void> future;
 }
 
 /// The review turn's own session, separate from Chat: a review is app work,
