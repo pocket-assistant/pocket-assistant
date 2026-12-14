@@ -242,6 +242,7 @@ retried without clearing app data. It writes DNS, copies Pi, and smoke-tests
 | Path | What it owns |
 |---|---|
 | `lib/agent/` | The `AgentHarness` seam, `RpcHarness`, the conversation model, the persisted transcript, the foreground-service bridge |
+| `lib/approvals/` | `ApprovalGate` loopback server, local policy rules, the tool-less reviewer, `ApprovalController` queue and the scoped permissions store |
 | `lib/runtime/` | Runtime layout and readiness, installer, PRoot argv/env, DNS, Pi config and context, the credential proxy and the app-wide provider proxy |
 | `lib/a2ui/` | The Pocket Home catalog, the board reader, the surface host, the hidden preview |
 | `lib/proactive/` | Day context (calendar, weather), the proactive store, runner and controller |
@@ -251,10 +252,10 @@ retried without clearing app data. It writes DNS, copies Pi, and smoke-tests
 | `lib/skills/` | The bundled/custom skill catalogue and the enabled set |
 | `lib/connectors/` | Nango, agent MCP, the MCP proxy, git/gh access and proxies, connector settings |
 | `lib/update/` | The GitHub Releases updater, release manifest, release notes |
-| `android/` | Kotlin: runtime and update channels, permissions, the foreground service, asset plumbing |
+| `android/` | Kotlin: runtime, update, permissions and approval-notification channels, the foreground service, asset plumbing |
 | `tool/` | `fetch_runtime.sh`, `bundle_runtime.sh`, `verify_runtime.sh`, `build_agent_docs.sh`, release and smoke helpers |
 | `runtime/` | `pins.json` and the runtime README; no binaries |
-| `docs/` | Design notes and decisions: `ARCHITECTURE.md`, `HOME_A2UI.md`, `PROACTIVE.md`, `SKILLS_MEMORY.md`, `GH_CLI.md` |
+| `docs/` | Design notes and decisions: `ARCHITECTURE.md`, `APPROVALS.md`, `HOME_A2UI.md`, `PROACTIVE.md`, `SKILLS_MEMORY.md`, `GH_CLI.md` |
 | `site/` | This handbook: Docsify pages, sidebar and `.nojekyll` |
 
 Other useful files: `test/` for the suite, `assets/agent_docs.md` for the
@@ -268,11 +269,11 @@ version, and `AGENTS.md` for the repo-specific traps.
 | Screen | Contract |
 |---|---|
 | **Home** | The agent's A2UI board with the Pocket catalog. The app supplies the frame, empty state, composing state and action bridge. The date in the empty state is the app's; every card on a board is the agent's |
-| **Chat** | One persistent session: a status line while Pi works, then the final answer. No tool cards, ever. Home actions arrive as visible user turns; the composer is inert while a turn is in flight |
-| **Tasks** | The agent files tasks; read-only subagents run up to the pool size (two), queue the rest, and report back. The user can start, stop, delete and open a review prompt in Chat |
-| **Proactivity** | The loop's controls: enabled, interval chips, per-weekday off hours, city, °C/°F, calendar permission, last outcome, **Run now** |
+| **Chat** | One persistent session: a status line while Pi works, then the final answer. Chat is read-only and dispatches work as tasks. No tool cards, ever. The approval card (`Allow` / `Always allow`, queued with a count) sits above the composer. Home actions arrive as visible user turns; the composer is inert while a turn is in flight |
+| **Tasks** | The agent files tasks; subagents have read-only tools plus `bash`/`edit`/`write` behind the approval gate, run up to the pool size (two), queue the rest, and report back. A task waiting on the card is `waiting`; stopping it clears pending approvals. The user can start, stop, delete and open a review prompt in Chat |
+| **Proactivity** | The loop's controls: enabled, interval chips, per-weekday off hours, city, °C/°F, calendar permission, last outcome, **Run now**. Runs are read-only and can dispatch a task with `create_task` |
 | **Settings → Providers** | Provider list and model picker. Choosing a provider starts its model fetch; the key stays on the Settings screen |
-| **Settings** | Provider/model/key, version, updates, runtime install. The key is written only to secure storage |
+| **Settings** | Provider/model/key, version, updates, runtime install, and **Permissions** for revoking scoped `Always allow` approval rules. The key is written only to secure storage |
 | **Drawer pages** | Memory, Skills, Proactivity and Connectors are real screens. Schedules and About currently show "not built yet" |
 
 The app is one `Scaffold` with an `IndexedStack`; there is no route table and no
@@ -303,8 +304,27 @@ PocketAssistantApp
 | Hidden preview | A second copy of Home behind the opaque stack, at 1% opacity. `IndexedStack` leaves offstage children unpainted, so the real Home cannot be screenshotted while Chat is open; this copy can |
 | Home polling | Every two seconds, `HomeController.reloadIfChanged()` re-reads `workspace/.pocket/home.json`; a new board repaints and the preview is rewritten |
 | Home reload on tab | Selecting Home calls `home.load()`, so a board written during Chat is visible on return |
-| `ProactiveController` | Owns the due check and the read-only harness in the `pocket` session; runs on launch, resume, a timer, WorkManager and **Run now** |
+| `ProactiveController` | Owns the due check and the read-only proactive run; can dispatch a task with `create_task`; runs on launch, resume, a timer, WorkManager and **Run now** |
+| `ApprovalController` | App-owned FIFO queue behind the card above the Chat composer; shows one request at a time with a count. Cleared on answer, task stop/end, harness restart and app death (`approval lost`) |
 | Drawer | The user's authority. The app chrome and the agent's stores are separate |
+
+### Approvals
+
+Task subagents have read-only tools plus `bash`, `edit` and `write`. Chat,
+proactive and review are read-only origins: the gate blocks consequential calls
+with a reason to file a task, and only a task can park for approval. Local rules
+handle obvious cases (writes outside `/workspace`, risky `bash` patterns,
+`models.` scripts, device writes unless the Developer Tools write switch is on,
+unlisted MCP servers); the rest go to the app-side main-model reviewer with no
+tools, which allows, blocks, or falls through to the human card (fail closed).
+`lib/approvals/` owns the loopback `ApprovalGate` server, rules, reviewer,
+`ApprovalController` FIFO queue and scoped `permissions.json` rules. The card
+above Chat's composer has **Allow** and **Always allow** (no Deny); stopping a
+waiting task refuses. The task turn's 10-minute cap and `RpcHarness`'s
+15-minute timeout suspend while pending, so waiting is indefinite; app process
+death fails the task with `approval lost` and clears the card. The gate is a
+safety rail, not a sandbox; slice 7 (extension pinning, rule/reviewer tuning)
+remains.
 
 ### Attachments
 
@@ -337,6 +357,7 @@ Provider and connector processes are app-owned, not screen-owned:
 | `ProviderProxy` | One per app, shared by Chat and the proactive run | A loopback base URL; the placeholder key |
 | `GitHubProxy` | Started and stopped with a harness that opted in | Loopback git and API hosts, a per-launch token and a certificate |
 | `McpProxy` | One per MCP server, for the life of the `AgentMcp` that wrote `mcp.json` | A loopback URL; never the Nango session token |
+| `ApprovalGate` | App-owned loopback server; config written per harness build | A loopback URL and per-build capability token in `gate-<token>.json` (`POCKET_GATE_FILE`); never a credential |
 
 The shell never starts a provider proxy per harness. Chat and proactive share one
 so a short-lived run cannot leave the other pointing at a dead port. That
@@ -391,6 +412,7 @@ The rest of Settings → About is app state:
 - **Version** comes from `lib/app_version.dart`, not from the platform.
 - **Updates** drives `Updater`; a release is downloaded only after a tap.
 - **Runtime** reports `RuntimeLayout.isReady` and runs the installer.
+- **Permissions** lists the scoped `Always allow` approval rules (tool + command/path prefix) stored in app support `permissions.json`; each can be revoked. Approval calls from Chat, proactive and review are blocked, not stored here.
 
 Changing provider, model or key rebuilds the harness on the next resolution.
 Chat listens to `AppSettings` and re-resolves without an app restart. Installing

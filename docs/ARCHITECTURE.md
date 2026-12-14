@@ -43,22 +43,34 @@ not allowed to show those.
   the app pins the surface/catalog, bounds the file and routes actions to Chat.
 - **Chat** is one persistent session: a status line while it works, then the final
   answer. No tool cards, ever. Home actions become visible user turns here.
-- **Tasks** is shared: the agent files, the user completes. Still a placeholder.
+- **Tasks** is shared: the agent files tasks and the user starts, stops and keeps the
+  list clean. Task subagents have read-only tools plus `bash`/`edit`/`write`
+  behind the approval gate; a waiting task is answered on the approval card.
 - **Proactivity** is the dial for the foreground loop: level, city, calendar
   permission, last run, Run now.
 - **Drawer** is the user's authority: Memory, Skills, Proactivity, Schedules,
   Connectors, Settings, About. None of it is agent-driven.
 
-## The approval gate (decided, not built)
+## The approval gate (decided, built)
 
-Every tool call is audited **by an approval agent before it happens**, and that agent
-is chosen by the user. Not a permission dialog: a model that reads the proposed call
-and the context and decides. The gate sits between Pi's `tool_call` and execution,
-which means it lives app-side — the guest proposes, the app decides.
+Consequential tool calls are checked app-side before they run. The guest loads
+`pocket-gate.ts` from the harness build and reads the per-build `POCKET_GATE_FILE`;
+its Pi `tool_call` hook posts each call to the app's loopback `ApprovalGate`
+server and awaits `{decision, reason, remember}`. Local rules answer obvious
+cases; for the rest the app calls the main model as a tool-less reviewer
+(`safe` allows, `unsafe` blocks with a reason, `unsure` or failure falls through
+to the human). Only task origins can park for approval; Chat, proactive and
+review are read-only and consequential calls are blocked with a reason to file a
+task. A parked task waits indefinitely on an app-owned card above the Chat
+composer (`Allow` or scoped `Always allow`, no Deny button; stop the task from
+Tasks), with a high-importance notification when the app is in the background.
 
-Why app-side matters: the decision has to be makeable when the guest is compromised,
-and it has to be visible in a transcript the guest cannot edit. Until it exists, the
-rootfs is the only boundary and tools run unattended (see the runtime section).
+Why app-side matters: the decision is made and recorded outside the guest, and
+the loopback gate token is a capability, not a credential. The gate is a safety
+rail, not a sandbox: the hook is guest code and the rootfs remains the boundary
+(see the runtime and security sections). Slice 7 hardening (pinning extensions,
+tuning rules and the reviewer prompt) remains open; details in
+`docs/APPROVALS.md`.
 
 ## Credential handling (decided, built)
 
@@ -84,12 +96,12 @@ That is one surface instead of two, which matters for two reasons:
 
 1. The model cannot sidestep the script lane, so there is exactly one place a call
    can be observed.
-2. The approval gate has a single interception point per call: the codemode bridge,
-   not Pi's `tool_call` event plus every declared tool beside it.
+2. The approval gate sees every tool call through Pi's `tool_call` hook, including
+   each nested call inside a codemode script.
 
 The cost is that a script can make several calls and only the last one is visible in
-the answer; the per-call records have to come from the bridge, which is where the
-gate will sit anyway.
+the answer; the per-call records have to come from the hook, which is where the
+gate sits.
 
 ## Connectors (decided, built, one limit)
 
@@ -141,14 +153,10 @@ more.
 
 ## Not decided
 
-1. **Where approvals appear.** Chat is status-then-answer, so a gate that needs a
-   decision has nowhere to live yet. Options: modal interruption, a card above the
-   composer, or gating through Home's `question` card only. This blocks Chat's next
-   step.
-2. **Packaging the runtime in the APK.** Bundled assets versus first-run extraction;
+1. **Packaging the runtime in the APK.** Bundled assets versus first-run extraction;
    affects install size and first-launch time.
-3. **The Pipedream token service.** Which host, and what authenticates the app to it.
-4. **Background execution.** Android wants a foreground service with a visible
+2. **The Pipedream token service.** Which host, and what authenticates the app to it.
+3. **Background execution.** Android wants a foreground service with a visible
    notification; iOS has no equivalent. An always-on promise cannot be the same promise
    on both platforms.
 

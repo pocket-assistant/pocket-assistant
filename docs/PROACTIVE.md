@@ -64,9 +64,10 @@ successful result, not an empty screen to fill.
   alive; background work needs Android scheduling, not an always-on server.
 - The credential proxies protect provider and GitHub tokens. A proactive run
   should use read-only connectors and never hold a token the guest can print.
-- There is no approval gate yet. **Proactive runs are read-only.** Any send, pay,
-  delete, purchase or message is a question on Home; the user answers, and Chat
-  carries the action with them present.
+- **Proactive runs are read-only.** The gate blocks consequential proactive
+  calls with a reason to file a task. To do consequential work they call
+  `create_task`; only a task subagent can park a consequential call on the
+  approval card above Chat.
 - Home is the delivery surface and it does not interrupt. Notifications are for
   genuinely urgent, high-confidence items only.
 
@@ -106,8 +107,9 @@ need no GitHub token.
 - **ProactiveRunner**: one time-boxed agent turn.
   - Builds a prompt: "You are Chief. Here is the day. Decide whether anything
     warrants a Home update. If yes, call render_home with at most one question
-    card. Read-only tools only. Do not send, pay, delete or book. If nothing is
-    worth it, do nothing."
+    card. Read-only tools only; if consequential work is needed, call
+    create_task to dispatch a task, which will ask for approval. Do not send,
+    pay, delete or book. If nothing is worth it, do nothing."
   - Uses the Pocket catalog skill and `render_home`.
   - Separates "Home card" from "notification": only high urgency asks for a
     notification.
@@ -144,8 +146,10 @@ help today?"
 
 ## Safety rules
 
-- Read-only background. No send, pay, delete, book, or irreversible action
-  without the user in Chat. The approval gate is still the long-term fix.
+- Read-only background. No send, pay, delete, book or irreversible action in
+  the proactive run. Consequential work is dispatched with `create_task`;
+  only a task subagent may park it on the approval card, with consent given by
+  `Allow` or a scoped `Always allow` (no Deny button).
 - One question card at a time; no duplicate signals; quiet hours; daily cap.
 - Sensitive data (health, finance, IDs) is never put in a notification body;
   the card can say "a finance item needs a decision."
@@ -201,7 +205,26 @@ Not in this release:
 - Closed-app WorkManager runs, notifications, exact alarms.
 - The Tasks store.
 - Mail/message sources and learned signal weights.
-- An approval gate for consequential actions.
+## Task dispatch and approvals (built)
+
+- Proactive runs stay read-only: the gate blocks consequential calls from the
+  proactive origin. They compose Home and may post one line with
+  `post_to_chat`.
+- `create_task` is in the proactive allowlist, so a run can file consequential
+  work for a task subagent.
+- Only task origins may park a consequential call for approval. The gate blocks
+  consequential chat, proactive and review calls with a reason to file a task.
+- Consent is the app-owned card above the Chat composer: `Allow` for this call
+  or `Always allow` for a scoped tool + command/path rule stored in
+  `permissions.json` (revoked in Settings → Permissions). There is no Deny
+  button; stop the task from Tasks to refuse, which clears pending cards and
+  aborts the turn.
+- A waiting task is `TaskStatus.waiting`; the task's 10-minute cap and the
+  harness's 15-minute timeout suspend while an approval is pending, so the wait
+  has no software timeout. App process death fails a waiting task with
+  `approval lost` and clears the card; a stale notification tap shows expired.
+- Background approval requests post a high-importance notification on
+  `pocketassistant/approvals`; tapping it opens Chat.
 
 ## Next
 
@@ -209,8 +232,6 @@ Not in this release:
    calendar events, battery and data budgets.
 2. The Tasks store, so due/overdue becomes a real signal.
 3. Mail/message sources through the connectors, with the same read-only rule.
-4. An approval gate: proactive runs may prepare a send, payment or booking, but
-   only the user in Chat can execute it.
 
 Cloud/VM parity is not a goal; this is an on-device assistant.
 

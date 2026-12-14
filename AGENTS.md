@@ -15,6 +15,7 @@ Pocket Assistant is a Flutter app (Android only) that runs an on-device agent â€
 | Runtime, generated agent context | `lib/runtime/runtime_layout.dart` | `lib/runtime/AGENTS.md` |
 | Tasks, subagents, reviews | `lib/tasks/task_controller.dart` | `lib/tasks/AGENTS.md` |
 | Proactivity | `lib/proactive/proactive_controller.dart` | `lib/proactive/AGENTS.md` |
+| Approval gate, reviewer, permissions | `lib/approvals/` | `lib/approvals/AGENTS.md` |
 | Home surface, catalog | `lib/a2ui/pocket_catalog.dart` | `lib/a2ui/AGENTS.md` |
 | Updater, releases, notes | `lib/update/updater.dart` | `lib/update/AGENTS.md` |
 | Connectors, MCP sessions | `lib/connectors/agent_mcp.dart` | `lib/connectors/AGENTS.md` |

@@ -13,7 +13,8 @@ Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi �
       │                                            └── /workspace  (host bind mount)
       ├── ProviderProxy  127.0.0.1:port  ── the provider key lives here, not in the guest
       ├── GitHubProxy    127.0.0.1:port  ── only when git/gh access is on
-      └── McpProxy       127.0.0.1:port  ── Nango MCP sessions, token held by the app
+      ├── McpProxy       127.0.0.1:port  ── Nango MCP sessions, token held by the app
+      └── ApprovalGate   127.0.0.1:port  ── guest gate hook; task calls can park for approval
 ```
 
 ## What it does
@@ -22,9 +23,16 @@ Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi �
   Pocket catalog, the design tokens, the screenshot preview and the action
   bridge; every card is the agent's.
 - **Chat** is one persistent session: a status line while the agent works, then
-  the final answer. Tool calls never render there.
+  the final answer. It is read-only and dispatches work as tasks; tool calls
+  never render there.
 - **Proactive Chief** reads the time, the device calendar, weather and memory,
-  decides whether anything is worth showing, and updates Home. It is read-only.
+  decides whether anything is worth showing, and updates Home. It is read-only
+  and can dispatch a task with `create_task`.
+- **Approvals** appear as a card above the Chat composer for consequential task
+  calls. Local rules and a tool-less reviewer model handle obvious cases; an
+  unsure call asks with **Allow** and **Always allow** (scoped tool + command/
+  path rule, revocable in Settings → Permissions). Chat, proactive and review
+  calls are blocked with a reason to file a task.
 - **Memory and Skills** are app-owned stores; the guest receives generated
   `AGENTS.md` and `SKILL.md` files.
 - **Connectors** expose Nango integrations as MCP servers behind loopback
@@ -46,6 +54,9 @@ Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi �
 
 ## Status
 
-Open beta. Android 17 (API 37), arm64 only. No approval gate yet: proactive
-runs are read-only, and anything consequential is a question for Chat. The
-runtime is a downloaded, checksum-pinned payload; it is not committed.
+Open beta. Android 17 (API 37), arm64 only. Chat and proactive runs are
+read-only; consequential work runs in a task subagent and asks through the
+approval card above Chat (with a high-importance notification when the app is in
+the background). Always-allow rules are scoped and revocable in Settings →
+Permissions. The runtime is a downloaded, checksum-pinned payload; it is not
+committed.

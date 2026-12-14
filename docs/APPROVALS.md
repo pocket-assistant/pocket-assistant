@@ -2,8 +2,10 @@
 
 Scope for logging every CodeMode call, checking code calls for safety, asking
 the user when a check is unsure, and notifying the phone when a call is waiting.
-This is a design, not an implementation. The audit is independent of the gate
-and should ship first.
+Slices 1–6 are implemented: the audit log, the approval gate with local rules,
+the main-model reviewer, the Chat card and `waiting` task state, the
+high-importance notification, and the Settings → Permissions list. Slice 7
+(hardening) remains open.
 
 ## Decisions
 
@@ -11,11 +13,12 @@ and should ship first.
    harmless navigation stay free.
 2. **Card:** above the Chat composer, in Chat.
 3. **Waiting:** no software timeout. Consequential calls may only run in a
-   background task; Chat and proactive runs must file a task instead. The
-   reviewer has no tools; it gets the code and the prompt and judges safety.
+   background task; Chat, proactive and review runs must file a task instead.
+   The reviewer has no tools; it gets the code and the prompt and judges safety.
 4. **Buttons:** `Allow` and `Always allow`. `Always allow` persists a scoped
-   rule; the reviewer is skipped next time. A waiting task can be stopped from
-   Tasks.
+   rule (tool + command/path prefix) in `permissions.json`, shown and revoked
+   in Settings → Permissions; the reviewer is skipped next time. There is no
+   Deny button: a waiting task is stopped from Tasks, which clears its card.
 5. **Reviewer model:** the main model.
 6. **Audit retention:** bounded now, export later.
 7. **`models.*` gate:** include the coarse script scan in slice 2.
@@ -40,8 +43,8 @@ Verified against the bundled Pi 1.8.0 in the runtime payload, not assumed:
   included.
 - The codemode result also carries `details.calls[]` with name, args preview,
   status, duration and error.
-- `RpcHarness` currently ignores all of it (`lib/agent/rpc_harness.dart:104-106`).
-  No guest change is needed for an audit.
+- `RpcHarness` originally ignored all of it (`lib/agent/rpc_harness.dart:104-106`);
+  the audit slice now captures it. No guest change was needed for the audit.
 - A Pi extension can register `pi.on("tool_call", ...)` and return
   `{block: true, reason}`. The hook is awaited before the tool runs, for nested
   codemode calls as well. A block becomes an ordinary error tool result.
@@ -54,10 +57,11 @@ Verified against the bundled Pi 1.8.0 in the runtime payload, not assumed:
   same: they reach the provider through the app's credential proxy and only show
   up inside `details.calls`. The only gate for those is the outer codemode call.
 
-The app is not on Pi's tool-call path today. Enforcement must be a guest
-extension that asks the app, not the app watching events. Watching
-`tool_execution_start` is useful for the audit but cannot stop anything: the
-event is emitted before the hook, and there is no reply channel for tools.
+The app is on Pi's tool-call path through `pocket-gate.ts`, a guest extension
+that registers `pi.on("tool_call", ...)` and asks the app over loopback. The
+app still does not watch `tool_execution_start` for enforcement: the event is
+emitted before the hook and cannot stop anything, and there is no reply channel
+for tools from that event. Watching it remains useful only for the audit.
 
 ## Audit log
 
@@ -100,19 +104,20 @@ never writes it and cannot edit it.
 arbitrary JSONL. Feed it a codemode start/end with nested calls and assert the
 records; assert the cap and redaction.
 
-**Slice 1:** audit only. No gate, no UI, no guest change. It is the evidence the
-approval rules will need, including the false positives to tune.
+**Slice 1:** shipped the audit alone — no gate, no UI, no guest change. It
+remains the evidence for tuning the approval rules and their false positives.
 
 ## Approval gate
 
-**Mechanism:** a new `pocket-gate.ts` extension, a new app-side loopback server
-(`ApprovalGate`), and a per-build `gate.json` written next to the other
-extensions.
+**Mechanism:** a `pocket-gate.ts` extension, an app-side loopback server
+(`ApprovalGate`), and a per-build `workspace/.pocket/gate-<token>.json`
+written next to the other extensions.
 
-1. `buildHarness` writes `workspace/.pocket/gate.json {url, token}` and the
-   extension, like `devtools.json` today (`pi_context.dart:763-822`).
-2. A `tool_call` hook in the guest posts `{call, parent, tool, args, code,
-   token}` to the gate and awaits the answer. There is no gate timeout; the
+1. `buildHarness` writes the per-build `workspace/.pocket/gate-<token>.json`
+   (URL and capability token) and the extension, then passes the config path to
+   the guest as `POCKET_GATE_FILE`.
+2. A `tool_call` hook in the guest posts `{token, call, parent, tool, args,
+   code}` to `/check` and awaits the answer. There is no gate timeout; the
    wait is the user's.
 3. The gate applies the rules. A matching `allow` answers immediately; a
    matching `deny` blocks; everything consequential is `ask`.
@@ -122,24 +127,29 @@ extensions.
    returns `{block: false}` or `{block: true, reason}`. The turn continues; it
    is never resumed, because it was never stopped.
 
-**Task-only enforcement:** the same hook runs in every session, but the gate
-knows the origin from `gate.json`/`--session-id`:
+**Task-only enforcement:** the same hook runs in every session, and the app
+supplies the origin with the session. Warm background workers carry the writer
+toolset, but the gate enforces origin:
 
-- Chat (`origin: chat`): a consequential call is **blocked** with a reason that
-  tells the model to file a task with `create_task`. Chat never shows the card
-  mid-turn and never hangs.
+- Chat (`origin: chat`): Chat is read-only (no `bash`, `edit` or `write`).
+  A consequential call is **blocked** with a reason that tells the model to
+  file a task with `create_task`. Chat keeps the task-management dispatch
+  tools and `report_bug`; it never shows a card mid-turn and never hangs.
 - Proactive (`origin: proactive`): the same refusal, with the same "file a
-  task" reason. `create_task` is added to the proactive read-only allowlist
+  task" reason. `create_task` is in the proactive read-only allowlist
   (`readOnlyNames` in `harness_factory.dart`); it only appends a command, like
   `post_to_chat` already does.
-- Task (`origin: task:<id>`): rules first, then the reviewer, then the card.
-  This is the only origin where a consequential call can run.
+- Review (`origin: review`): read-only only; consequential calls are blocked
+  the same way and never park for approval.
+- Task (`origin: task:<id>`): read-only tools plus `bash`, `edit` and
+  `write`; rules first, then the reviewer, then the card. This is the only
+  origin where a consequential call can run.
 
-**Rules (slice 2, local, no model):**
+**Rules (local, no model):**
 
 - `write`/`edit` outside `/workspace` → ask.
-- `bash` matching `rm -rf`, `sudo`, `curl|wget` to a non-allowlisted host,
-  `chmod 777`, or a pipe to `sh` → ask.
+- `bash` matching risky patterns (`rm`, `sudo`, `curl`/`wget` to a
+  non-loopback host, `chmod 777`, or a pipe to `sh`/`bash`) → ask.
 - MCP servers not on the user's connector list → ask.
 - Device writes (`input`, `install`, `push`) → ask unless the Developer Tools
   write switch is already on.
@@ -151,20 +161,20 @@ knows the origin from `gate.json`/`--session-id`:
 script, the nested call, the task goal and the triggering user text (redacted),
 plus the rule that fired, and asks for `safe`, `unsafe` or `unsure`. The
 reviewer is a plain provider call from Dart, not a Pi turn, so it cannot act on
-the phone. On `unsafe` it blocks with the reason; on `unsure` it parks the call
-for the card; on any failure it asks (fail closed to the human). Cache the
-verdict per script hash for the task. Use the main model for now; the call
-belongs in the app so the key never enters the guest.
+the phone. `safe` allows; `unsafe` blocks with the reason; `unsure` or any
+failure parks the call for the card (fail closed to the human). Cache the
+verdict per script hash for the task. The call is app-side so the key never
+enters the guest.
 
 **The wait:** unlimited by design. The parking request lives in
-`ApprovalController` and the task is `waiting`; the harness turn timeout must be
-suspended while a decision is pending (the task's 10-minute cap in
-`task_runner.dart` and the 15-minute RPC cap in `rpc_harness.dart` both need a
-pending flag), otherwise "unlimited" is a lie. AgentService keeps the process
-alive while the app is in the foreground; if Android kills the app, the task
-fails and the card is cleared. A notification tap after that shows "expired",
-not a live card. True survival across process death would need a resumable task
-and is out of scope.
+`ApprovalController` and the task is `TaskStatus.waiting`; the task turn's
+10-minute cap and `RpcHarness`'s 15-minute timeout both suspend while an
+approval is pending, so there is no software timeout. AgentService keeps the
+process alive while the app is in the foreground; if Android kills the app, a
+waiting task fails with `approval lost`, the card is cleared, and a notification
+tap for the missing request shows "expired". Stopping or cancelling a task
+clears its pending approvals and aborts the turn. True survival across process
+death would need a resumable task and is out of scope.
 
 **Why not the alternatives:**
 
@@ -176,33 +186,35 @@ and is out of scope.
 | Guest writes an audit/decision file | Two writers, and a compromised guest can skip it |
 | Block the Chat turn | The main thread hangs, which is the thing this design forbids |
 
-**Failure modes to design for:**
+**Failure modes handled:**
 
-- App death kills Pi (child process). Clear pending cards, fail the task with
-  `approval lost`, and let the notification say so.
-- Multiple pending calls from `Promise.all`: queue them; the card shows one at a
-  time with a count.
+- App death kills Pi (child process). Pending cards are cleared, the waiting
+  task fails with `approval lost`, and a tap on the stale notification shows
+  expired.
+- Multiple pending calls from `Promise.all`: `ApprovalController` queues them
+  FIFO; the card shows one at a time with a count.
 - A denied call is a normal tool error; memoize the deny per script/task so the
   model does not loop.
-- Harness restarts (`_syncMcp`, memory, session dirty) must cancel pending
-  approvals.
+- Harness restarts cancel pending approvals.
 - `Always allow` writes a scoped rule (tool + command/path pattern), not a
-  blanket. Rules need a Settings list to revoke them.
+  blanket. Rules live in app support `permissions.json` and are shown and
+  revoked in Settings → Permissions.
 
 ## Card and notification
 
-**Card:** an app-owned card above the Chat composer
-(`chat_screen.dart:622-631` already hosts `_ErrorNote`), fed by
+**Card:** an app-owned card above the Chat composer, fed by
 `ApprovalController extends ChangeNotifier`. State per request: id, task id,
 tool, args preview, script excerpt, reviewer reason, status, and the two
 buttons.
 
 - `Allow` answers this call only.
-- `Always allow` answers and persists a scoped rule; later matching calls skip
-  the reviewer and the card. Show the rule in Settings → Permissions with a
-  delete action.
+- `Always allow` answers and persists a scoped rule (tool + command/path
+  prefix) in app support `permissions.json`; later matching calls skip the
+  reviewer and the card. The rule is shown and can be revoked in
+  Settings → Permissions.
 - No deny button, per the decision. A task that is never approved stays
-  `waiting`; stop it from Tasks. Stopping clears its pending card.
+  `waiting`; stop it from Tasks. Stopping cancels pending approvals, clears the
+  card, and aborts the turn.
 - The card is not a Home `QuestionCard`: a Home action becomes a **new** Chat
   turn, and `Conversation.send` drops sends while busy, so it cannot answer a
   call blocking a task. A Home variant would need a special action like
@@ -223,12 +235,11 @@ that task, not from the proactive turn.
 
 ## Trust boundary
 
-The hook is guest code. `PiContextWriter` rewrites extensions on every build, and
-`PiConfig.ensureCodemodeOnly` can pin the extension list in `settings.json`, so
-tampering is repaired at the next launch — but this is not a hard boundary. The
-only hard boundaries remain the app-side proxies (credentials, MCP, GitHub,
-pocketd). State this honestly in the UI: the gate is a safety rail, not a
-sandbox.
+The hook is guest code. `PiContextWriter` rewrites extensions on every build, so
+tampering is repaired at the next launch — but extension pinning is still slice
+7, and this is not a hard boundary. The only hard boundaries remain the
+app-side proxies (credentials, MCP, GitHub, pocketd). State this honestly in the
+UI: the gate is a safety rail, not a sandbox.
 
 Known bypasses: `models.*` inside codemode (covered only by the coarse script
 scan), direct network from the guest outside a tool call, and the outer codemode
@@ -236,35 +247,40 @@ call itself. `searchTools` / `describeTool` are read-only and harmless.
 
 ## Slices
 
-1. **Audit** — `CallAudit`, `RpcHarness` capture, redaction/caps, developer tail,
-   tests. No guest change. Ship first.
-2. **Rules + task-only gate** — `ApprovalGate` loopback server, `gate.json`,
-   `pocket-gate.ts`, conservative rules, `models.` script scan, Chat/proactive
-   refusal that tells the model to file a task, `create_task` added to the
-   proactive allowlist. No card yet: `ask` parks and logs.
-3. **Reviewer** — Dart provider call with the script, call, goal and prompt; no
-   tools; `safe`/`unsafe`/`unsure`; fail closed to `ask`; per-task cache. Rules
-   still answer the obvious cases.
-4. **Card + wait** — `ApprovalController`, `waiting` task status, timeout
-   suspension, Chat card with `Allow` / `Always allow`, queue, cleanup.
-5. **Notification** — Kotlin channel, high-importance notification, intent,
-   expired state.
-6. **Always-allow rules UI** — Settings → Permissions list, scoped patterns,
-   revoke. `Always allow` can ship dark until this lands.
-7. **Hardening** — pin extensions, review rule false positives from the audit,
-   tune the reviewer prompt.
+1. **Audit** — implemented: `CallAudit`, `RpcHarness` capture,
+   redaction/caps, developer tail, tests. No guest change.
+2. **Rules + task-only gate** — implemented: `ApprovalGate` loopback server,
+   per-build `gate-<token>.json` + `POCKET_GATE_FILE`, `pocket-gate.ts`,
+   conservative rules, `models.` script scan, Chat/proactive/review refusal
+   that tells the model to file a task, `create_task` in the proactive
+   allowlist.
+3. **Reviewer** — implemented: app-side main-model provider call with the
+   script, call, goal and prompt; no tools; `safe`/`unsafe`/`unsure`; fail
+   closed to the card; per-task script-hash cache. Rules still answer the
+   obvious cases.
+4. **Card + wait** — implemented: `ApprovalController` FIFO queue,
+   `TaskStatus.waiting`, task/RPC timeout suspension, Chat card with `Allow`
+   / `Always allow`, cleanup on stop/end/restart.
+5. **Notification** — implemented: `pocketassistant/approvals` channel,
+   high-importance notification, `EXTRA_APPROVAL` intent to Chat, expired
+   state.
+6. **Always-allow rules UI** — implemented: Settings → Permissions list,
+   scoped tool + command/path prefix rules in `permissions.json`, revoke.
+7. **Hardening** — remaining: pin extensions, review rule false positives from
+   the audit, tune the reviewer prompt.
 
-Sizes are roughly: 1 small, 2 medium, 3 medium, 4 medium, 5 small, 6 small,
-7 small. No new Dart dependencies in any slice.
+No new Dart dependencies in any slice.
 
-## Still open
+## Resolved during implementation
 
-- The deny path is only "stop the task" (two buttons as decided). Confirm that
-  is enough, or add a long-press deny later.
-- `Always allow` pattern granularity: exact arg, command prefix, or tool-wide?
-  Recommend tool + command prefix/path prefix, shown before saving.
-- If the app is killed while a task waits, the task fails. Accept that, or build
-  a resumable task later? Recommend accept and record it.
+- **No deny button.** A waiting task is refused by stopping it from Tasks;
+  stopping cancels and clears pending cards and aborts the turn. `Allow` answers
+  one call; `Always allow` adds a scoped rule.
+- **`Always allow` granularity.** Tool + command/path prefix, stored in app
+  support `permissions.json` and shown/revoked in Settings → Permissions.
+- **App death while waiting.** Accepted: the task fails with `approval lost`,
+  the card clears, and a stale notification tap shows expired. A resumable task
+  is out of scope.
 
 ## Not doing
 

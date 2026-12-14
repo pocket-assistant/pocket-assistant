@@ -3,7 +3,9 @@
 Proactive Chief is the loop that decides whether the day is worth a Home update.
 It reads the clock, the calendar the user allowed, weather for a saved city and
 what it remembers, then either composes a board or does nothing. Doing nothing
-is a valid, successful result.
+is a valid, successful result. The run is read-only; consequential work can be
+dispatched as a task with `create_task`, and that task asks for approval on the
+card above Chat.
 
 The loop wakes on launch, on resume, on an in-app timer while the app is open,
 and from WorkManager while it is closed. The interval and the per-day off hours
@@ -21,7 +23,7 @@ budget: enabled · today's off hours · interval since the last run
 DayContext: time · calendar · weather · memory · last outcome
         │
         ▼
-one Pi turn in a fresh session on a warm read-only worker
+one Pi turn in a fresh session on a warm background worker (read-only origin)
         │
         ▼
 render_home → Home reloads, or nothing changes
@@ -162,12 +164,13 @@ delete Home.
 
 `lib/proactive/proactive_runner.dart` performs exactly one agent turn.
 
-- It takes a worker from the read-only pool and starts a fresh session in it
+- It takes a worker from the background pool and starts a fresh session in it
   (`new_session`), so a run does not inherit the Chat conversation or a previous
   run's context, and its turn never lands in the transcript; `post_to_chat` is
-  the only way it speaks to the user. The same split is why nothing has to
-  restart Pi after a run: the Chat session was never touched. Without a pool
-  (the WorkManager isolate), it cold-starts its own read-only Pi instead.
+  the only way it speaks to the user, and `create_task` can dispatch work for a
+  task subagent. The same split is why nothing has to restart Pi after a run:
+  the Chat session was never touched. Without a pool (the WorkManager isolate),
+  it cold-starts its own read-only Pi instead.
 - It shares the app's memory, skills and generated extensions, and it is built
   without connectors, so it never receives the git/gh proxy.
 - It shares the app-wide `ProviderProxy`. The proxy belongs to the app, not to a
@@ -186,12 +189,16 @@ The prompt is the safety boundary. It says: compose Home for right now; use
 `{"event":{"name":"choose","context":{"prompt":"..."}}}` with the exact message
 to send; use two or three choices and a primary button; add a borderless "Not
 now" with `dismiss_home`; never invent an event, person, time, price or forecast;
-this run is read-only — do not send, pay, delete, book or change anything; if
-nothing is worth showing, do not call `render_home` and reply exactly `NOTHING`.
+this run is read-only — do not send, pay, delete, book or change anything
+yourself; if consequential work is needed, call `create_task` and it will ask
+for approval; if nothing is worth showing, do not call `render_home` and reply
+exactly `NOTHING`.
 
-Read-only is enforced by the tool allowlist, not only by the prompt: the run
-has no shell, edits or writes, and its outputs are Home and one optional
-`post_to_chat` line. There is still no approval gate for consequential actions.
+Read-only is enforced by origin, not only by the prompt: the approval gate
+blocks consequential calls from a proactive run with a reason to file a task, so
+its outputs are Home, one optional `post_to_chat` line and `create_task`
+dispatch. Only the dispatched task may park a call for the approval card; the
+proactive run itself never shows a card or notification.
 
 ## ProactiveController
 
@@ -249,13 +256,16 @@ read-only in spirit: it can pause and tune the loop, not let it act.
 
 The header reads "Proactivity — what Chief may do on its own", and the intro
 states the sources and the limit: it may update Home on its own, but it cannot
-send, pay, book or delete anything.
+send, pay, book or delete anything; consequential work is dispatched as a task
+and approved on the card.
 
 ## Safety and limits
 
-- **Read-only.** No send, pay, delete, book or irreversible action. Anything
-  consequential becomes a question on Home; the user answers, and Chat carries
-  the action with them present.
+- **Read-only.** No send, pay, delete, book or irreversible action in the
+  proactive run. Consequential work is filed with `create_task`; the task, not
+  the proactive run, can park it on the approval card above Chat. Consent is
+  `Allow` or a scoped `Always allow` (no Deny button; stop the task from Tasks
+  to refuse). A waiting task suspends its turn timeouts and waits indefinitely.
 - **One question, no duplicates.** The prompt asks for at most one
   `QuestionCard`; the store enforces the off hours and the interval.
 - **No invented facts.** Every time, name, place and forecast must come from
@@ -277,7 +287,5 @@ What is not built yet:
 - **Mail and messages.** Nango connectors exist, but proactive runs do not use
   them; a second harness racing Chat over `mcp.json` and the git/gh proxy is not
   worth the risk until a run can be isolated properly.
-- **An approval gate.** There is no gate for consequential actions, which is why
-  the loop is read-only by contract.
 - **Learned signal weights.** Selection is a fixed, app-side rule set, not a
   model judgement about relevance.
