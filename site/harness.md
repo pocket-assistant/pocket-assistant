@@ -560,7 +560,7 @@ with a reason, and `unsure` or any failure falls through to the human card (fail
 closed to the human). Verdicts are cached per task and script hash. The card sits
 above the Chat composer with **Allow** and **Always allow**; there is no Deny
 button. Stopping the task from Tasks refuses and clears its card. **Always
-allow** writes a scoped tool + command/path prefix rule to app support
+allow** writes a scoped tool + command/path rule to app support
 `permissions.json`, listed and revoked in Settings → Permissions. Multiple
 pending calls queue FIFO with a count.
 

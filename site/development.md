@@ -412,7 +412,7 @@ The rest of Settings → About is app state:
 - **Version** comes from `lib/app_version.dart`, not from the platform.
 - **Updates** drives `Updater`; a release is downloaded only after a tap.
 - **Runtime** reports `RuntimeLayout.isReady` and runs the installer.
-- **Permissions** lists the scoped `Always allow` approval rules (tool + command/path prefix) stored in app support `permissions.json`; each can be revoked. Approval calls from Chat, proactive and review are blocked, not stored here.
+- **Permissions** lists the scoped `Always allow` approval rules (tool + command/path) stored in app support `permissions.json`; each can be revoked. Approval calls from Chat, proactive and review are blocked, not stored here.
 
 Changing provider, model or key rebuilds the harness on the next resolution.
 Chat listens to `AppSettings` and re-resolves without an app restart. Installing

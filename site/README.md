@@ -30,8 +30,7 @@ Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi �
   and can dispatch a task with `create_task`.
 - **Approvals** appear as a card above the Chat composer for consequential task
   calls. Local rules and a tool-less reviewer model handle obvious cases; an
-  unsure call asks with **Allow** and **Always allow** (scoped tool + command/
-  path rule, revocable in Settings → Permissions). Chat, proactive and review
+  unsure call asks with **Allow** and **Always allow** (scoped tool + command/path rule, revocable in Settings → Permissions). Chat, proactive and review
   calls are blocked with a reason to file a task.
 - **Memory and Skills** are app-owned stores; the guest receives generated
   `AGENTS.md` and `SKILL.md` files.

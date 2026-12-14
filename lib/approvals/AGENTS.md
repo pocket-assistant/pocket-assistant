@@ -24,7 +24,7 @@
 - `ApprovalController` is app-owned: FIFO queue, the card above the Chat
   composer (`Allow` / scoped `Always allow`, no Deny), and the high-importance
   notification (`pocketassistant/approvals`, `EXTRA_APPROVAL` opens Chat).
-  `Always allow` only writes a scoped tool + command/path prefix rule to app
+  `Always allow` only writes a scoped tool + exact command/path (tool-wide when there is no target) rule to app
   support `permissions.json`, listed and revoked in Settings → Permissions;
   never a blanket rule.
 - A task waiting on approval is `TaskStatus.waiting`. The task turn's 10-minute

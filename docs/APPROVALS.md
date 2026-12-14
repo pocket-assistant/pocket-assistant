@@ -13,10 +13,12 @@ high-importance notification, and the Settings → Permissions list. Slice 7
    harmless navigation stay free.
 2. **Card:** above the Chat composer, in Chat.
 3. **Waiting:** no software timeout. Consequential calls may only run in a
-   background task; Chat, proactive and review runs must file a task instead.
-   The reviewer has no tools; it gets the code and the prompt and judges safety.
+   background task; Chat and proactive must file a task instead, and review has
+   no dispatch tool and stays read-only. The reviewer has no tools; it gets the
+   code and the prompt and judges safety.
 4. **Buttons:** `Allow` and `Always allow`. `Always allow` persists a scoped
-   rule (tool + command/path prefix) in `permissions.json`, shown and revoked
+   rule (tool + exact command/path, or tool-wide when there is no target) in
+   `permissions.json`, shown and revoked
    in Settings → Permissions; the reviewer is skipped next time. There is no
    Deny button: a waiting task is stopped from Tasks, which clears its card.
 5. **Reviewer model:** the main model.
@@ -209,7 +211,7 @@ buttons.
 
 - `Allow` answers this call only.
 - `Always allow` answers and persists a scoped rule (tool + command/path
-  prefix) in app support `permissions.json`; later matching calls skip the
+  command/path) in app support `permissions.json`; later matching calls skip the
   reviewer and the card. The rule is shown and can be revoked in
   Settings → Permissions.
 - No deny button, per the decision. A task that is never approved stays
@@ -265,7 +267,7 @@ call itself. `searchTools` / `describeTool` are read-only and harmless.
    high-importance notification, `EXTRA_APPROVAL` intent to Chat, expired
    state.
 6. **Always-allow rules UI** — implemented: Settings → Permissions list,
-   scoped tool + command/path prefix rules in `permissions.json`, revoke.
+   scoped tool + command/path rules in `permissions.json`, revoke.
 7. **Hardening** — remaining: pin extensions, review rule false positives from
    the audit, tune the reviewer prompt.
 
@@ -276,7 +278,8 @@ No new Dart dependencies in any slice.
 - **No deny button.** A waiting task is refused by stopping it from Tasks;
   stopping cancels and clears pending cards and aborts the turn. `Allow` answers
   one call; `Always allow` adds a scoped rule.
-- **`Always allow` granularity.** Tool + command/path prefix, stored in app
+- **`Always allow` granularity.** Tool + exact command/path (tool-wide when
+  there is no target), stored in app
   support `permissions.json` and shown/revoked in Settings → Permissions.
 - **App death while waiting.** Accepted: the task fails with `approval lost`,
   the card clears, and a stale notification tap shows expired. A resumable task
