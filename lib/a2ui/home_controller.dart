@@ -150,6 +150,95 @@ class HomeController extends ChangeNotifier {
     return message;
   }
 
+  /// Drops the question card that raised an action, so an answered question
+  /// leaves the board at once instead of waiting for the agent to rewrite it.
+  /// The file is untouched: the next board replaces what the app renders.
+  void dismissAnsweredQuestion(String sourceComponentId) {
+    final components = <String, Map<String, Object?>>{};
+    for (final message in _messages) {
+      for (final component in _componentsOf(message)) {
+        final id = component['id'];
+        if (id is String) components[id] = component;
+      }
+    }
+    final parents = <String, String>{};
+    for (final entry in components.entries) {
+      for (final value in entry.value.values) {
+        if (value is String && components.containsKey(value)) {
+          parents.putIfAbsent(value, () => entry.key);
+        } else if (value is List) {
+          for (final item in value) {
+            if (item is String && components.containsKey(item)) {
+              parents.putIfAbsent(item, () => entry.key);
+            }
+          }
+        }
+      }
+    }
+    String? card;
+    for (String? id = sourceComponentId;
+        id != null && components.containsKey(id);
+        id = parents[id]) {
+      if (components[id]?['component'] == 'QuestionCard') {
+        card = id;
+        break;
+      }
+    }
+    if (card == null) return;
+    _messages = [
+      for (final message in _messages) _without(message, card),
+    ];
+    _revision++;
+    notifyListeners();
+  }
+
+  static Iterable<Map<String, Object?>> _componentsOf(
+    Map<String, Object?> message,
+  ) {
+    final update = message['updateComponents'];
+    final components = update is Map ? update['components'] : null;
+    if (components is! List) return const [];
+    return components
+        .whereType<Map>()
+        .map(Map<String, Object?>.from)
+        .toList(growable: false);
+  }
+
+  /// One update envelope with [removed] gone and every reference to it gone.
+  Map<String, Object?> _without(Map<String, Object?> message, String removed) {
+    final update = message['updateComponents'];
+    final components = update is Map ? update['components'] : null;
+    if (update is! Map || components is! List) return message;
+    final kept = <Object?>[];
+    for (final entry in components) {
+      if (entry is! Map) {
+        kept.add(entry);
+        continue;
+      }
+      final copy = Map<String, Object?>.from(entry);
+      if (copy['id'] == removed) continue;
+      for (final key in copy.keys.toList()) {
+        final value = copy[key];
+        if (value == removed) {
+          copy.remove(key);
+        } else if (value is List && value.contains(removed)) {
+          copy[key] = [
+            for (final item in value)
+              if (item != removed) item,
+          ];
+        }
+      }
+      kept.add(copy);
+    }
+    return {
+      ...message,
+      'updateComponents': {
+        ...Map<String, Object?>.from(update),
+        'components': kept,
+      },
+    };
+  }
+
   Future<void> clear() async {
     try {
       if (_file.existsSync()) _file.deleteSync();

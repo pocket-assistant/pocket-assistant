@@ -476,6 +476,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       await _proactive.dismiss();
       return;
     }
+    // An answered question leaves the board at once; the agent's next board
+    // replaces the rest.
+    _home.dismissAnsweredQuestion(action.sourceComponentId);
     final raw = action.context['prompt'];
     final value = action.context['value'];
     final prompt = raw is String && raw.trim().isNotEmpty
