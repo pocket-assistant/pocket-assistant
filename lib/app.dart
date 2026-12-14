@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart' show FrameTiming;
 import 'package:path_provider/path_provider.dart';
 
 import 'a2ui/home_controller.dart';
+import 'agent/conversation.dart';
 import 'a2ui/home_preview.dart';
 import 'background/background_proactive.dart';
 import 'memory/memory_store.dart';
@@ -355,8 +356,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       memory: widget.memory,
       skills: widget.skills,
       isChatBusy: () => _chatKey.currentState?.busy ?? false,
-      onPost: (text) => _chatKey.currentState?.post(text),
-      onRunComplete: () => _chatKey.currentState?.markSessionChanged(),
+      onPost: (text) => _chatKey.currentState?.post(
+        text,
+        source: MessageSource.proactive,
+      ),
     );
     unawaited(
       _proactive.load().then((_) {
@@ -367,8 +370,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       settings: widget.settings,
       memory: widget.memory,
       skills: widget.skills,
-      onPost: (text) => _chatKey.currentState?.post(text),
-      onSessionChanged: () => _chatKey.currentState?.markSessionChanged(),
+      onPost: (text) => _chatKey.currentState?.post(
+        text,
+        source: MessageSource.task,
+      ),
     );
     unawaited(_tasks.load().then((_) => _tasks.pump()));
     // The in-app tick is the fallback: WorkManager wakes a closed app, and the

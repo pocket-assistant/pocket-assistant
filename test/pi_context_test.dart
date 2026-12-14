@@ -30,6 +30,10 @@ void main() {
     expect(agents.existsSync(), isTrue);
     expect(agents.readAsStringSync(), contains('Lives in Austin, TX'));
     expect(agents.readAsStringSync(), contains('pocket-assistant-memory'));
+    // The operating rules ride along with every write, memory or not.
+    expect(agents.readAsStringSync(), contains('Operating rules'));
+    expect(agents.readAsStringSync(), contains('[proactive]'));
+    expect(agents.readAsStringSync(), contains('approval card'));
 
     final skillsDir = Directory('${data.path}/rootfs/root/.pi/agent/skills/pocket');
     expect(File('${skillsDir.path}/morning-brief/SKILL.md').existsSync(), isTrue);
@@ -88,7 +92,16 @@ void main() {
     expect(perf.existsSync(), isFalse);
   });
 
-  test('memory off removes the generated context and extension, not the skills', () async {
+  test('the rules are written even when memory was never passed', () {
+    PiContextWriter(layout).write();
+
+    final agents = File('${data.path}/rootfs/root/.pi/agent/AGENTS.md');
+    expect(agents.existsSync(), isTrue);
+    expect(agents.readAsStringSync(), contains('Operating rules'));
+    expect(agents.readAsStringSync(), contains('pocket-assistant-memory'));
+  });
+
+  test('memory off keeps the rules and drops the remembered facts', () async {
     final memory = MemoryStore(dataDir: data);
     await memory.load();
     memory.add('Lives in Austin, TX');
@@ -100,7 +113,9 @@ void main() {
     memory.setRememberAcrossChats(false);
     writer.write(memory: memory, skills: skills);
 
-    expect(File('${data.path}/rootfs/root/.pi/agent/AGENTS.md').existsSync(), isFalse);
+    final agents = File('${data.path}/rootfs/root/.pi/agent/AGENTS.md');
+    expect(agents.readAsStringSync(), contains('Operating rules'));
+    expect(agents.readAsStringSync(), isNot(contains('Lives in Austin, TX')));
     expect(File('${data.path}/rootfs/root/.pi/agent/extensions/pocket-memory.ts').existsSync(), isFalse);
     expect(File('${data.path}/rootfs/root/.pi/agent/skills/pocket/morning-brief/SKILL.md').existsSync(), isTrue);
   });

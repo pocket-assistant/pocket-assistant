@@ -35,6 +35,25 @@ class _FlakyHarness implements AgentHarness {
   Future<void> dispose() async {}
 }
 
+/// Records what Pi would have received; no model, no turn timing.
+class _RecordingHarness implements AgentHarness {
+  final List<String> prompts = [];
+  int restarts = 0;
+
+  @override
+  Stream<AgentEvent> send(String text) async* {
+    prompts.add(text);
+    yield const AgentTextDelta('ok');
+    yield const AgentSettled();
+  }
+
+  @override
+  Future<void> restart() async => restarts++;
+
+  @override
+  Future<void> dispose() async {}
+}
+
 /// Holds its turn open until [release], so a busy conversation can be probed.
 class _HeldHarness implements AgentHarness {
   final List<String> prompts = [];
@@ -92,6 +111,46 @@ void main() {
       expect(conversation.messages.last.text, 'recovered');
     },
   );
+
+
+  test('an app post rides into the next prompt once, labelled', () async {
+    final harness = _RecordingHarness();
+    final conversation = Conversation(harness);
+    addTearDown(conversation.dispose);
+
+    conversation.post(
+      'Leaving in 20 minutes.',
+      source: MessageSource.proactive,
+    );
+    expect(conversation.messages.single.source, MessageSource.proactive);
+
+    await conversation.send('what about that?');
+    expect(
+      harness.prompts.single,
+      startsWith('The app posted this outside your turn'),
+    );
+    expect(
+      harness.prompts.single,
+      contains('[proactive] Leaving in 20 minutes.'),
+    );
+    expect(harness.prompts.single, endsWith('what about that?'));
+    // A post is not a dirty Chat session: nothing restarts.
+    expect(harness.restarts, 0);
+
+    await conversation.send('and now?');
+    expect(harness.prompts.last, 'and now?');
+  });
+
+  test('a prompt that names the handoff does not repeat it', () async {
+    final harness = _RecordingHarness();
+    final conversation = Conversation(harness);
+    addTearDown(conversation.dispose);
+
+    conversation.post('Task t-123 finished: the build passes.', source: MessageSource.task);
+    await conversation.send('what about t-123?');
+
+    expect(harness.prompts.single, 'what about t-123?');
+  });
 
   test('a retry while a turn is running does nothing', () async {
     final harness = _HeldHarness();

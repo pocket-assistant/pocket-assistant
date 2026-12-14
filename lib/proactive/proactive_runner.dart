@@ -11,10 +11,14 @@ import '../settings/app_settings.dart';
 import '../skills/skill_store.dart';
 import 'day_context.dart';
 
-/// One proactive turn inside the Chat session. It shares memory, skills, the
-/// MCP file and the conversation with Chat, so it already knows what the user
-/// told it; its messages stay out of the transcript unless it calls
-/// `post_to_chat`. The tool allowlist is read-only: no shell, no edits.
+/// The session a proactive run resumes. It is separate from Chat on purpose:
+/// the run must not inherit a half-finished conversation, and its turn must not
+/// land in the transcript unless it calls `post_to_chat`.
+const proactiveSessionId = 'pocket-proactive';
+
+/// One proactive turn in its own session. It shares memory, skills and the MCP
+/// file with Chat, so it knows what was remembered; it does not see the Chat
+/// transcript. The tool allowlist is read-only: no shell, no edits.
 class ProactiveRunner {
   ProactiveRunner({
     required this.settings,
@@ -36,7 +40,7 @@ class ProactiveRunner {
         settings,
         memory: memory,
         skills: skills,
-        sessionId: 'pocket',
+        sessionId: proactiveSessionId,
         readOnly: true,
         origin: 'proactive',
       );

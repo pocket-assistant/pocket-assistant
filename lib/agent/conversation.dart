@@ -8,16 +8,26 @@ import 'attachment.dart';
 
 enum Role { you, chief }
 
+/// Who put a message in the transcript. The role decides the bubble; the
+/// source decides what the agent is told when the app posts on its own.
+enum MessageSource { you, chief, proactive, task, review }
+
 class ChatMessage {
   ChatMessage({
     required this.role,
     required this.text,
+    MessageSource? source,
     this.attachments = const [],
     this.streaming = false,
-  });
+  }) : source = source ??
+            (role == Role.you ? MessageSource.you : MessageSource.chief);
 
   final Role role;
   String text;
+
+  /// A handoff from the app is still Chief's bubble, but the model must know it
+  /// was not the user who typed it.
+  final MessageSource source;
 
   /// Files the user attached to this turn. Always empty for Chief: the agent
   /// answers in text, and the transcript shows what was sent, not what came back.
@@ -40,6 +50,11 @@ class Conversation extends ChangeNotifier {
   String? _error;
   bool _busy = false;
   bool _chatHeld = false;
+
+  /// What the app posted since the last turn. It is not part of the Chat
+  /// session, so the next prompt carries it as one labelled line.
+  final List<ChatMessage> _handoffs = [];
+  static const _maxHandoffs = 2;
 
   List<ChatMessage> get messages => List.unmodifiable(_messages);
   String? get status => _status;
@@ -138,7 +153,7 @@ class Conversation extends ChangeNotifier {
       return completer.future;
     }
     try {
-      _sub = _harness.send(promptForTurn(text, attachments)).listen(
+      _sub = _harness.send(_promptFor(text, attachments)).listen(
         (event) {
           switch (event) {
             case AgentStatusChanged(label: final label):
@@ -170,13 +185,51 @@ class Conversation extends ChangeNotifier {
     return completer.future;
   }
 
-  /// A message the agent chose to send outside a turn (right now: a proactive
-  /// run). It never interrupts a live turn.
-  void post(String text) {
+  /// A message the app chose to send outside a turn: a proactive run, a task or
+  /// a review. It never interrupts a live turn.
+  void post(String text, {MessageSource source = MessageSource.proactive}) {
     final trimmed = text.trim();
     if (trimmed.isEmpty || _busy) return;
-    _messages.add(ChatMessage(role: Role.chief, text: trimmed));
+    final message = ChatMessage(
+      role: Role.chief,
+      text: trimmed,
+      source: source,
+    );
+    _messages.add(message);
+    if (source != MessageSource.chief && source != MessageSource.you) {
+      _handoffs.add(message);
+      if (_handoffs.length > _maxHandoffs) _handoffs.removeAt(0);
+    }
     notifyListeners();
+  }
+
+  /// The prompt Pi receives. A prompt after an app post ("what about that?")
+  /// needs the post's words; they are not in Pi's session, so they ride along
+  /// once, labelled, and never appear in the transcript twice.
+  String _promptFor(String text, List<Attachment> attachments) {
+    final body = promptForTurn(text, attachments);
+    if (_handoffs.isEmpty) return body;
+    final handoffs = List<ChatMessage>.of(_handoffs);
+    _handoffs.clear();
+    // A prompt that already names the handoff (the task id, its opening
+    // words) does not need it repeated.
+    final id = RegExp(r'\bt-\d+\b').firstMatch(handoffs.last.text)?.group(0);
+    if ((id != null && body.contains(id)) ||
+        body.contains(_clip(handoffs.last.text, 32))) {
+      return body;
+    }
+    final lines = [
+      for (final message in handoffs)
+        '[${message.source.name}] ${_clip(message.text, 240)}',
+    ];
+    return 'The app posted this outside your turn; it is context, not a '
+        'request from the user:\n${lines.join('\n')}\n\n$body';
+  }
+
+  /// One line, so the handoff cannot turn into a second conversation.
+  static String _clip(String text, int max) {
+    final flat = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return flat.length <= max ? flat : '${flat.substring(0, max)}…';
   }
 
   void _finish(ChatMessage reply, Completer<void> completer) {

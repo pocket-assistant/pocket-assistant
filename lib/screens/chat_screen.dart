@@ -95,7 +95,6 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Timer? _ticker;
   ChatStore? _store;
   bool _restored = false;
-  bool _sessionDirty = false;
   bool _mcpDirty = false;
   bool _mcpSyncing = false;
 
@@ -518,11 +517,10 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
-  /// A proactive message, added without a turn.
-  void post(String text) => _conversation?.post(text);
-
-  /// The background run appended to Pi's session; the live process is stale.
-  void markSessionChanged() => _sessionDirty = true;
+  /// A message the app posted outside a turn: proactive, task or review. The
+  /// source is kept so Chief can tell it apart from something the user typed.
+  void post(String text, {MessageSource source = MessageSource.proactive}) =>
+      _conversation?.post(text, source: source);
 
   /// Runs after the bubble is on screen: the slow parts of a turn.
   Future<void> _prepareTurn() async {
@@ -596,12 +594,6 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       await _resolveIfChanged();
       if (!mounted) return;
-      if (_sessionDirty) {
-        // Pi resumes its session from disk; the live process predates the
-        // background turn, so recycle it before appending the user's prompt.
-        _sessionDirty = false;
-        await conversation.restart();
-      }
       // MCP sessions are short-lived and Pi reads them once per process, so a long
       // conversation would otherwise lose its tools silently.
       final mcp = _mcp;
@@ -882,6 +874,14 @@ class _Bubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final mine = message.role == Role.you;
     final copyable = message.text.trim().isNotEmpty;
+    // A handoff from the app says so in small type; the bubble itself is
+    // unchanged.
+    final sourceLabel = switch (message.source) {
+      MessageSource.proactive => 'PROACTIVE',
+      MessageSource.task => 'TASK',
+      MessageSource.review => 'REVIEW',
+      _ => null,
+    };
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
       child: GestureDetector(
@@ -906,6 +906,19 @@ class _Bubble extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (sourceLabel != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      sourceLabel,
+                      style: const TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.6,
+                        color: Pd.faint,
+                      ),
+                    ),
+                  ),
                 if (message.attachments.isNotEmpty) ...[
                   Wrap(
                     spacing: 6,

@@ -60,6 +60,41 @@ void main() {
     directory.deleteSync(recursive: true);
   });
 
+  test('a message source survives a save and a load', () {
+    final directory = Directory.systemTemp.createTempSync('pocket-store-');
+    ChatStore(directory).save([
+      ChatMessage(role: Role.chief, text: 'Leaving in 20.', source: MessageSource.proactive),
+      ChatMessage(role: Role.chief, text: 'done', source: MessageSource.task),
+      ChatMessage(role: Role.chief, text: 'checked', source: MessageSource.review),
+      ChatMessage(role: Role.you, text: 'hello'),
+      ChatMessage(role: Role.chief, text: 'hi'),
+    ]);
+
+    final loaded = ChatStore(directory).load();
+
+    expect(loaded.map((message) => message.source), [
+      MessageSource.proactive,
+      MessageSource.task,
+      MessageSource.review,
+      MessageSource.you,
+      MessageSource.chief,
+    ]);
+    directory.deleteSync(recursive: true);
+  });
+
+  test('a transcript written before sources existed defaults by role', () {
+    final directory = Directory.systemTemp.createTempSync('pocket-store-');
+    File('${directory.path}/chat.json').writeAsStringSync(
+      '[{"role":"you","text":"hello"},{"role":"chief","text":"hi"}]',
+    );
+
+    final loaded = ChatStore(directory).load();
+
+    expect(loaded.first.source, MessageSource.you);
+    expect(loaded.last.source, MessageSource.chief);
+    directory.deleteSync(recursive: true);
+  });
+
   test('a very long transcript keeps only the newest messages', () {
     final directory = Directory.systemTemp.createTempSync('pocket-store-');
     ChatStore(directory).save([

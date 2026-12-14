@@ -55,8 +55,37 @@ void main() {
     final conversation = Conversation(FakeHarness());
     conversation.post('Leaving in 20 minutes.');
     expect(conversation.messages.single.text, 'Leaving in 20 minutes.');
+    expect(conversation.messages.single.source, MessageSource.proactive);
     expect(conversation.busy, isFalse);
     addTearDown(conversation.dispose);
+  });
+
+  testWidgets('an app post is labelled in the transcript', (tester) async {
+    final key = GlobalKey<ChatScreenState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(),
+        home: Scaffold(
+          body: ChatScreen(
+            key: key,
+            settings: AppSettings(
+              dataDir: Directory.systemTemp.createTempSync('pocket-chat-'),
+            ),
+            harness: FakeHarness(),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    key.currentState!.post('Leaving in 20.', source: MessageSource.proactive);
+    await tester.pump();
+
+    expect(find.text('PROACTIVE'), findsOneWidget);
+    expect(
+      find.textContaining('Leaving in 20.', findRichText: true),
+      findsOneWidget,
+    );
   });
 
   testWidgets('a turn shows your message, a status line, then the answer', (tester) async {

@@ -24,7 +24,6 @@ class ProactiveController extends ChangeNotifier {
     this.skills,
     this.isChatBusy,
     this.onPost,
-    this.onRunComplete,
     ProactiveStore? store,
     WeatherClient? weather,
     ProactiveRunner? runner,
@@ -46,9 +45,6 @@ class ProactiveController extends ChangeNotifier {
   /// A message the run chose to post to Chat. Nothing is posted automatically.
   final void Function(String text)? onPost;
 
-  /// The run wrote into the Chat session; Chat must reload Pi's session before
-  /// its next turn so it sees what the background run learned.
-  final void Function()? onRunComplete;
   final ProactiveStore store;
   final WeatherClient _weatherClient;
   final ProactiveRunner _runner;
@@ -133,8 +129,6 @@ class ProactiveController extends ChangeNotifier {
       debugPrint('proactive: $e');
       _status = 'The run failed; Home is unchanged.';
     } finally {
-      // Even a failed run may have appended to the session.
-      onRunComplete?.call();
       _running = false;
       notifyListeners();
     }

@@ -239,6 +239,19 @@ void main() {
     controller.dispose();
   });
 
+  test('the task brief says it is alone and must block on a missing fact', () {
+    final text = buildTaskPrompt(task('t-1'));
+
+    expect(text, contains('You do not see the chat history'));
+    expect(text, contains('block_task(reason) naming it'));
+    expect(text, contains('only when the app shows it'));
+    expect(text, contains('complete_task(result)'));
+  });
+
+  test('a review runs in a session of its own', () {
+    expect(reviewSessionId, 'pocket-review');
+  });
+
   test('a turn that reports nothing fails the task', () async {
     final store = TaskStore(dataDir: data);
     await store.load();

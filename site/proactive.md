@@ -21,7 +21,7 @@ budget: enabled · today's off hours · interval since the last run
 DayContext: time · calendar · weather · memory · last outcome
         │
         ▼
-one Pi turn in the pocket session (read-only)
+one Pi turn in the pocket-proactive session (read-only)
         │
         ▼
 render_home → Home reloads, or nothing changes
@@ -160,9 +160,11 @@ delete Home.
 
 `lib/proactive/proactive_runner.dart` performs exactly one agent turn.
 
-- It builds a read-only harness with `sessionId: 'pocket'`, the same session
-  as Chat, so a run already knows the conversation. It cannot write into the
-  transcript; `post_to_chat` is the only way a run speaks to the user.
+- It builds a read-only harness with `sessionId: 'pocket-proactive'`, its own
+  session. A run does not inherit the Chat conversation and its turn never
+  lands in the transcript; `post_to_chat` is the only way it speaks to the
+  user. The same split is why nothing has to restart Pi after a run: the Chat
+  session was never touched.
 - It shares the app's memory, skills and generated extensions, and it is built
   without connectors, so it never receives the git/gh proxy.
 - It shares the app-wide `ProviderProxy`. The proxy belongs to the app, not to a
@@ -200,7 +202,8 @@ the outcome. `maybeRun` works in this order:
 5. Build the `DayContext`, fetching weather with the 30-minute cache.
 6. Write `day.json`, then run one turn.
 7. Drain `chat-post.jsonl` into Chat; nothing posts unless the run called
-   `post_to_chat`.
+   `post_to_chat`. The post is labelled `[proactive]` in the transcript, and the
+   next Chat prompt carries it once so "what about that?" has a referent.
 8. Reload Home; a successful run may have written a board.
 9. Record the run and its outcome, then publish a status.
 

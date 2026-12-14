@@ -36,6 +36,11 @@ void main() {
     expect(find.textContaining('2:34 PM · dismissed'), findsOneWidget);
   });
 
+  test('a proactive run has a session of its own', () {
+    // A background turn must not inherit or append to the Chat session.
+    expect(proactiveSessionId, 'pocket-proactive');
+  });
+
   test('a posted message is drained once', () async {
     final dir = Directory('${data.path}/workspace/.pocket')
       ..createSync(recursive: true);

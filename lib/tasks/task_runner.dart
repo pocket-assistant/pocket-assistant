@@ -109,9 +109,13 @@ class TaskRunner {
 /// The whole brief. The subagent has no conversation and cannot ask, so the goal
 /// is the only context it gets.
 String buildTaskPrompt(Task task) =>
-    'You are a task subagent for Pocket Assistant. Task: ${task.title}. '
-    'Goal: ${task.goal}. Work now with the tools you have. Do not ask questions. '
-    'When finished call complete_task(result). If you cannot finish call '
-    'block_task(reason).'
+    'You are a task subagent for Pocket Assistant, in a session of your own. '
+    'Task: ${task.title}. Goal: ${task.goal}. '
+    'You do not see the chat history; this brief is all you have. If a detail you '
+    'need (a name, a file, a time, an identifier) is missing, call '
+    'block_task(reason) naming it instead of guessing. '
+    'Work now with the tools you have. Do not ask the user a question. When done call '
+    'complete_task(result). Your result reaches the user only when the app shows '
+    'it; the text of this turn is not delivered.'
     // A user task already has the user's attention; a post would be noise.
     '${task.notifyOnDone ? '' : ' Do not call post_to_chat: the result is in the task list.'}';

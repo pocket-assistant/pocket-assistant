@@ -19,6 +19,10 @@ and should ship first.
 5. **Reviewer model:** the main model.
 6. **Audit retention:** bounded now, export later.
 7. **`models.*` gate:** include the coarse script scan in slice 2.
+8. **Consent is the card.** Free text is never approval: "yes", "go ahead" or
+   "do it" in Chat does not authorize a consequential call. Only the approval
+   card does, and the card is model-opaque — the agent cannot read, summarize
+   or predict its contents, so it must not claim the user approved.
 
 This follows OpenCode's permission shape: per-tool rules with allow/ask/deny,
 a one-off allow, and an always-allow rule. The difference is that a phone turn

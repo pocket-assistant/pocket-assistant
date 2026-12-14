@@ -17,7 +17,7 @@ import 'task_runner.dart';
 import 'task_store.dart';
 
 /// Drives the task list: drains what the agent filed, runs one subagent at a
-/// time, then reviews the result in the Chat session. One turn at a time, on the
+/// time, then reviews the result in its own session. One turn at a time, on the
 /// same gate as the proactive run.
 class TaskController extends ChangeNotifier {
   TaskController({
@@ -28,7 +28,6 @@ class TaskController extends ChangeNotifier {
     TaskRunner? runner,
     TaskPlanner? planner,
     this.onPost,
-    this.onSessionChanged,
   }) : store = store ?? TaskStore(dataDir: settings.dataDir),
        _runner =
            runner ??
@@ -46,9 +45,6 @@ class TaskController extends ChangeNotifier {
 
   /// A message the review chose to post. Nothing is posted automatically.
   final void Function(String text)? onPost;
-
-  /// The review turn appended to the Chat session; Chat must recycle Pi.
-  final void Function()? onSessionChanged;
 
   bool _pumping = false;
   Task? _running;
@@ -254,21 +250,20 @@ class TaskController extends ChangeNotifier {
     store.upsert(task);
   }
 
-  /// A silent turn in the Chat session. It only reaches the transcript through
+  /// A silent turn in `pocket-review`. It only reaches the transcript through
   /// post_to_chat, and it runs once per task; a busy gate defers to the next pump.
   Future<void> _reviewNext() async {
     final task = _oldestUnreviewed();
     if (task == null) return;
     if (!ProactiveGate.tryStartProactive()) return;
     AgentHarness? harness;
-    var ran = false;
     try {
       final choice = await buildHarness(
         settings,
         memory: memory,
         skills: skills,
         readOnly: true,
-        sessionId: 'pocket',
+        sessionId: reviewSessionId,
         origin: 'review',
       );
       if (!choice.real) {
@@ -276,7 +271,6 @@ class TaskController extends ChangeNotifier {
         return;
       }
       harness = choice.harness;
-      ran = true;
       try {
         final watch = Stopwatch()..start();
         try {
@@ -304,7 +298,6 @@ class TaskController extends ChangeNotifier {
       task.updatedAt = DateTime.now();
       store.upsert(task);
       ProactiveGate.endProactive();
-      if (ran) onSessionChanged?.call();
     }
   }
 
@@ -360,6 +353,10 @@ class TaskController extends ChangeNotifier {
     super.dispose();
   }
 }
+
+/// The review turn's own session, separate from Chat: a review is app work,
+/// not the user's conversation.
+const reviewSessionId = 'pocket-review';
 
 const _reviewClosing =
     'Check the work. If the user needs to know, call post_to_chat once; '

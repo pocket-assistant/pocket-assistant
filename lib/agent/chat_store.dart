@@ -28,9 +28,16 @@ class ChatStore {
         final role = entry['role'] == 'you' ? Role.you : Role.chief;
         final text = entry['text'];
         final attachments = entry['attachments'];
+        // A transcript written before sources existed has no key; the role
+        // alone restores it as you or Chief.
+        MessageSource? source;
+        for (final value in MessageSource.values) {
+          if (value.name == entry['source']) source = value;
+        }
         return ChatMessage(
           role: role,
           text: text is String ? text : '',
+          source: source,
           // Transcripts written before attachments existed have no key; they
           // must keep loading exactly as they did.
           attachments: attachments is List
@@ -57,6 +64,7 @@ class ChatStore {
         for (final message in kept)
           {
             'role': message.role == Role.you ? 'you' : 'chief',
+            'source': message.source.name,
             'text': message.text,
             if (message.attachments.isNotEmpty)
               'attachments': [

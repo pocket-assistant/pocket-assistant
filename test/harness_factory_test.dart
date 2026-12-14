@@ -70,7 +70,7 @@ void main() {
     );
   });
 
-  test('read-only runs share the Chat session without write tools', () {
+  test('read-only runs get no write tools', () {
     final settings = AppSettings(dataDir: Directory.systemTemp)
       ..providerId = 'opencode-go'
       ..model = 'deepseek-v4.1-flash';
