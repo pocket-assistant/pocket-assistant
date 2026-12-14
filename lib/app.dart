@@ -558,7 +558,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                       ),
                     ),
                   ),
-                  const UpdateBanner(),
+                  // Chat and Tasks carry the pill above their composer.
+                  if (_index == 0) const UpdateBanner(),
                   BottomBar(index: _index, onChanged: _select),
                 ],
               ),

@@ -13,6 +13,7 @@ import '../tasks/task_controller.dart';
 import '../theme/tokens.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/menu_button.dart';
+import '../widgets/update_banner.dart';
 
 /// Tasks is shared: the agent files work here, the user can add one from the
 /// composer, a subagent does it, and the user reads the result. Read-only in
@@ -190,6 +191,7 @@ class _TasksScreenState extends State<TasksScreen> {
               },
             ),
           ),
+          const ComposerUpdatePill(),
           // The body is already resized above the keyboard by the Scaffold;
           // this padding covers a host that does not do that.
           Padding(

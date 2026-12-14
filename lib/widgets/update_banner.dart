@@ -116,6 +116,106 @@ class UpdateBanner extends StatelessWidget {
   }
 }
 
+/// A compact update pill for above a composer. Same action as [UpdateBanner],
+/// one line, and only while there is something to do.
+class ComposerUpdatePill extends StatelessWidget {
+  const ComposerUpdatePill({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final updater = UpdateScope.maybeOf(context);
+    final release = updater?.release;
+    if (updater == null || release == null) return const SizedBox.shrink();
+    final stage = updater.stage;
+    if (stage == UpdateStage.idle || stage == UpdateStage.checking) {
+      return const SizedBox.shrink();
+    }
+    return UpdatePill(
+      versionName: release.versionName,
+      stage: stage,
+      progress: updater.progress,
+      error: updater.error,
+      onTap: () => startUpdate(context, updater),
+    );
+  }
+}
+
+/// The pill itself, without the [Updater], so one stage renders on its own.
+class UpdatePill extends StatelessWidget {
+  const UpdatePill({
+    required this.versionName,
+    required this.stage,
+    this.progress = 0,
+    this.error,
+    this.onTap,
+    super.key,
+  });
+
+  final String versionName;
+  final UpdateStage stage;
+  final double progress;
+  final String? error;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ready = stage == UpdateStage.downloaded;
+    final label = stage == UpdateStage.downloading
+        ? '${(progress * 100).round()}%'
+        : ready
+            ? 'Install'
+            : error == null
+                ? 'Update'
+                : 'Retry';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Material(
+          color: Pd.accentSoft,
+          shape: StadiumBorder(side: BorderSide(color: Pd.hairline)),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 14, 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.system_update_alt,
+                      size: 15, color: Pd.accentInk),
+                  const SizedBox(width: 7),
+                  Text(
+                    'Version $versionName available',
+                    style: const TextStyle(fontSize: 12, color: Pd.accentInk),
+                  ),
+                  const SizedBox(width: 10),
+                  if (stage == UpdateStage.installing)
+                    const SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Pd.accent),
+                    )
+                  else
+                    Text(
+                      label,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Pd.accentInk,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Download (if needed), verify, then hand the file to the system installer.
 /// The installer confirmation is the only remaining tap.
 Future<void> startUpdate(BuildContext context, Updater updater) async {

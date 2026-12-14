@@ -29,6 +29,7 @@ import '../proactive/proactive_store.dart';
 import '../settings/app_settings.dart';
 import '../skills/skill_store.dart';
 import '../theme/tokens.dart';
+import '../widgets/update_banner.dart';
 import '../widgets/chief_pill.dart';
 import '../widgets/menu_button.dart';
 import '../widgets/empty_state.dart';
@@ -730,6 +731,7 @@ class ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 style: const TextStyle(fontSize: 10, color: Pd.faint),
               ),
             ),
+          const ComposerUpdatePill(),
           _Composer(
             controller: _input,
             onSend: _send,
