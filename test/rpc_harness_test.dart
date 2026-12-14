@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -14,8 +15,11 @@ Future<RpcHarness> fakePi(
   String origin = 'chat',
   String sessionId = 'pocket',
   bool freshSession = false,
+  bool Function()? approvalPending,
+  void Function(Directory directory)? onDirectory,
 }) async {
   final directory = await Directory.systemTemp.createTemp('rpc_harness_test_');
+  onDirectory?.call(directory);
   final file = File('${directory.path}/pi.sh');
   await file.writeAsString('#!/bin/sh\n$body\n');
   await Process.run('chmod', ['+x', file.path]);
@@ -27,6 +31,7 @@ Future<RpcHarness> fakePi(
     origin: origin,
     sessionId: sessionId,
     freshSession: freshSession,
+    approvalPending: approvalPending,
   );
   addTearDown(() async {
     await harness.dispose();
@@ -148,6 +153,63 @@ read -r again
     final events = await harness.send('hello').toList();
 
     expect(failureOf(events), contains('did not answer'));
+  });
+
+  test(
+    'a turn waiting on approval suspends the timeout until it settles',
+    () async {
+      final settled = Completer<void>();
+      late File trigger;
+      var probes = 0;
+      final harness = await fakePi(
+        r'''
+read -r line
+while [ ! -f "$0.go" ]; do sleep 0.02; done
+printf '%s
+' '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"approved"}}'
+printf '%s
+' '{"type":"agent_settled","aborted":false}'
+''',
+        turnTimeout: const Duration(milliseconds: 80),
+        onDirectory: (directory) =>
+            trigger = File('${directory.path}/pi.sh.go'),
+        approvalPending: () {
+          probes++;
+          if (probes >= 2 && !settled.isCompleted) settled.complete();
+          return true;
+        },
+      );
+
+      final result = harness.send('hello').toList();
+      await settled.future.timeout(const Duration(seconds: 2));
+      trigger.writeAsStringSync('go');
+      final events = await result;
+
+      expect(probes, greaterThanOrEqualTo(2));
+      expect(textOf(events), 'approved');
+      expect(events.whereType<AgentFailed>(), isEmpty);
+      expect(events.whereType<AgentSettled>(), hasLength(1));
+    },
+  );
+
+  test('a turn with no pending approval times out', () async {
+    var probes = 0;
+    final harness = await fakePi(
+      r'''
+read -r line
+read -r again
+''',
+      turnTimeout: const Duration(milliseconds: 80),
+      approvalPending: () {
+        probes++;
+        return false;
+      },
+    );
+
+    final events = await harness.send('hello').toList();
+
+    expect(failureOf(events), contains('did not answer'));
+    expect(probes, greaterThan(0));
   });
 
   test('the default turn timeout leaves room for real tool work', () async {

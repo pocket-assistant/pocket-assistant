@@ -6,27 +6,65 @@ import 'package:pocketassistant/agent/harness_factory.dart';
 import 'package:pocketassistant/settings/app_settings.dart';
 
 void main() {
-  test('built-in providers get the key; proxied providers get the placeholder', () {
+  test(
+    'built-in providers get the key; proxied providers get the placeholder',
+    () {
+      expect(
+        providerEnvironment(
+          providerId: 'openai',
+          key: 'sk-real',
+          proxied: false,
+        ),
+        {'OPENAI_API_KEY': 'sk-real'},
+      );
+      expect(
+        providerEnvironment(
+          providerId: 'opencode-go',
+          key: 'sk-real',
+          proxied: true,
+          placeholder: 'proxy-token',
+        ),
+        {'OPENCODE_API_KEY': 'proxy-token'},
+      );
+      expect(
+        providerEnvironment(
+          providerId: 'custom',
+          key: 'sk-real',
+          proxied: false,
+        ),
+        isEmpty,
+      );
+    },
+  );
+
+  test('role allowlists keep writers for gated task subagents', () {
+    expect(writerToolNames, {'bash', 'edit', 'write'});
+    expect(taskToolNames, containsAll(readOnlyToolNames));
+    expect(taskToolNames, containsAll(writerToolNames));
+    expect(chatToolNames, containsAll(readOnlyToolNames));
+    expect(chatToolNames, isNot(contains('bash')));
+    expect(chatToolNames, isNot(contains('edit')));
+    expect(chatToolNames, isNot(contains('write')));
     expect(
-      providerEnvironment(providerId: 'openai', key: 'sk-real', proxied: false),
-      {'OPENAI_API_KEY': 'sk-real'},
+      chatToolNames,
+      containsAll([
+        'create_task',
+        'start_task',
+        'check_tasks',
+        'clear_tasks',
+        'delete_task',
+        'cancel_task',
+        'retask',
+        'report_bug',
+      ]),
     );
-    expect(
-      providerEnvironment(
-        providerId: 'opencode-go',
-        key: 'sk-real',
-        proxied: true,
-        placeholder: 'proxy-token',
-      ),
-      {'OPENCODE_API_KEY': 'proxy-token'},
-    );
-    expect(
-      providerEnvironment(providerId: 'custom', key: 'sk-real', proxied: false),
-      isEmpty,
-    );
+    expect(proactiveToolNames, containsAll(readOnlyToolNames));
+    expect(proactiveToolNames, contains('create_task'));
+    expect(proactiveToolNames, isNot(contains('start_task')));
+    expect(proactiveToolNames, isNot(contains('bash')));
   });
 
-  test('Pi starts with the built-in tools and codemode enabled', () {
+  test('Chat starts read-only with task dispatch and codemode', () {
     final settings = AppSettings(dataDir: Directory.systemTemp)
       ..providerId = 'opencode-go'
       ..model = 'deepseek-v4.1-flash';
@@ -39,12 +77,51 @@ void main() {
     expect(args[args.indexOf('--session-id') + 1], 'pocket');
     final index = args.indexOf('--tools');
     expect(index, isNonNegative);
+    final tools = args[index + 1].split(',');
     expect(
-      args[index + 1].split(','),
-      containsAll(['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls', 'codemode', 'render_home', 'read_day', 'preview_home', 'read_docs', 'read_changelog']),
+      tools,
+      containsAll([
+        'read',
+        'grep',
+        'find',
+        'ls',
+        'codemode',
+        'render_home',
+        'read_day',
+        'preview_home',
+        'read_docs',
+        'read_changelog',
+        'post_to_chat',
+        'create_task',
+        'start_task',
+        'check_tasks',
+        'clear_tasks',
+        'delete_task',
+        'cancel_task',
+        'retask',
+        'report_bug',
+      ]),
     );
+    expect(tools, isNot(contains('bash')));
+    expect(tools, isNot(contains('edit')));
+    expect(tools, isNot(contains('write')));
+
+    // Chat roles cannot be widened into writers even when asked.
+    for (final widened in [
+      buildPiArgs(settings, allowWrites: true),
+      buildPiArgs(settings, allowWrites: true, allowTasks: true),
+    ]) {
+      final widenedTools = widened[widened.indexOf('--tools') + 1].split(',');
+      expect(widenedTools, isNot(contains('bash')));
+      expect(widenedTools, isNot(contains('edit')));
+      expect(widenedTools, isNot(contains('write')));
+    }
+
     final proactive = buildPiArgs(settings, sessionId: 'pocket-proactive');
-    expect(proactive[proactive.indexOf('--session-id') + 1], 'pocket-proactive');
+    expect(
+      proactive[proactive.indexOf('--session-id') + 1],
+      'pocket-proactive',
+    );
   });
 
   test('perf_report exists only while Developer Tools is on', () {
@@ -58,20 +135,28 @@ void main() {
     for (final args in [
       buildPiArgs(settings),
       buildPiArgs(settings, readOnly: true),
-      buildPiArgs(settings, readOnly: true, onlyTools: const ['read', 'perf_report']),
+      buildPiArgs(
+        settings,
+        readOnly: true,
+        onlyTools: const ['read', 'perf_report'],
+      ),
     ]) {
       expect(toolsOf(args), isNot(contains('perf_report')));
       expect(toolsOf(args), isNot(contains('perf_deep')));
     }
 
-    expect(
-      toolsOf(buildPiArgs(settings, devtools: true)),
-      containsAll(['perf_report', 'perf_deep']),
+    final chat = toolsOf(buildPiArgs(settings, devtools: true));
+    expect(chat, containsAll(['perf_report', 'perf_deep', 'device_info']));
+    final readOnly = toolsOf(
+      buildPiArgs(settings, readOnly: true, devtools: true),
     );
-    expect(
-      toolsOf(buildPiArgs(settings, readOnly: true, devtools: true)),
-      contains('perf_report'),
+    expect(readOnly, contains('perf_report'));
+    expect(readOnly, isNot(contains('perf_deep')));
+    expect(readOnly, isNot(contains('device_info')));
+    final writers = toolsOf(
+      buildPiArgs(settings, readOnly: true, allowWrites: true, devtools: true),
     );
+    expect(writers, containsAll(['perf_report', 'perf_deep', 'device_info']));
   });
 
   test('read-only runs get no write tools', () {
@@ -85,7 +170,21 @@ void main() {
     expect(tools, isNot(contains('bash')));
     expect(tools, isNot(contains('edit')));
     expect(tools, isNot(contains('write')));
-    expect(tools, containsAll(['read', 'grep', 'find', 'ls', 'codemode', 'render_home', 'read_docs', 'read_changelog', 'post_to_chat']));
+    expect(tools, isNot(contains('create_task')));
+    expect(
+      tools,
+      containsAll([
+        'read',
+        'grep',
+        'find',
+        'ls',
+        'codemode',
+        'render_home',
+        'read_docs',
+        'read_changelog',
+        'post_to_chat',
+      ]),
+    );
   });
 
   test('a task can narrow the read-only tools but never escape them', () {
@@ -106,16 +205,86 @@ void main() {
     expect(tools, isNot(contains('render_home')));
   });
 
+  test('proactive runs may create a task but not dispatch or write', () {
+    final settings = AppSettings(dataDir: Directory.systemTemp)
+      ..providerId = 'opencode-go'
+      ..model = 'deepseek-v4.1-flash';
+
+    final args = buildPiArgs(settings, readOnly: true, allowTasks: true);
+    final tools = args[args.indexOf('--tools') + 1].split(',');
+    expect(tools, containsAll(readOnlyToolNames));
+    expect(tools, contains('create_task'));
+    expect(tools, isNot(contains('start_task')));
+    expect(tools, isNot(contains('delete_task')));
+    expect(tools, isNot(contains('bash')));
+    expect(tools, isNot(contains('edit')));
+    expect(tools, isNot(contains('write')));
+  });
+
+  test('task writers are allowed only when the role grants writes', () {
+    final settings = AppSettings(dataDir: Directory.systemTemp)
+      ..providerId = 'opencode-go'
+      ..model = 'deepseek-v4.1-flash';
+
+    List<String> toolsOf(List<String> args) =>
+        args[args.indexOf('--tools') + 1].split(',');
+
+    final narrowed = toolsOf(
+      buildPiArgs(
+        settings,
+        readOnly: true,
+        allowWrites: true,
+        onlyTools: const ['read', 'grep', 'bash', 'write'],
+      ),
+    );
+    expect(narrowed, containsAll(['read', 'grep', 'bash', 'write']));
+    expect(narrowed, isNot(contains('render_home')));
+
+    final writers = toolsOf(
+      buildPiArgs(
+        settings,
+        readOnly: true,
+        allowWrites: true,
+        onlyTools: const ['bash', 'write', 'edit'],
+      ),
+    );
+    expect(writers, containsAll(['bash', 'write', 'edit']));
+
+    final widened = toolsOf(
+      buildPiArgs(settings, readOnly: true, allowWrites: true),
+    );
+    expect(widened, containsAll(taskToolNames));
+    expect(widened, isNot(contains('create_task')));
+
+    final dropped = toolsOf(
+      buildPiArgs(
+        settings,
+        readOnly: true,
+        onlyTools: const ['read', 'grep', 'bash', 'write', 'edit'],
+      ),
+    );
+    expect(dropped, containsAll(['read', 'grep']));
+    expect(dropped, isNot(contains('bash')));
+    expect(dropped, isNot(contains('write')));
+    expect(dropped, isNot(contains('edit')));
+  });
+
   test('remember is only in the allowlist when memory is on', () {
     final settings = AppSettings(dataDir: Directory.systemTemp)
       ..providerId = 'opencode-go'
       ..model = 'deepseek-v4.1-flash';
 
     final off = buildPiArgs(settings);
-    expect(off[off.indexOf('--tools') + 1].split(','), isNot(contains('remember')));
+    expect(
+      off[off.indexOf('--tools') + 1].split(','),
+      isNot(contains('remember')),
+    );
 
     final on = buildPiArgs(settings, memoryTool: true);
-    expect(on[on.indexOf('--tools') + 1].split(','), containsAll(['remember', 'recall']));
+    expect(
+      on[on.indexOf('--tools') + 1].split(','),
+      containsAll(['remember', 'recall']),
+    );
   });
 
   test('a task run appends its tools and overrides the chat model', () {
@@ -138,7 +307,10 @@ void main() {
 
     final chat = buildPiArgs(settings);
     final chatTools = chat[chat.indexOf('--tools') + 1].split(',');
-    expect(chatTools, containsAll(['create_task', 'start_task', 'check_tasks']));
+    expect(
+      chatTools,
+      containsAll(['create_task', 'start_task', 'check_tasks']),
+    );
     expect(chatTools, isNot(contains('complete_task')));
 
     final proactive = buildPiArgs(settings, readOnly: true);

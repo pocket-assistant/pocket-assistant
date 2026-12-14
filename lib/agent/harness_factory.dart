@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../app_version.dart';
+import '../approvals/approval_gate.dart';
 import '../audit/call_audit.dart';
 import '../memory/memory_store.dart';
 import '../perf/perf_log.dart';
@@ -84,8 +86,9 @@ class MissingKeyHarness implements AgentHarness {
 }
 
 /// The tools a read-only run may use. A task's planned list is filtered against
-/// this set, so a subagent cannot be widened into bash or edits by asking.
-const readOnlyToolNames = {
+/// the set its role allows, so a subagent cannot be widened into bash or edits
+/// by asking.
+const Set<String> readOnlyToolNames = {
   'read',
   'grep',
   'find',
@@ -99,6 +102,28 @@ const readOnlyToolNames = {
   'post_to_chat',
 };
 
+/// The tools only a task subagent may use, and only behind the approval gate.
+const Set<String> writerToolNames = {'bash', 'edit', 'write'};
+
+/// Everything a task subagent may be given.
+const Set<String> taskToolNames = {...readOnlyToolNames, ...writerToolNames};
+
+/// Chat is read-only and dispatches consequential work to tasks.
+const Set<String> chatToolNames = {
+  ...readOnlyToolNames,
+  'create_task',
+  'start_task',
+  'check_tasks',
+  'clear_tasks',
+  'delete_task',
+  'cancel_task',
+  'retask',
+  'report_bug',
+};
+
+/// Proactive runs are read-only and may only file a task.
+const Set<String> proactiveToolNames = {...readOnlyToolNames, 'create_task'};
+
 /// Pi's argv for one session. The built-in tools run inside the PRoot rootfs,
 /// and codemode lets the model call them from JavaScript. Pi does not ask before
 /// a tool call, so the rootfs is the boundary.
@@ -107,6 +132,8 @@ List<String> buildPiArgs(
   bool memoryTool = false,
   bool devtools = false,
   bool readOnly = false,
+  bool allowWrites = false,
+  bool allowTasks = false,
   String sessionId = 'pocket',
   List<String> extraTools = const [],
   List<String>? onlyTools,
@@ -116,47 +143,34 @@ List<String> buildPiArgs(
   final deviceTools = devtools
       ? ',device_info,device_logcat,device_dumpsys,device_screenshot,device_packages,device_activity,perf_deep'
       : '';
-  // Read-only runs get no shell, no edits and no file writes. Home, the day
-  // snapshot and an explicit chat post are its only outputs, and it cannot
-  // touch the device tools.
-  //
-  // A task names the tools it needs; only names in readOnlyToolNames survive,
-  // so a main agent cannot widen a subagent into bash or edits by asking.
-  final requested = onlyTools
-      ?.where((name) => readOnlyToolNames.contains(name))
-      .toList(growable: false);
-  final base = readOnly
-      ? (requested == null || requested.isEmpty
-            ? readOnlyToolNames.toList(growable: false)
-            : requested)
-      : const [
-          'read',
-          'bash',
-          'edit',
-          'write',
-          'grep',
-          'find',
-          'ls',
-          'codemode',
-          'render_home',
-          'read_day',
-          'preview_home',
-          'read_docs',
-          'read_changelog',
-          'create_task',
-          'start_task',
-          'check_tasks',
-          'clear_tasks',
-          'delete_task',
-          'cancel_task',
-          'retask',
-          'report_bug',
-        ];
+  // Chat is read-only and dispatches consequential work to tasks. A read-only
+  // run gets the read-only tools, plus writers or create_task only when its role
+  // allows them; a task's planned list is filtered against that universe, so a
+  // main agent cannot widen a subagent into bash or edits by asking.
+  final List<String> base;
+  if (!readOnly) {
+    base = chatToolNames.toList(growable: false);
+  } else {
+    final universe = <String>{
+      ...readOnlyToolNames,
+      if (allowWrites) ...writerToolNames,
+      if (allowTasks) 'create_task',
+    };
+    final requested = onlyTools
+        ?.where(universe.contains)
+        .toList(growable: false);
+    base = requested == null || requested.isEmpty
+        ? universe.toList(growable: false)
+        : requested;
+  }
   // Perf timings only exist while Developer Tools is on, so the report tool is
   // not in the allowlist of a normal run.
   final tools = [...base, if (devtools) 'perf_report'].join(',');
   // A task subagent adds only the two tools it needs to report back.
   final extra = extraTools.isEmpty ? '' : ',${extraTools.join(',')}';
+  // Device query tools stay with Chat and task writers; read-only background
+  // runs cannot touch the device tools.
+  final device = devtools && (!readOnly || allowWrites) ? deviceTools : '';
   final args = <String>[
     '--mode', 'rpc',
     // A warm worker switches sessions with new_session per run; persisting
@@ -172,7 +186,7 @@ List<String> buildPiArgs(
     // --tools is an allowlist. An extension tool that is not named here is
     // registered but disabled, so remember only appears when memory is on.
     '--tools',
-    '$tools${memoryTool ? ',remember,recall' : ''}${readOnly ? '' : deviceTools}$extra',
+    '$tools${memoryTool ? ',remember,recall' : ''}$device$extra',
     '--provider', settings.providerId,
   ];
   final chosenModel = model ?? settings.model;
@@ -192,6 +206,10 @@ Future<HarnessChoice> buildHarness(
   ConnectorSettings? connectors,
   bool devtools = false,
   bool readOnly = false,
+  bool allowWrites = false,
+  bool allowTasks = false,
+  ApprovalGate? gate,
+  bool devtoolsWrites = false,
   String sessionId = 'pocket',
   List<String> extraTools = const [],
   List<String>? onlyTools,
@@ -222,6 +240,8 @@ Future<HarnessChoice> buildHarness(
   }
 
   CredentialProxy? proxy;
+  GateSession? gateSession;
+  File? gateFile;
   try {
     final directory = await getApplicationSupportDirectory();
     final nativeLibs = await const RuntimeChannel().nativeLibraryDir();
@@ -326,6 +346,22 @@ Future<HarnessChoice> buildHarness(
     if (taskFile != null) {
       environment['POCKET_TASK_FILE'] = '/workspace/.pocket/$taskFile';
     }
+    if (gate != null) {
+      gateSession = await gate.openSession(
+        origin: origin,
+        devtoolsWrites: devtoolsWrites,
+        allowedMcpServers: _allowedMcpServers(layout),
+      );
+      final name = 'gate-${gateSession.token}.json';
+      gateFile = File('${layout.workspace}/.pocket/$name');
+      await gateFile.parent.create(recursive: true);
+      await gateFile.writeAsString(
+        jsonEncode({'url': gateSession.url, 'token': gateSession.token}),
+      );
+      environment['POCKET_GATE_FILE'] = '/workspace/.pocket/$name';
+    }
+    final session = gateSession;
+    final sessionFile = gateFile;
 
     final harness = RpcHarness(
       executable: layout.proot,
@@ -336,6 +372,8 @@ Future<HarnessChoice> buildHarness(
           memoryTool: memory?.rememberAcrossChats ?? false,
           devtools: devtools,
           readOnly: readOnly,
+          allowWrites: allowWrites,
+          allowTasks: allowTasks,
           sessionId: sessionId,
           extraTools: extraTools,
           onlyTools: onlyTools,
@@ -349,10 +387,14 @@ Future<HarnessChoice> buildHarness(
       sessionId: sessionId,
       origin: origin,
       freshSession: freshSession,
+      approvalPending: session == null ? null : () => session.hasPending,
     );
 
     AgentHarness managed = harness;
     if (git != null) managed = _GitHubHarness(managed, git);
+    if (session != null && sessionFile != null) {
+      managed = _GateHarness(managed, session, sessionFile);
+    }
 
     PerfLog.span('build', 'total', ms: buildClock.elapsedMilliseconds);
     return HarnessChoice(
@@ -364,12 +406,81 @@ Future<HarnessChoice> buildHarness(
           '${git == null ? "" : " · git via app proxy"}',
     );
   } catch (e) {
+    final session = gateSession;
+    if (session != null) {
+      session.cancelPending();
+      session.close();
+    }
+    final config = gateFile;
+    if (config != null) {
+      try {
+        if (config.existsSync()) config.deleteSync();
+      } catch (_) {
+        // Best effort: the session is already closed.
+      }
+    }
     // The shared proxy belongs to the app, not this harness; leave it alive.
     return HarnessChoice(
       FakeHarness(),
       real: false,
       reason: 'runtime unavailable: $e',
     );
+  }
+}
+
+/// MCP server names from the guest's Pi config. A missing or malformed file
+/// means no server is listed, so every MCP server asks.
+Set<String> _allowedMcpServers(RuntimeLayout layout) {
+  try {
+    final file = File('${layout.rootfs}/root/.pi/agent/mcp.json');
+    if (!file.existsSync()) return const {};
+    final decoded = jsonDecode(file.readAsStringSync());
+    if (decoded is! Map) return const {};
+    final servers = decoded['mcpServers'];
+    if (servers is! Map) return const {};
+    return {for (final key in servers.keys) '$key'};
+  } catch (_) {
+    return const {};
+  }
+}
+
+/// Keeps the approval session and its guest file alive for this harness.
+class _GateHarness implements AgentHarness, RunOrigin {
+  _GateHarness(this._inner, this._session, this._gateFile);
+
+  final AgentHarness _inner;
+  final GateSession _session;
+  final File _gateFile;
+
+  @override
+  set origin(String value) {
+    _session.origin = value;
+    final inner = _inner;
+    if (inner is RunOrigin) (inner as RunOrigin).origin = value;
+  }
+
+  @override
+  Stream<AgentEvent> send(String text) => _inner.send(text);
+
+  @override
+  Future<void> restart() async {
+    _session.cancelPending();
+    await _inner.restart();
+  }
+
+  @override
+  Future<void> dispose() async {
+    _session.cancelPending();
+    try {
+      await _inner.dispose();
+    } finally {
+      _session.close();
+      try {
+        if (_gateFile.existsSync()) _gateFile.deleteSync();
+      } catch (_) {
+        // Best effort: a stale gate file is harmless once its session is closed.
+      }
+    }
   }
 }
 
