@@ -12,6 +12,7 @@ jobs:
   android:
     name: Analyze, test, build
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -58,6 +59,7 @@ jobs:
         run: flutter analyze --fatal-infos
 
       - name: Test
+        timeout-minutes: 20
         run: flutter test
 
       # The owner walk decides which release carries the payload; it only needs
@@ -66,6 +68,7 @@ jobs:
         run: bash ./tool/runtime_archive_test.sh
 
       - name: Build debug APK
+        timeout-minutes: 30
         run: flutter build apk --debug
 
       # Presence in the APK is cheap to assert and would have caught a missing
