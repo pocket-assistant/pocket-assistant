@@ -91,6 +91,10 @@ class ProactiveController extends ChangeNotifier {
   Future<void> _maybeRun({required bool force}) async {
     final now = DateTime.now();
     if (!force && !store.canRun(now)) return;
+    // Without a provider key or a model there is nothing to run: the empty
+    // state and Settings already say what is missing, and the turn would only
+    // write a day snapshot nobody reads.
+    if (!settings.hasKey || settings.model.isEmpty) return;
 
     final calendar = await CalendarAccess.read();
     // The interval is the trigger now: every due turn runs, and the prompt

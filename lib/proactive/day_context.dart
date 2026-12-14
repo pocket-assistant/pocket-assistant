@@ -66,9 +66,16 @@ class CalendarDay {
 class CalendarAccess {
   static const _channel = MethodChannel('pocketassistant/permissions');
 
+  /// A permission call that never answers must not leave a run composing
+  /// forever; a device that stalls here has no calendar to read.
+  static const timeout = Duration(seconds: 5);
+
   static Future<bool> status() async {
     try {
-      return await _channel.invokeMethod<bool>('calendarStatus') ?? false;
+      return await _channel
+              .invokeMethod<bool>('calendarStatus')
+              .timeout(timeout) ??
+          false;
     } catch (_) {
       return false;
     }
@@ -76,7 +83,10 @@ class CalendarAccess {
 
   static Future<bool> request() async {
     try {
-      return await _channel.invokeMethod<bool>('requestCalendar') ?? false;
+      return await _channel
+              .invokeMethod<bool>('requestCalendar')
+              .timeout(timeout) ??
+          false;
     } catch (_) {
       return false;
     }
@@ -84,7 +94,9 @@ class CalendarAccess {
 
   static Future<CalendarDay> read({int hours = 24}) async {
     try {
-      final raw = await _channel.invokeMethod<Map>('readCalendar', {'hours': hours});
+      final raw = await _channel
+          .invokeMethod<Map>('readCalendar', {'hours': hours})
+          .timeout(timeout);
       if (raw == null) return CalendarDay.empty;
       final granted = raw['granted'] == true;
       final events = <CalendarEvent>[];
