@@ -217,7 +217,10 @@ class _ConnectorsScreenState extends State<ConnectorsScreen> {
         _SectionLabel('CONNECTED · ${list.length}'),
         const SizedBox(height: 8),
         for (final connection in list) ...[
-          _ConnectorRow(connection: connection),
+          _ConnectorRow(
+            connection: connection,
+            onTap: () => _openConnection(connection),
+          ),
           const SizedBox(height: 8),
         ],
         if (list.any((connection) => connection.integration == 'github')) ...[
@@ -234,6 +237,14 @@ class _ConnectorsScreenState extends State<ConnectorsScreen> {
         const SizedBox(height: 20),
         _CatalogRow(onTap: () => _catalog(context)),
       ],
+    );
+  }
+
+  Future<void> _openConnection(NangoConnection connection) {
+    return showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Pd.canvas,
+      builder: (_) => _ConnectionSheet(connection: connection),
     );
   }
 
@@ -545,39 +556,76 @@ class _GitAccessRow extends StatelessWidget {
 }
 
 class _ConnectorRow extends StatelessWidget {
-  const _ConnectorRow({required this.connection});
+  const _ConnectorRow({required this.connection, required this.onTap});
+
+  final NangoConnection connection;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = connection.integration;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        decoration: BoxDecoration(color: Pd.surface, borderRadius: BorderRadius.circular(14), border: Border.all(color: Pd.hairline)),
+        child: Row(
+          children: [
+            Container(
+              width: 34, height: 34,
+              decoration: BoxDecoration(color: Pd.surfaceTint, borderRadius: BorderRadius.circular(10), border: Border.all(color: Pd.hairline)),
+              alignment: Alignment.center,
+              child: Text(label.isEmpty ? '?' : label.substring(0, 1).toUpperCase(),
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: Pd.muted)),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
+                  const SizedBox(height: 2),
+                  Text(connection.subtitle,
+                      style: const TextStyle(fontSize: 11, color: Pd.muted)),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right, size: 18, color: Pd.muted),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// What a connected row opens: the integration Nango holds for this account.
+/// Tokens stay in the app, so there is nothing secret to show here.
+class _ConnectionSheet extends StatelessWidget {
+  const _ConnectionSheet({required this.connection});
 
   final NangoConnection connection;
 
   @override
   Widget build(BuildContext context) {
-    final label = connection.integration;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-      decoration: BoxDecoration(color: Pd.surface, borderRadius: BorderRadius.circular(14), border: Border.all(color: Pd.hairline)),
-      child: Row(
-        children: [
-          Container(
-            width: 34, height: 34,
-            decoration: BoxDecoration(color: Pd.surfaceTint, borderRadius: BorderRadius.circular(10), border: Border.all(color: Pd.hairline)),
-            alignment: Alignment.center,
-            child: Text(label.isEmpty ? '?' : label.substring(0, 1).toUpperCase(),
-                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: Pd.muted)),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
-                const SizedBox(height: 2),
-                Text(connection.subtitle,
-                    style: const TextStyle(fontSize: 11, color: Pd.muted)),
-              ],
-            ),
-          ),
-          const Icon(Icons.chevron_right, size: 18, color: Pd.faint),
-        ],
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(connection.integration,
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
+            const SizedBox(height: 4),
+            Text(connection.subtitle,
+                style: const TextStyle(fontSize: 11.5, color: Pd.muted)),
+            const SizedBox(height: 16),
+            const _SectionLabel('CONNECTION ID'),
+            Text(connection.id,
+                style: const TextStyle(fontSize: 13, height: 1.4, color: Pd.ink)),
+          ],
+        ),
       ),
     );
   }

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pocketassistant/connectors/connector_settings.dart';
 import 'package:pocketassistant/connectors/nango_client.dart';
@@ -9,11 +10,12 @@ import 'package:pocketassistant/screens/connectors_screen.dart';
 import 'package:pocketassistant/theme/tokens.dart';
 
 /// The one thing the screen needs from Nango, faked: a key that is accepted or
-/// refused, and an empty connection list.
+/// refused, and the connection list this test asked for.
 class _FakeApi implements NangoApi {
-  _FakeApi(this.apiKey);
+  _FakeApi(this.apiKey, {this.rows = const []});
 
   final String apiKey;
+  final List<NangoConnection> rows;
 
   @override
   Future<void> validateKey() async {
@@ -21,7 +23,7 @@ class _FakeApi implements NangoApi {
   }
 
   @override
-  Future<List<NangoConnection>> connections({int limit = 200}) async => const [];
+  Future<List<NangoConnection>> connections({int limit = 200}) async => rows;
 
   @override
   Future<List<NangoCatalogProvider>> catalog({String? search, int limit = 50, int page = 0}) async => const [];
@@ -112,6 +114,7 @@ void main() {
   late ConnectorSettings permissive;
   late ConnectorSettings strict;
   late ConnectorSettings offline;
+  late ConnectorSettings connected;
 
   // Settings are built and loaded in setUp, outside the fake-async zone a
   // testWidgets body runs in: awaiting real I/O or a platform channel inside the
@@ -127,10 +130,19 @@ void main() {
         dataDir: Directory('${data.path}/offline'),
         secrets: _MemorySecrets(),
         clientFactory: (baseUrl, apiKey) => _SocketApi());
+    connected = ConnectorSettings(
+        dataDir: Directory('${data.path}/connected'),
+        secrets: _MemorySecrets(),
+        clientFactory: (baseUrl, apiKey) => _FakeApi(apiKey, rows: const [
+          NangoConnection(id: 'gh-1', providerConfigKey: 'github', tags: {'end_user_email': 'me@example.com'}),
+          NangoConnection(id: 'tt-1', providerConfigKey: 'ticktick'),
+        ]));
     await permissive.load();
     await strict.load();
     await offline.load();
     await offline.saveKey(key: 'good-key', url: 'https://nango.example.com');
+    await connected.load();
+    await connected.saveKey(key: 'good-key', url: 'https://nango.example.com');
   });
   tearDown(() => data.deleteSync(recursive: true));
 
@@ -179,6 +191,37 @@ void main() {
     await settle(tester);
 
     expect(find.textContaining('Could not reach Nango'), findsOneWidget);
+  });
+
+  testWidgets('a connected row opens its details, and the chevron does too', (tester) async {
+    // A github connection makes the screen warm git access in the background,
+    // which asks the platform for two paths that flutter_test does not provide.
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/path_provider'), (_) async => data.path);
+    messenger.setMockMethodCallHandler(
+        const MethodChannel('pocketassistant/runtime'), (_) async => '${data.path}/libs');
+
+    await tester.pumpWidget(screen(connected));
+    await settle(tester);
+
+    expect(find.text('github'), findsOneWidget);
+    expect(find.text('gh-1'), findsNothing);
+
+    await tester.tap(find.text('github'));
+    await settle(tester);
+    expect(find.text('gh-1'), findsOneWidget);
+
+    // Back from the details returns to the list.
+    await tester.tapAt(const Offset(400, 100));
+    await settle(tester);
+    expect(find.text('gh-1'), findsNothing);
+    expect(find.text('github'), findsOneWidget);
+
+    // The chevron is inside the same tappable area as the row.
+    await tester.tap(find.byIcon(Icons.chevron_right).at(1));
+    await settle(tester);
+    expect(find.text('tt-1'), findsOneWidget);
   });
 
   testWidgets('an accepted key lands on the empty state with a catalog entry', (tester) async {
