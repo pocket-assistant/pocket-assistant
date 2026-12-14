@@ -6,7 +6,6 @@ import '../approvals/approval_types.dart';
 import '../approvals/permission_store.dart';
 import '../theme/tokens.dart';
 import '../widgets/empty_state.dart';
-import '../widgets/menu_button.dart';
 
 /// Lists the scoped Always allow rules and lets the user revoke one.
 class PermissionsScreen extends StatelessWidget {
@@ -25,15 +24,37 @@ class PermissionsScreen extends StatelessWidget {
             final list = rules.rules;
             return Column(
               children: [
-                const ScreenMenu(
-                  center: Text(
-                    'Permissions',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w500,
-                    ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 8, 16, 12),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        onPressed: () => Navigator.of(context).maybePop(),
+                        icon: const Icon(Icons.chevron_left, color: Pd.ink),
+                      ),
+                      const Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Permissions',
+                            style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          Text(
+                            'remembered approval rules',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: Pd.muted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
+                const Divider(height: 1, color: Pd.hairline),
                 Expanded(
                   child: list.isEmpty
                       ? const Padding(

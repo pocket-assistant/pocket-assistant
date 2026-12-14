@@ -21,6 +21,13 @@ class ApprovalPolicy {
     'check_tasks',
     'complete_task',
     'block_task',
+    'device_info',
+    'device_logcat',
+    'device_dumpsys',
+    'device_screenshot',
+    'device_packages',
+    'device_activity',
+    'perf_deep',
   };
 
   static const _taskMutations = {

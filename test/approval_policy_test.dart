@@ -70,8 +70,20 @@ void main() {
       'check_tasks',
       'complete_task',
       'block_task',
+      'device_info',
+      'device_logcat',
+      'device_dumpsys',
+      'device_screenshot',
+      'device_packages',
+      'device_activity',
+      'perf_deep',
     ]) {
       expect(policy.evaluate(call(tool)).action, PolicyAction.allow, reason: tool);
+      expect(
+        policy.evaluate(call(tool, origin: 'chat')).action,
+        PolicyAction.allow,
+        reason: 'chat read-only $tool',
+      );
     }
     expect(
       policy.evaluate(call('write', args: const {'path': 'lib/a.dart'})).action,
