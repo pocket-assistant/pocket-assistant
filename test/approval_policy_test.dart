@@ -70,6 +70,8 @@ void main() {
       'check_tasks',
       'complete_task',
       'block_task',
+      'report_bug',
+      'perf_report',
       'device_info',
       'device_logcat',
       'device_dumpsys',
