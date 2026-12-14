@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pocketassistant/agent/agent_harness.dart';
 import 'package:pocketassistant/agent/rpc_harness.dart';
 import 'package:pocketassistant/audit/call_audit.dart';
+import 'package:pocketassistant/perf/perf_log.dart';
 
 Future<RpcHarness> fakePi(
   String body, {
@@ -219,5 +220,72 @@ done
     expect(events.whereType<AgentFailed>(), isEmpty);
     expect(harness.diagnostics, hasLength(50));
     expect(harness.diagnostics.last, 'warning 59');
+  });
+
+  test('a settled turn leaves the timings the agent reads', () async {
+    final workspace = Directory.systemTemp.createTempSync('rpc_perf_');
+    PerfLog.enabled = true;
+    PerfLog.attach(workspace);
+    addTearDown(() {
+      PerfLog.detach();
+      PerfLog.enabled = false;
+      workspace.deleteSync(recursive: true);
+    });
+    final harness = await fakePi(r'''
+read -r line
+printf '%s
+' '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"hi"}}'
+printf '%s
+' '{"type":"tool_execution_start","toolCallId":"c1","toolName":"read","args":{}}'
+printf '%s
+' '{"type":"tool_execution_end","toolCallId":"c1","result":"ok","isError":false,"durationMs":7}'
+printf '%s
+' '{"type":"agent_settled","aborted":false}'
+''');
+
+    await harness.send('go').toList();
+
+    final rows = File('${workspace.path}/.pocket/perf.jsonl')
+        .readAsLinesSync()
+        .map((line) => jsonDecode(line) as Map<String, Object?>)
+        .toList();
+    final names = rows
+        .map((row) => '${row['layer']}/${row['name']}')
+        .toList();
+    expect(
+      names,
+      containsAll(['harness/cold_start', 'model/first_token', 'turn/total']),
+    );
+    // Tool durations stay in calls.jsonl; perf.jsonl must not repeat them.
+    expect(names.where((name) => name.startsWith('tool/')), isEmpty);
+  });
+
+  test('with timings off a turn writes nothing', () async {
+    final workspace = Directory.systemTemp.createTempSync('rpc_perf_off_');
+    PerfLog.detach();
+    PerfLog.enabled = false;
+    addTearDown(() => workspace.deleteSync(recursive: true));
+    // Even an explicit attach must not make the directory while disabled.
+    PerfLog.attach(workspace);
+    final harness = await fakePi(r'''
+read -r line
+printf '%s
+' '{"type":"agent_settled","aborted":false}'
+''');
+
+    await harness.send('go').toList();
+
+    expect(Directory('${workspace.path}/.pocket').existsSync(), isFalse);
+  });
+
+  test('/proc stat parsing handles a comm with spaces and parens', () {
+    final parsed = parseProcStat(
+      '1234 (pi (worker) x) S 1 1234 1234 0 -1 4194560 1234 0 0 0 41 17 0 0 20 0 1 0 999 123456789 1234 18446744073709551615',
+    );
+    expect(parsed, isNotNull);
+    expect(parsed!.ppid, 1);
+    expect(parsed.ticks, 58);
+    expect(parseProcStat('not a stat line'), isNull);
+    expect(parseProcStat('1 (x) S 0'), isNull);
   });
 }

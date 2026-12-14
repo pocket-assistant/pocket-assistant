@@ -5,6 +5,8 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import '../perf/perf_log.dart';
+
 /// An HTTP proxy on loopback that holds the provider key.
 ///
 /// The guest runs with the phone's network stack (PRoot binds nothing away), so
@@ -95,8 +97,15 @@ class CredentialProxy {
   Future<void> _handle(HttpRequest request) async {
     var started = false;
     HttpClient? client;
+    // The only place the app sees the model request itself. This clocks time to
+    // response headers, which is earlier than the first token; rpc_harness
+    // measures the delta the user actually waits for.
+    final clock = Stopwatch()..start();
+    int? headersMs;
+    int? status;
     try {
       if (request.headers.value(HttpHeaders.authorizationHeader) != 'Bearer $placeholder') {
+        status = HttpStatus.unauthorized;
         request.response.statusCode = HttpStatus.unauthorized;
         request.response.headers.contentType = ContentType.json;
         request.response.write(jsonEncode({
@@ -112,6 +121,8 @@ class CredentialProxy {
       client = sent.client;
 
       request.response.statusCode = sent.response.statusCode;
+      status = sent.response.statusCode;
+      headersMs = clock.elapsedMilliseconds;
       started = true;
       sent.response.headers.forEach((name, values) {
         final lower = name.toLowerCase();
@@ -143,6 +154,16 @@ class CredentialProxy {
       }
     } finally {
       client?.close(force: true);
+      PerfLog.span(
+        'model',
+        'request',
+        ms: clock.elapsedMilliseconds,
+        meta: {
+          'path': request.uri.path,
+          'status': status ?? 0,
+          'headersMs': headersMs ?? -1,
+        },
+      );
     }
   }
 

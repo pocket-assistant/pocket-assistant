@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../audit/call_audit.dart';
+import '../perf/perf_log.dart';
 import 'agent_harness.dart';
 
 /// Speaks Pi's RPC mode: JSONL on stdin, JSONL events on stdout.
@@ -56,6 +57,11 @@ class RpcHarness implements AgentHarness {
     // turn one, which reads as the model answering twice.
     _buffer = '';
 
+    final turnClock = Stopwatch()..start();
+    // Only a process this turn started is a cold start; a warm Pi's first record
+    // is just the model answering.
+    final cold = _process == null ? (Stopwatch()..start()) : null;
+
     Process process;
     try {
       process = await _ensureStarted();
@@ -68,6 +74,10 @@ class RpcHarness implements AgentHarness {
     final turn = StreamController<Map<String, Object?>>();
     _turnRecords = turn;
     Timer? deadline;
+    var settled = false;
+    var sawRecord = false;
+    var sawDelta = false;
+    int? cpuBefore;
 
     try {
       final prompt = jsonEncode({'id': id, 'type': 'prompt', 'message': text});
@@ -99,18 +109,43 @@ class RpcHarness implements AgentHarness {
         }
       }
 
+      // From here the wait is the model's, not the process start's.
+      final waited = Stopwatch()..start();
+      // /proc is only worth reading while timings are recorded.
+      cpuBefore = PerfLog.enabled ? _cpuMs(process.pid) : null;
       yield const AgentStatusChanged('Working…');
       deadline = Timer(turnTimeout, () {
         if (!turn.isClosed) turn.addError(TimeoutException('turn timed out'));
       });
 
       await for (final record in turn.stream) {
+        if (!sawRecord) {
+          sawRecord = true;
+          final watch = cold;
+          if (watch != null) {
+            PerfLog.span(
+              'harness',
+              'cold_start',
+              ms: watch.elapsedMilliseconds,
+              meta: {'origin': origin},
+            );
+          }
+        }
         final type = record['type'];
         if (type == 'message_update') {
           final inner = record['assistantMessageEvent'];
           if (inner is Map && inner['type'] == 'text_delta') {
             final delta = inner['delta'];
             if (delta is String && delta.isNotEmpty) {
+              if (!sawDelta) {
+                sawDelta = true;
+                PerfLog.span(
+                  'model',
+                  'first_token',
+                  ms: waited.elapsedMilliseconds,
+                  meta: {'origin': origin},
+                );
+              }
               yield AgentTextDelta(_accumulate(delta));
             }
           }
@@ -119,6 +154,7 @@ class RpcHarness implements AgentHarness {
           // Tools exist but never surface in Chat; the label is all the user sees.
           yield const AgentStatusChanged('Working…');
         } else if (type == 'tool_execution_end') {
+          // Tool durations live in CallAudit's calls.jsonl; one source of truth.
           _recordToolEvent(record, id);
         } else if (type == 'response') {
           // A prompt that Pi refuses is answered with success:false, not with an
@@ -145,6 +181,7 @@ class RpcHarness implements AgentHarness {
             }
           }
         } else if (type == 'agent_settled') {
+          settled = true;
           if (record['aborted'] == true) {
             yield const AgentFailed(
               'The turn was aborted before an answer arrived.',
@@ -173,7 +210,38 @@ class RpcHarness implements AgentHarness {
       deadline?.cancel();
       if (identical(_turnRecords, turn)) _turnRecords = null;
       await turn.close();
+      _timeTurn(turnClock, settled: settled, cpuBefore: cpuBefore, process: process);
     }
+  }
+
+  /// One row per turn plus the process tree's CPU delta. Two reads, not a
+  /// sampler: coarse on purpose. It separates "CPU" from "waiting"; attributing
+  /// time inside the turn needs the deep dive in docs/OPTIMIZE.md.
+  void _timeTurn(
+    Stopwatch clock, {
+    required bool settled,
+    int? cpuBefore,
+    Process? process,
+  }) {
+    final cpuAfter = cpuBefore == null || process == null
+        ? null
+        : _cpuMs(process.pid);
+    PerfLog.span(
+      'turn',
+      settled ? 'total' : 'aborted',
+      ms: clock.elapsedMilliseconds,
+      meta: {'origin': origin, 'session': sessionId},
+    );
+    if (cpuBefore != null && cpuAfter != null) {
+      PerfLog.span(
+        'proc',
+        'cpu',
+        ms: cpuAfter - cpuBefore,
+        meta: {'origin': origin},
+      );
+    }
+    // The report reads the file, so the turn that just ended must be on disk.
+    PerfLog.flush();
   }
 
   /// The audit never fails a turn: a broken sink is logged and forgotten.
@@ -314,5 +382,63 @@ class RpcHarness implements AgentHarness {
     final process = _process;
     _process = null;
     process?.kill();
+  }
+}
+
+/// The parent pid and total CPU ticks of one `/proc/<pid>/stat` line, or null
+/// when the line is short or malformed. The comm field may contain spaces and
+/// parentheses, so every field is counted from the last `)`.
+({int ppid, int ticks})? parseProcStat(String stat) {
+  final close = stat.lastIndexOf(')');
+  if (close < 0) return null;
+  final fields = stat.substring(close + 2).split(' ');
+  if (fields.length < 13) return null;
+  final ppid = int.tryParse(fields[1]);
+  final utime = int.tryParse(fields[11]);
+  final stime = int.tryParse(fields[12]);
+  if (ppid == null || utime == null || stime == null) return null;
+  return (ppid: ppid, ticks: utime + stime);
+}
+
+/// Total CPU time of [pid] and its descendants, in milliseconds. Null when
+/// /proc cannot be read, which is the normal case for a process that exited,
+/// and null without a /proc scan at all while timings are off.
+///
+/// PRoot is the tracer, so its own time is part of the number; that is the
+/// overhead this runtime should be judged on.
+int? _cpuMs(int pid) {
+  if (!PerfLog.enabled) return null;
+  try {
+    final children = <int, List<int>>{};
+    final ticks = <int, int>{};
+    for (final entry in Directory('/proc').listSync()) {
+      final path = entry.path;
+      final id = int.tryParse(path.substring(path.lastIndexOf('/') + 1));
+      if (id == null) continue;
+      String stat;
+      try {
+        stat = File('$path/stat').readAsStringSync();
+      } catch (_) {
+        // Another app's process, or one that exited mid-scan.
+        continue;
+      }
+      final parsed = parseProcStat(stat);
+      if (parsed == null) continue;
+      ticks[id] = parsed.ticks;
+      children.putIfAbsent(parsed.ppid, () => []).add(id);
+    }
+    var total = 0;
+    final queue = [pid];
+    final seen = <int>{};
+    while (queue.isNotEmpty) {
+      final id = queue.removeLast();
+      if (!seen.add(id)) continue;
+      total += ticks[id] ?? 0;
+      queue.addAll(children[id] ?? const []);
+    }
+    // USER_HZ is 100 on Android; Dart has no sysconf, so a tick is 10 ms.
+    return total * 10;
+  } catch (_) {
+    return null;
   }
 }

@@ -68,6 +68,24 @@ void main() {
     expect(tasks.existsSync(), isTrue);
     expect(tasks.readAsStringSync(), contains('create_task'));
     expect(tasks.readAsStringSync(), contains('complete_task'));
+
+    // Perf is Developer Tools only, so a normal build has neither file.
+    final perf = File('${data.path}/rootfs/root/.pi/agent/extensions/pocket-perf.ts');
+    expect(perf.existsSync(), isFalse);
+  });
+
+  test('the perf extension follows the Developer Tools switch', () {
+    final writer = PiContextWriter(layout);
+    final perf = File('${data.path}/rootfs/root/.pi/agent/extensions/pocket-perf.ts');
+
+    writer.write(devtools: true);
+    expect(perf.existsSync(), isTrue);
+    expect(perf.readAsStringSync(), contains('perf_report'));
+    expect(perf.readAsStringSync(), contains('perf.1.jsonl'));
+    expect(perf.readAsStringSync(), contains('calls.jsonl'));
+
+    writer.write();
+    expect(perf.existsSync(), isFalse);
   });
 
   test('memory off removes the generated context and extension, not the skills', () async {

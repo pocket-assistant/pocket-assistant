@@ -4,12 +4,14 @@ import 'dart:io';
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart' show FrameTiming;
 import 'package:path_provider/path_provider.dart';
 
 import 'a2ui/home_controller.dart';
 import 'a2ui/home_preview.dart';
 import 'background/background_proactive.dart';
 import 'memory/memory_store.dart';
+import 'perf/perf_log.dart';
 import 'proactive/proactive_controller.dart';
 import 'screens/chat_screen.dart';
 import 'screens/home_screen.dart';
@@ -49,6 +51,8 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
   Updater? _updater;
   DevToolsController? _devtools;
   bool _observing = false;
+  bool _recordingFrames = false;
+  Directory? _dataDir;
   String? _storageError;
   final _navigatorKey = GlobalKey<NavigatorState>();
 
@@ -73,8 +77,52 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
     }
   }
 
+  /// Developer Tools owns the perf sink: turning it on attaches the log and the
+  /// frame timings callback, turning it off removes both and drops the rows.
+  /// A normal build never records a frame.
+  void _applyDevTools() {
+    final on = _devtools?.settings.enabled ?? false;
+    PerfLog.enabled = on;
+    final directory = _dataDir;
+    if (on && directory != null) {
+      PerfLog.attach(Directory('${directory.path}/workspace'));
+      if (!_recordingFrames) {
+        _recordingFrames = true;
+        WidgetsBinding.instance.addTimingsCallback(_recordFrames);
+      }
+      return;
+    }
+    if (_recordingFrames) {
+      _recordingFrames = false;
+      WidgetsBinding.instance.removeTimingsCallback(_recordFrames);
+    }
+    PerfLog.detach();
+  }
+
+  /// Slow frames only: at 60 fps recording every frame buries the turn data.
+  /// `PerfLog.span` buffers the row; the write happens on its timer.
+  void _recordFrames(List<FrameTiming> timings) {
+    for (final timing in timings) {
+      final total = timing.totalSpan.inMilliseconds;
+      if (total < 24) continue;
+      PerfLog.span(
+        'frame',
+        'frame',
+        ms: total,
+        meta: {
+          'buildMs': timing.buildDuration.inMilliseconds,
+          'rasterMs': timing.rasterDuration.inMilliseconds,
+        },
+      );
+    }
+  }
+
   @override
   void dispose() {
+    if (_recordingFrames) {
+      WidgetsBinding.instance.removeTimingsCallback(_recordFrames);
+    }
+    _devtools?.settings.removeListener(_applyDevTools);
     if (_observing) WidgetsBinding.instance.removeObserver(this);
     _updater?.dispose();
     _devtools?.dispose();
@@ -100,6 +148,7 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
       return;
     }
     debugPrint('startup: directory $directory');
+    _dataDir = directory;
     final connectors = ConnectorSettings(dataDir: directory);
     try {
       await connectors.load();
@@ -122,7 +171,12 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
         settings: DevToolsSettings(dataDir: directory),
       );
       await devtools.load();
+      devtools.settings.addListener(_applyDevTools);
     }
+    _devtools = devtools;
+    // Perf recording starts only if Developer Tools was left on; the frame
+    // callback is never installed at launch otherwise.
+    _applyDevTools();
     if (mounted) {
       debugPrint('startup: shell');
       setState(() {
@@ -130,7 +184,6 @@ class _PocketAssistantAppState extends State<PocketAssistantApp>
         _connectors = connectors;
         _memory = memory;
         _skills = skills;
-        _devtools = devtools;
       });
       // The binaries are harmless without the opt-in; pre-installing them in the
       // background is what makes the switch instant later.

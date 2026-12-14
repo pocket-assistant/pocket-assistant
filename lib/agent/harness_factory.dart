@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import '../app_version.dart';
 import '../audit/call_audit.dart';
 import '../memory/memory_store.dart';
+import '../perf/perf_log.dart';
 import '../runtime/credential_proxy.dart';
 import '../connectors/agent_mcp.dart';
 import '../connectors/github_access.dart';
@@ -143,7 +144,9 @@ List<String> buildPiArgs(
           'check_tasks',
           'report_bug',
         ];
-  final tools = base.join(',');
+  // Perf timings only exist while Developer Tools is on, so the report tool is
+  // not in the allowlist of a normal run.
+  final tools = [...base, if (devtools) 'perf_report'].join(',');
   // A task subagent adds only the two tools it needs to report back.
   final extra = extraTools.isEmpty ? '' : ',${extraTools.join(',')}';
   final args = <String>[
@@ -207,6 +210,11 @@ Future<HarnessChoice> buildHarness(
       dataDir: directory,
       nativeLibraryDir: nativeLibs,
     );
+    // The guest reads these rows as .pocket/perf.jsonl; attach before the slow
+    // parts so a build that fails still leaves its timings.
+    PerfLog.attach(Directory(layout.workspace));
+    final clock = Stopwatch()..start();
+    final buildClock = Stopwatch()..start();
 
     if (!layout.isReady) {
       return HarnessChoice(
@@ -219,6 +227,8 @@ Future<HarnessChoice> buildHarness(
     // The Home extension is written even when memory or skills are absent.
     PiContextWriter(layout)
         .write(memory: memory, skills: skills, devtools: devtools);
+    PerfLog.span('build', 'context', ms: clock.elapsedMilliseconds);
+    clock.reset();
     // The guest gets the same handbook that is hosted on GitHub Pages; the
     // read_docs tool reads it without depending on guest DNS.
     try {
@@ -229,6 +239,8 @@ Future<HarnessChoice> buildHarness(
     } catch (e) {
       debugPrint('docs: could not copy handbook: $e');
     }
+    PerfLog.span('build', 'docs', ms: clock.elapsedMilliseconds);
+    clock.reset();
     // The agent answers "what changed" from the cached release history. A
     // timeout or an empty cache leaves the stub, never a blocked turn.
     try {
@@ -236,6 +248,8 @@ Future<HarnessChoice> buildHarness(
     } catch (e) {
       debugPrint('changelog: could not write history: $e');
     }
+    PerfLog.span('build', 'changelog', ms: clock.elapsedMilliseconds);
+    clock.reset();
 
     // The git/gh proxy must be listening before Pi starts: the generated
     // .gitconfig and GH_HOST point at its ports.
@@ -248,6 +262,8 @@ Future<HarnessChoice> buildHarness(
     } else {
       GitHubProxy.clear(layout);
     }
+    PerfLog.span('build', 'git', ms: clock.elapsedMilliseconds);
+    clock.reset();
 
     final runtime = ProotRuntime(layout);
     final key = await settings.readKey();
@@ -273,6 +289,8 @@ Future<HarnessChoice> buildHarness(
         config: config,
       );
     }
+    PerfLog.span('build', 'proxy', ms: clock.elapsedMilliseconds);
+    clock.reset();
     if (key != null) {
       environment.addAll(
         providerEnvironment(
@@ -310,6 +328,7 @@ Future<HarnessChoice> buildHarness(
     AgentHarness managed = harness;
     if (git != null) managed = _GitHubHarness(managed, git);
 
+    PerfLog.span('build', 'total', ms: buildClock.elapsedMilliseconds);
     return HarnessChoice(
       managed,
       real: true,

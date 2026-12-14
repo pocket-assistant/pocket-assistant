@@ -47,6 +47,29 @@ void main() {
     expect(proactive[proactive.indexOf('--session-id') + 1], 'pocket-proactive');
   });
 
+  test('perf_report exists only while Developer Tools is on', () {
+    final settings = AppSettings(dataDir: Directory.systemTemp)
+      ..providerId = 'opencode-go'
+      ..model = 'deepseek-v4.1-flash';
+
+    List<String> toolsOf(List<String> args) =>
+        args[args.indexOf('--tools') + 1].split(',');
+
+    for (final args in [
+      buildPiArgs(settings),
+      buildPiArgs(settings, readOnly: true),
+      buildPiArgs(settings, readOnly: true, onlyTools: const ['read', 'perf_report']),
+    ]) {
+      expect(toolsOf(args), isNot(contains('perf_report')));
+    }
+
+    expect(toolsOf(buildPiArgs(settings, devtools: true)), contains('perf_report'));
+    expect(
+      toolsOf(buildPiArgs(settings, readOnly: true, devtools: true)),
+      contains('perf_report'),
+    );
+  });
+
   test('read-only runs share the Chat session without write tools', () {
     final settings = AppSettings(dataDir: Directory.systemTemp)
       ..providerId = 'opencode-go'

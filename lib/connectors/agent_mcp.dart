@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../perf/perf_log.dart';
 import '../runtime/runtime_layout.dart';
 import 'connector_settings.dart';
 import 'mcp_proxy.dart';
@@ -55,9 +56,17 @@ class AgentMcp {
   /// outage must not stop the user talking to their agent.
   Future<int> write() async {
     changed = false;
+    final clock = Stopwatch()..start();
     await _stopProxies();
     final client = await settings.client();
     if (client == null) {
+      // A Keystore timeout lands here; without a row it is invisible.
+      PerfLog.span(
+        'mcp',
+        'mint',
+        ms: clock.elapsedMilliseconds,
+        meta: {'servers': 0, 'noClient': true},
+      );
       if (_configFile.existsSync()) {
         _deleteConfig();
         changed = true;
@@ -154,6 +163,12 @@ class AgentMcp {
       return 0;
     } finally {
       client.close();
+      PerfLog.span(
+        'mcp',
+        'mint',
+        ms: clock.elapsedMilliseconds,
+        meta: {'servers': _proxies.length, 'changed': changed},
+      );
     }
   }
 

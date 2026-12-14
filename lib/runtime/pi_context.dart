@@ -41,6 +41,8 @@ class PiContextWriter {
       File('${_agentDir.path}/extensions/pocket-tasks.ts');
   File get _reportExtensionFile =>
       File('${_agentDir.path}/extensions/pocket-report.ts');
+  File get _perfExtensionFile =>
+      File('${_agentDir.path}/extensions/pocket-perf.ts');
 
   void write({MemoryStore? memory, SkillStore? skills, bool devtools = false}) {
     try {
@@ -53,6 +55,7 @@ class PiContextWriter {
       _writePostExtension();
       _writeTasksExtension();
       _writeReportExtension();
+      _writePerfExtension(devtools);
       _writeDevTools(devtools);
       if (memory != null && skills != null) {
         _writeMemory(memory);
@@ -93,6 +96,19 @@ class PiContextWriter {
   void _writeReportExtension() {
     _reportExtensionFile.parent.createSync(recursive: true);
     _reportExtensionFile.writeAsStringSync(reportExtensionSource);
+  }
+
+  /// Present only while Developer Tools is enabled: the app writes no rows and
+  /// launches Pi without `perf_report` otherwise.
+  void _writePerfExtension(bool enabled) {
+    if (!enabled) {
+      if (_perfExtensionFile.existsSync()) {
+        _perfExtensionFile.deleteSync();
+      }
+      return;
+    }
+    _perfExtensionFile.parent.createSync(recursive: true);
+    _perfExtensionFile.writeAsStringSync(perfExtensionSource);
   }
 
   void _writePreviewExtension() {
@@ -467,6 +483,180 @@ export default function (pi: ExtensionAPI) {
     }
   });
 }''';
+/// Timings the app writes while Developer Tools is on. Read-only: the agent can
+/// ask why a turn was slow, not change the runtime.
+const perfExtensionSource = r'''
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { readFileSync } from "node:fs";
+
+// perf.jsonl rotates at 1 MB into perf.1.jsonl; both are read, oldest first.
+// Tool durations are not here: calls.jsonl (the app's CallAudit) is the single
+// source of truth for them.
+const files = [
+  "/workspace/.pocket/perf.1.jsonl",
+  "/workspace/.pocket/perf.jsonl"
+];
+const callsFile = "/workspace/.pocket/calls.jsonl";
+
+type Row = {
+  ts?: string;
+  layer?: string;
+  name?: string;
+  ms?: number;
+  meta?: Record<string, unknown>;
+};
+
+function read(file: string): Record<string, unknown>[] {
+  let text = "";
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    return [];
+  }
+  const out: Record<string, unknown>[] = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      out.push(JSON.parse(line) as Record<string, unknown>);
+    } catch {
+      // A half-written last line must not drop the rest.
+    }
+  }
+  return out;
+}
+
+function rows(): Row[] {
+  const out: Row[] = [];
+  for (const file of files) {
+    for (const raw of read(file)) out.push(raw as unknown as Row);
+  }
+  return out;
+}
+
+// CallAudit records one row per finished tool call; reuse it instead of writing
+// a second duration for the same call.
+function toolRows(): Row[] {
+  const out: Row[] = [];
+  for (const raw of read(callsFile)) {
+    if (typeof raw.durationMs !== "number") continue;
+    out.push({
+      ts: typeof raw.ts === "string" ? raw.ts : undefined,
+      layer: "tool",
+      name: typeof raw.tool === "string" ? raw.tool : "unknown",
+      ms: raw.durationMs,
+      meta: { status: raw.status, origin: raw.origin }
+    });
+  }
+  return out;
+}
+
+function percentile(values: number[], p: number): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const index = Math.min(
+    sorted.length - 1,
+    Math.round((p / 100) * (sorted.length - 1))
+  );
+  return Math.round(sorted[index] * 10) / 10;
+}
+
+export default function (pi: ExtensionAPI) {
+  pi.registerTool({
+    name: "perf_report",
+    label: "Performance report",
+    description:
+      "Per-layer timings recorded on this phone while Developer Tools is on: janky Flutter frames, harness build, Pi cold start, model time to first token and total request time, tool durations from the audit log, and Pi CPU. Use when the user asks why the app or a turn is slow, or before proposing a performance fix.",
+    promptGuidelines: [
+      "Call perf_report before guessing at a performance cause; it is the only view of the real timings on this device.",
+      "Report the slowest layer and its p95, not the whole table, unless the user asks for detail.",
+      "model/first_token is what the user waited for after sending; model/request.headersMs is only the app proxy reaching the provider's headers.",
+      "Zero rows means no turn has run in the window; say that instead of inventing a cause."
+    ],
+    parameters: Type.Object({
+      window: Type.Optional(
+        Type.Number({ description: "Minutes of history to include. Default 30." })
+      )
+    }),
+    async execute(_toolCallId, params) {
+      const minutes = Math.min(24 * 60, Math.max(1, Math.round(params.window ?? 30)));
+      const since = Date.now() - minutes * 60000;
+      const kept = [...rows(), ...toolRows()].filter((row) => {
+        const ts = Date.parse(row.ts ?? "");
+        return Number.isFinite(ts) && ts >= since;
+      });
+      const groups = new Map<
+        string,
+        { layer: string; name: string; values: number[] }
+      >();
+      for (const row of kept) {
+        const layer = row.layer ?? "unknown";
+        const name = row.name ?? "unknown";
+        const key = layer + "/" + name;
+        const group = groups.get(key) ?? { layer, name, values: [] };
+        group.values.push(typeof row.ms === "number" ? row.ms : 0);
+        groups.set(key, group);
+      }
+      const summary = [...groups.values()]
+        .map((group) => ({
+          layer: group.layer,
+          name: group.name,
+          count: group.values.length,
+          p50: percentile(group.values, 50),
+          p95: percentile(group.values, 95),
+          max: Math.max(...group.values)
+        }))
+        .sort((a, b) => b.p95 - a.p95);
+      const slowest = kept
+        .filter((row) => typeof row.ms === "number")
+        .sort((a, b) => (b.ms ?? 0) - (a.ms ?? 0))
+        .slice(0, 10)
+        .map((row) => ({
+          ts: row.ts,
+          layer: row.layer,
+          name: row.name,
+          ms: row.ms,
+          meta: row.meta
+        }));
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(
+              {
+                rows: kept.length,
+                windowMinutes: minutes,
+                slowest,
+                summary,
+                meta: {
+                  timings:
+                    "perf.jsonl plus the rotated perf.1.jsonl; 1 MB rotation, two files",
+                  tools:
+                    "tool rows come from calls.jsonl (CallAudit); perf.jsonl has no tool spans",
+                  firstToken:
+                    "model/first_token is the first text delta after the prompt was sent, so it includes harness and model time",
+                  headers:
+                    "model/request.headersMs is the app proxy's time to the provider's response headers, not the first token",
+                  untested:
+                    "the report math in this extension has no automated test in the repo"
+                },
+                note:
+                  kept.length === 0
+                    ? "No timings in this window. perf.jsonl is only written while Developer Tools is on; ask again after a chat turn."
+                    : undefined
+              },
+              null,
+              1
+            )
+          }
+        ],
+        details: {}
+      };
+    }
+  });
+}
+''';
+
 /// A Pi extension that lets a proactive run post one message to Chat. It
 /// appends to a file the app drains; the app owns the transcript.
 const chatPostExtensionSource = r'''
