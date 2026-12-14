@@ -448,28 +448,42 @@ class PocketdServer {
   Future<String> _perfDeep(_Call call, Object? seconds) async {
     final secs = _int(seconds, 10, 2, 30);
     final stamp = DateTime.now().millisecondsSinceEpoch;
-    final remote = '/data/local/tmp/pocket-perf-$stamp.perfetto-trace';
-    // binder_driver is perfetto's atrace category for binder traffic; there is
-    // no plain "binder" one.
-    final command =
-        'perfetto -o $remote -t ${secs}s sched freq binder_driver gfx view';
-    call.command = command;
-    final result = await executor.exec(
-      command,
-      timeout: Duration(seconds: secs + 60),
-    );
-    call.exit = result.exit;
-    if (result.unavailable) throw _Unavailable(result.err);
-    final output = '${result.out}\n${result.err}'.trim();
-    if (result.exit != 0) {
-      // No silent fallback: the agent gets the exact command and what perfetto
+    // perfetto runs in its own SELinux domain, which has no write access to
+    // /data/local/tmp even though the shell user does; its own trace directory
+    // is writable there and readable back as shell. The old path is kept as a
+    // second try for builds where the domains differ.
+    const dirs = ['/data/misc/perfetto-traces', '/data/local/tmp'];
+    final attempts = <String>[];
+    String? remote;
+    var command = '';
+    for (final dir in dirs) {
+      remote = '$dir/pocket-perf-$stamp.perfetto-trace';
+      // binder_driver is perfetto's atrace category for binder traffic; there
+      // is no plain "binder" one.
+      command =
+          'perfetto -o $remote -t ${secs}s sched freq binder_driver gfx view';
+      call.command = command;
+      final result = await executor.exec(
+        command,
+        timeout: Duration(seconds: secs + 60),
+      );
+      call.exit = result.exit;
+      if (result.unavailable) throw _Unavailable(result.err);
+      final output = '${result.out}\n${result.err}'.trim();
+      if (result.exit == 0) break;
+      attempts.add('Command: $command'
+          '${output.isEmpty ? '' : '. Output: $output'}');
+      remote = null;
+    }
+    if (remote == null) {
+      // No silent fallback: the agent gets the exact commands and what perfetto
       // said, which is the only way the user can report the device's refusal.
       throw _HttpError(
         400,
-        'perfetto refused the capture. Command: $command'
-        '${output.isEmpty ? '' : '. Output: $output'}',
+        'perfetto refused the capture. ${attempts.join(' | ')}',
       );
     }
+    final output = attempts.isEmpty ? '' : attempts.join(' | ');
     try {
       final bytes = await _readRemote(call, remote);
       if (bytes.isEmpty) {

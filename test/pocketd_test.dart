@@ -67,9 +67,18 @@ void main() {
           '  mFocusedApp=AppWindowToken{def token=com.android.settings}\n',
       'dumpsys wifi': 'Wi-Fi is enabled\n',
       'dumpsys gfxinfo': 'frame stats for com.example.app\n',
+      'perfetto -o /data/misc/perfetto-traces/pocket-perf-': '',
       'perfetto -o /data/local/tmp/pocket-perf-': '',
+      "stat -c %s '/data/misc/perfetto-traces/pocket-perf-": '4',
       "stat -c %s '/data/local/tmp/pocket-perf-": '4',
+      "dd if='/data/misc/perfetto-traces/pocket-perf-": base64.encode([
+        1,
+        2,
+        3,
+        4,
+      ]),
       "dd if='/data/local/tmp/pocket-perf-": base64.encode([1, 2, 3, 4]),
+      "rm -f '/data/misc/perfetto-traces/pocket-perf-": '',
       "rm -f '/data/local/tmp/pocket-perf-": '',
       'logcat -d -t 5 -s Foo': 'log line\n',
       'pm list packages -3':
@@ -488,7 +497,34 @@ void main() {
     expect(written.readAsBytesSync(), [1, 2, 3, 4]);
   });
 
+  test('perfetto falls back to /data/local/tmp when its own dir refuses',
+      () async {
+    executor.replies.remove('perfetto -o /data/misc/perfetto-traces/pocket-perf-');
+
+    final reply = await call(
+      loopbackUrl,
+      '/',
+      method: 'POST',
+      jsonBody: {'action': 'perf_deep', 'seconds': 2},
+    );
+
+    expect(reply.status, 200);
+    expect(
+      executor.calls.where((call) => call.startsWith('perfetto')),
+      hasLength(2),
+    );
+    expect(
+      executor.calls.firstWhere((call) => call.startsWith('perfetto')),
+      contains('/data/misc/perfetto-traces/pocket-perf-'),
+    );
+    expect(
+      Directory('${dir.path}/workspace/.pocket/perf').listSync().single,
+      isA<File>(),
+    );
+  });
+
   test('a refused perfetto config is reported, not hidden', () async {
+    executor.replies.remove('perfetto -o /data/misc/perfetto-traces/pocket-perf-');
     executor.replies.remove('perfetto -o /data/local/tmp/pocket-perf-');
 
     final reply = await call(
@@ -504,8 +540,8 @@ void main() {
     expect(Directory('${dir.path}/workspace/.pocket/perf').existsSync(), isFalse);
 
     // A perfetto that exits 0 with nothing on disk is a failure too.
-    executor.replies['perfetto -o /data/local/tmp/pocket-perf-'] = '';
-    executor.replies["stat -c %s '/data/local/tmp/pocket-perf-"] = '0';
+    executor.replies['perfetto -o /data/misc/perfetto-traces/pocket-perf-'] = '';
+    executor.replies["stat -c %s '/data/misc/perfetto-traces/pocket-perf-"] = '0';
     final empty = await call(
       loopbackUrl,
       '/',
