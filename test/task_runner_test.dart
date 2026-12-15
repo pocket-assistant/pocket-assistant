@@ -274,7 +274,11 @@ void main() {
     final approvals = await approvalQueue();
     final started = Completer<void>();
     final release = Completer<void>();
+    late final Future<ApprovalDecision> decision;
     final harness = _CommandHarness(() async {
+      // Ask before the turn blocks, so the 50 ms timeout can never fire in the
+      // gap between the harness starting and the approval registering.
+      decision = approvals.ask(approvalRequest('a-1', 't-1'));
       started.complete();
       await release.future;
     });
@@ -289,7 +293,6 @@ void main() {
     final running = runner.run(task('t-1'));
     unawaited(running.then((_) => settled = true));
     await started.future.timeout(const Duration(seconds: 5));
-    final decision = approvals.ask(approvalRequest('a-1', 't-1'));
 
     await Future<void>.delayed(const Duration(milliseconds: 200));
     expect(settled, isFalse, reason: 'the timeout pauses while pending');
