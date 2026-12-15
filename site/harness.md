@@ -686,8 +686,11 @@ a credential; the guest receives only the certificate.
   review calls are read-only and consequential ones are blocked, but the guest
   hook can be tampered with between launches and `models.*` is covered only by
   a coarse script scan. The bash check is a best-effort pattern match that does
-  not parse shell or scripts. Direct network from the guest is still
-  unrestricted.
+  not parse shell or scripts: non-redirection writers (`cp`, `mv`, `dd`,
+  `sed -i`), `~`/`$VAR` expansions and `cd` slip past it. A connector server
+  listed in `mcp.json` is allowed for every origin, so a listed connector's
+  write tool is not stopped by Chat being read-only. Direct network from the
+  guest is still unrestricted.
 - **No crash survival for a pending approval.** App process death fails a
   waiting task with `approval lost` and clears the card; resumable tasks are out
   of scope.

@@ -275,8 +275,27 @@ UI: the gate is a safety rail, not a sandbox.
 
 Known bypasses: `models.*` inside codemode (covered only by the coarse script
 scan), direct network from the guest outside a tool call, the outer codemode
-call itself, and bash commands/encodings the best-effort rule pattern match does
-not see. `searchTools` / `describeTool` are read-only and harmless.
+call itself, and bash commands the best-effort pattern match does not see:
+non-redirection writers (`cp`, `mv`, `ln`, `dd`, `sed -i`, `install`), `~` and
+`$VAR` expansions, `cd` followed by a relative path, heredocs, env prefixes
+(`FOO=x tee`), `xargs tee` and `busybox tee`. `searchTools` / `describeTool` are
+read-only and harmless.
+
+**Open limit: connector tools cross the read-only boundary.** The policy allows
+any MCP tool whose server is in the guest's `mcp.json` for every origin, so a
+listed connector's write tool (for example a GitHub create or comment tool) can
+be called from Chat without a card; only built-in writes (`bash`, `edit`,
+`write`, device writes) are origin-blocked. Classifying MCP tools per read and
+write, or moving connector calls behind tasks, is a follow-up; `site/connectors.md`
+states the same gap.
+
+## Not yet verified on device
+
+The gate has unit and widget tests but none of these paths has run on the S26
+yet: `pocket-gate.ts` under PRoot (including nested `tools.*` calls in a codemode
+script tripping the hook), the high-importance notification post and tap (cold
+and warm `EXTRA_APPROVAL`), the card and `Waiting` task UI with the Stop action,
+Settings → Permissions, and the reviewer's real latency for a flagged call.
 
 ## Slices
 

@@ -73,8 +73,12 @@ the human). Only task origins can park for approval; Chat, proactive, review and
 improvement are read-only, and consequential calls are blocked with a reason to
 file a task. The bash gate is a best-effort pattern match, not a shell parser:
 risky patterns and redirections/`tee` outside `/workspace` ask, but scripts and
-encodings can slip past. MCP tools are checked by `mcp__<server>__<tool>` with
-the legacy `server__tool` form still accepted; both improvement tools are safe.
+encodings can slip past (as can non-redirection writers such as `cp`/`mv`/`dd`,
+`~`/`$VAR` expansions and `cd`). MCP tools are checked by
+`mcp__<server>__<tool>` with the legacy `server__tool` form still accepted; both
+improvement tools are safe. A connector server listed in `mcp.json` is allowed
+for every origin, so a connector write tool crosses the read-only-by-origin
+rule — an open limit until MCP tools are classified per read and write.
 
 A parked task waits indefinitely on an app-owned card above the Chat composer
 (`Allow` for one call, `Always allow` for a scoped rule revocable in
@@ -87,7 +91,8 @@ the loopback gate token is a per-session capability, not a credential. The gate
 is a safety rail, not a sandbox: the hook is guest code and the rootfs remains
 the boundary (see the runtime and security sections). Slices 1–6 are built;
 slice 7 hardening (pinning extensions, tuning rules and the reviewer prompt)
-remains open; details in `docs/APPROVALS.md`.
+remains open. None of the gate's device paths has run on the S26 yet; the list
+is in `docs/APPROVALS.md`.
 
 ## Credential handling (decided, built)
 
