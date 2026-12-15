@@ -169,8 +169,8 @@ List<String> buildPiArgs(
   final tools = [...base, if (devtools) 'perf_report'].join(',');
   // A task subagent adds only the two tools it needs to report back.
   final extra = extraTools.isEmpty ? '' : ',${extraTools.join(',')}';
-  // Device query tools stay with Chat and task writers; read-only background
-  // runs cannot touch the device tools.
+  // Device query tools go to Chat and to writer-capable runs, warm workers
+  // included (they are built with allowWrites); runs without writes get none.
   final device = devtools && (!readOnly || allowWrites) ? deviceTools : '';
   final args = <String>[
     '--mode', 'rpc',
