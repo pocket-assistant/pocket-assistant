@@ -30,11 +30,17 @@ Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi �
   Pocket catalog, the design tokens, the screenshot preview and the action
   bridge; every card is the agent's.
 - **Chat** is one persistent session: a status line while the agent works, then
-  the final answer. Tool calls never render there.
-- **Tasks** hold work the agent files for itself: read-only workers run up to two
-  at a time, queue the rest, and report back to the list.
+  the final answer. Tool calls never render there. Chat is read-only and
+  dispatches consequential work to Tasks.
+- **Tasks** hold work the agent files for itself: workers run up to two at a
+  time, queue the rest, and report back to the list. A task subagent can use
+  `bash`, `edit` and `write` behind the approval card.
+- **Approvals** are app-side: policy rules, a tool-less reviewer, a card above
+  Chat (Allow, Always allow, Deny) and remembered rules revocable in Settings →
+  Permissions.
 - **Proactive Chief** reads the time, the device calendar, weather and memory,
-  decides whether anything is worth showing, and updates Home. It is read-only.
+  decides whether anything is worth showing, and updates Home. It is read-only
+  and may only file tasks with `create_task`.
 - **Improvement** watches a bounded digest of recent Chat, tasks, memories and
   custom skills on idle schedules, proposes memory or skill changes, auto-applies
   low-risk memory additions and updates, and stages removals and skill changes for
@@ -52,6 +58,7 @@ Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi �
 | If you want to… | Read |
 |---|---|
 | Understand the moving parts | [Harness, runtime and security](harness.md) |
+| Review the approval gate or remembered permissions | [Harness, runtime and security](harness.md) |
 | Work on Home or the A2UI catalog | [Home and A2UI](home.md) |
 | Change the proactive loop | [Proactive Chief](proactive.md) |
 | Review improvement proposals or the idle loop | [Improvement](improvement.md) |
@@ -63,10 +70,11 @@ Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi �
 
 ## Status
 
-Open beta. Android 17 (API 37), arm64 only. No approval gate yet for external
-actions: proactive runs are read-only, and anything consequential is a question
-for Chat. Improvement changes stage for approval in Chat. The runtime is a
-downloaded, checksum-pinned payload; it is not committed.
+Open beta. Android 17 (API 37), arm64 only. Chat, proactive and review are
+read-only; task subagents can run `bash`, `edit` and `write` behind the
+app-side approval gate (reviewer, card above Chat, remembered rules revocable in
+Settings → Permissions). Improvement changes stage for approval in Chat. The
+runtime is a downloaded, checksum-pinned payload; it is not committed.
 ---
 
 # Agent guide
@@ -94,25 +102,41 @@ same content is hosted at
   - `tasks.json` (the app-owned task list), `task-commands.jsonl` (commands the
     app applies), and `task-*.current` files naming the running task for
     `complete_task`/`block_task`.
+  - `gate-<token>.json` (the per-build approval gate URL and token; the harness
+    removes it on dispose).
   - `memory-inbox.jsonl`, `report-inbox.jsonl` and `chat-post.jsonl` (inboxes
     the app drains), and `calls.jsonl` (plus rotated `calls.1.jsonl`, the
     redacted tool-call audit).
   - Developer Tools only: `devtools.json`, `perf.jsonl` (plus rotated
     `perf.1.jsonl`), `perf/` (perfetto traces), and `screens/` (device
     screenshots).
-- The Chat transcript (`chat.json`) and release-history cache
-  (`release-history.json`) live in app storage beside `provider.json`, outside
-  `/workspace`.
-- Chat is the `pocket` session. Proactive runs, reviews and task subagents
-  share two warm read-only workers; none of them sees or appends to the Chat
-  session. The improvement profile is `pocket-improvement`, uses the Review
-  model (falling back to Chat), and cold-starts its own read-only session so the
-  model and proposal-only tool are not shared with the pool. Only `post_to_chat`
-  and app handoffs put a line in the transcript. At most two pool runs overlap, and a third waits in the pool; the
-  improvement cold-start is outside it.
-- The two workers keep the full read-only tool set. When the Review model picks
-  a narrower list for a task, that list is advisory unless the app was built
-  with `strictTaskTools`, which cold-starts the task with exactly that list.
+- The Chat transcript (`chat.json`), release-history cache
+  (`release-history.json`) and remembered approval rules (`permissions.json`)
+  live in app storage beside `provider.json`, outside `/workspace`.
+- Chat is the `pocket` session and is read-only. Its tools
+  (`chatToolNames`) are the read tools (`read`, `grep`, `find`, `ls`,
+  `codemode`), Home/day/preview/docs/changelog, `post_to_chat`,
+  `remember`/`recall` when memory is on, `report_bug`, the task tools
+  (`create_task`, `start_task`, `check_tasks`, `clear_tasks`, `delete_task`,
+  `cancel_task`, `retask`) and `resolve_improvement`; Developer Tools adds
+  the device read tools and `perf_report`. It has no `bash`, `edit` or
+  `write`. Anything consequential is refused by the approval gate with a
+  reason telling the model to file a task with `create_task`.
+- Proactive runs, reviews and task subagents share two warm background workers;
+  none of them sees or appends to the Chat session. The improvement profile is
+  `pocket-improvement`, uses the Review model (falling back to Chat), and
+  cold-starts its own read-only session so the model and proposal-only tool are
+  not shared with the pool. Only `post_to_chat` and app handoffs put a line in
+  the transcript. At most two pool runs overlap, and a third waits in the pool;
+  the improvement cold-start is outside it.
+- The two workers carry the read-only tools plus `bash`, `edit` and `write`
+  (and `create_task`, `complete_task`/`block_task`). The approval gate
+  enforces origin: consequential calls from chat, proactive and review are
+  blocked; only a task subagent may park a call on the approval card. Proactive
+  is read-only and may only `create_task`; review is read-only with no dispatch
+  tools. When the Review model picks a narrower list for a task, that list is
+  advisory unless the app was built with `strictTaskTools`, which cold-starts
+  the task with exactly that list.
 - A line the app posts is labelled `[proactive]`, `[task]`, `[review]` or
   `[improvement]`, and the app adds that line to your next prompt so a vague
   follow-up has something to point at. It is context from the app, not a request
@@ -122,25 +146,36 @@ same content is hosted at
 
 | Tool | What it is for |
 |---|---|
-| `read`, `write`, `edit`, `grep`, `find`, `ls`, `bash` | Files and commands inside the guest. |
+| `read`, `grep`, `find`, `ls` | Files inside the guest. Every session has the read tools. |
+| `bash`, `edit`, `write` | Task subagents only, behind the approval gate. Writes and edits inside `/workspace` allow; risky commands and writes outside ask for approval. Chat and proactive cannot run them; dispatch a task with `create_task`. |
 | `codemode` | The script surface; MCP tools are reached through `searchTools`/`describeTool` inside it. |
 | `render_home` | Replace the Home board with A2UI envelopes. |
 | `read_day` | Read the app's day snapshot: local time, next 24h calendar, weather. |
 | `preview_home` | Return the rendered Home screenshot. |
 | `read_docs` | Read this handbook (sections by topic, or `all`). |
 | `read_changelog` | What changed in previous releases, filtered for the installed build and channel. Omit `versions` for the list, pass a count or `all`. |
-| `create_task`, `start_task` | File read-only work for a subagent and start it now. The app names the task with the Task model and the Review model chooses its read-only tools; `create_task`'s title and tools are only hints, and the planned list is advisory on a warm worker. |
+| `create_task`, `start_task` | File work for a subagent and start it now. The app names the task with the Task model and the Review model chooses its tools; `create_task`'s title and tools are only hints, and the planned list is advisory on a warm worker. A task's consequential call goes through the approval gate and can wait on the card above Chat; Chat and proactive runs cannot execute it themselves, and proactive may only call `create_task`. |
 | `check_tasks` | Read the list, newest first. `status` and `limit` take a slice; a long result or block reason is clipped to its last 300 characters, and a clipped result is marked `truncated`. |
-| `clear_tasks`, `delete_task`, `cancel_task`, `retask` | Keep the list clean: clear finished tasks (optionally by `status` or `olderThanDays`), delete one, stop a queued or running one, or run a finished one again with its own brief or your overrides. `retask` files a fresh task with a new id; the old one stays as history. |
+| `clear_tasks`, `delete_task`, `cancel_task`, `retask` | Keep the list clean: clear finished tasks (optionally by `status` or `olderThanDays`), delete one, stop a queued, running or waiting one (a running or waiting stop clears its pending approval card and aborts the turn), or run a finished one again with its own brief or your overrides. `retask` files a fresh task with a new id; the old one stays as history. |
 | `post_to_chat` | One short message to Chat from a proactive or task run; nothing posts otherwise. |
 | `propose_improvement` | File a proposed memory or agent-created-skill change in the improvement inbox; the improvement run never edits stores itself. |
 | `resolve_improvement` | Chat-only: approve, reject or undo an improvement proposal by id by appending the command for the app to apply. |
-| `device_info`, `device_logcat`, `device_dumpsys`, `device_screenshot`, `device_packages`, `device_activity` | The phone's shell through Developer Tools, when it is on. Read-only here; writes belong to the LA agent. `device_dumpsys` takes an optional `package`, required for `gfxinfo`, which returns that app's frame stats. |
+| `device_info`, `device_logcat`, `device_dumpsys`, `device_screenshot`, `device_packages`, `device_activity` | The phone's shell through Developer Tools, when it is on. Reads are safe; device writes ask on a task unless Developer Tools writes are on, and are blocked outside a task. `device_dumpsys` takes an optional `package`, required for `gfxinfo`, which returns that app's frame stats. |
 | `perf_deep` | A short system trace through the phone's own `perfetto` (sched, freq, binder, gfx, view), written under `/workspace/.pocket/perf/` with its path and size. Developer Tools only: it covers the whole phone, not just this app, and can be tens of MB. Open it at `ui.perfetto.dev`. |
 | `perf_report` | Per-layer timings recorded on this phone while Developer Tools is on: slow frames, harness build, Pi cold start, model time to first token and request headers, tool durations from `calls.jsonl`, and Pi CPU. Omit `window` for the last 30 minutes. |
 | `report_bug` | Queue a report for this app or harness. It takes an optional `area` (`app`, `home`, `preview`, `tasks`, `proactive`, `chat`, `connectors`, `runtime`, `other`) so triage can filter by label; the app attaches the build and device and files a GitHub issue through the sign-in in Settings → Report a bug. |
 | `remember`, `recall` | Durable memory, when memory is enabled. |
 | MCP tools | Nango integrations, exposed through codemode, not as ordinary tools. |
+
+**Approval gate.** Every tool call goes through the app-owned approval gate.
+Policy rules decide obvious cases; an `ask` goes to a tool-less reviewer and
+then to the card above Chat when it is unsure or fails. The card shows
+**Allow**, **Always allow** and **Deny**: Allow answers that call, Always allow
+writes a scoped rule revocable in Settings → Permissions, and Deny refuses that
+single call while the task keeps running. A task waiting on the card shows
+**Waiting**; Stop clears its card and stops the task. The bash check is a
+best-effort pattern match, not a sandbox: it does not parse shell or scripts.
+See [Harness, runtime and security](harness.md) for the full policy.
 
 ## Rules that matter
 
@@ -166,10 +201,14 @@ These are the operating rules written into the guest `AGENTS.md`
   user sees. The text of a task turn is not delivery.
 - **Consent is not free text.** A free-text "yes" is not approval. Only the
   approval card consents, and its contents are not visible to you: never claim,
-  summarize or predict it. The approval card and gate are not built yet
-  (`docs/APPROVALS.md` is a design note): today the agent must stop and ask the
-  user in Chat before any consequential action, and the card is the intended
-  future consent surface.
+  summarize or predict it. A task that needs a consequential call waits on the
+  card (or is blocked when the reviewer says unsafe). Allow approves that call
+  only; Always allow stores a scoped rule the user can revoke; Deny refuses that
+  one call and the task continues. Stopping or cancelling a waiting task clears
+  its card. The card is not a Home question card.
+- **The gate is a safety rail, not a sandbox.** The decision is app-side, but
+  the guest hook can be tampered with between launches; approval is never
+  permission to print secrets or reach outside the app's intended scope.
 - **Improvement changes are proposals.** The improvement run never edits code,
   system prompts or system or bundled skills; it files memory and
   agent-created-skill proposals. Only Chat approves, rejects or undoes one by
@@ -181,8 +220,10 @@ These are the operating rules written into the guest `AGENTS.md`
 
 The rest of the pocket rules:
 
-- **Read-only proactive runs.** Do not send, pay, book, delete or change
-  anything without the user in Chat.
+- **Read-only Chat and proactive runs.** Chat and proactive runs cannot run
+  shell commands or edit files. If work needs a shell, edits or writes, call
+  `create_task`; only a task subagent may ask for approval. Do not send, pay,
+  book, delete or change anything from Chat or proactive.
 - **Use `read_day`** for every time, place and weather fact. Never invent one.
 - **Write times in 12-hour form** (`9:30 AM`, not `09:30`).
 - **Home** uses the Pocket catalog only. The question card is `QuestionCard`,
@@ -204,8 +245,8 @@ The rest of the pocket rules:
   tools are the only supported way to change it, never a hand edit, because the
   app rewrites it from memory. It is bounded: the newest 20 finished tasks
   (done, blocked, failed) are kept and each result keeps its last 2,000
-  characters, so older history falls off on the next write. A todo or running
-  task is never removed by `clear_tasks`; cancel it first.
+  characters, so older history falls off on the next write. A todo, running or
+  waiting task is never removed by `clear_tasks`; cancel it first.
 
 ## Reading order
 
@@ -222,6 +263,26 @@ The rest of the pocket rules:
 
 This chapter is the plumbing: how a message typed in Chat reaches Pi, what is on
 the device, where the credentials are, and what the guest can and cannot touch.
+
+## Chat is read-only
+
+Chat is the `pocket` session and has no `bash`, `edit` or `write`. Its tool
+set is `chatToolNames` in `lib/agent/harness_factory.dart`: the read tools
+(`read`, `grep`, `find`, `ls`, `codemode`), Home, day, preview, docs and
+changelog (`render_home`, `read_day`, `preview_home`, `read_docs`,
+`read_changelog`), `post_to_chat`, `report_bug`, the task tools
+(`create_task`, `start_task`, `check_tasks`, `clear_tasks`, `delete_task`,
+`cancel_task`, `retask`) and `resolve_improvement`. `remember` and `recall`
+appear when memory is on, and Developer Tools adds the device read tools and
+`perf_report`.
+
+Anything consequential is refused by the approval gate with a reason telling the
+model to file a task with `create_task`. Task subagents are the only origin
+allowed to run `bash`, `edit` or `write`, and only behind the approval gate.
+Proactive runs are read-only and may only `create_task`
+(`proactiveToolNames`); reviews are read-only with no dispatch tools. The
+allowlists live in `harness_factory.dart` and the origin rules in
+`lib/approvals/approval_policy.dart`.
 
 ## The shape of one turn
 
@@ -246,12 +307,13 @@ ChatScreen ── Conversation ── RpcHarness ── stdin/stdout JSONL ─�
 |---|---|---|
 | UI | `lib/screens/chat_screen.dart`, `lib/agent/conversation.dart` | One transcript, one status line, one answer |
 | Harness | `lib/agent/rpc_harness.dart` | Pi's JSONL RPC over a child process |
-| Workers | `lib/agent/pi_worker.dart`, `lib/agent/worker_pool.dart` | Warm read-only Pi processes, one session per run |
+| Workers | `lib/agent/pi_worker.dart`, `lib/agent/worker_pool.dart` | Warm background Pi processes with the writer toolset; gate enforces origin, one session per run |
 | Choice | `lib/agent/harness_factory.dart` | Builds a real harness or explains why not |
 | Process | `lib/runtime/proot_runtime.dart` | PRoot argv and environment |
 | Paths | `lib/runtime/runtime_layout.dart` | Where every artefact lives, and `isReady` |
 | Guest config | `lib/runtime/pi_config.dart`, `lib/runtime/pi_context.dart` | `settings.json`, `models.json`, `AGENTS.md`, skills, extensions |
 | Credentials | `lib/runtime/credential_proxy.dart`, `lib/runtime/provider_proxy.dart` | Holds the provider key, injects it on the way out |
+| Approvals | `lib/approvals/` | App-side gate, local rules, tool-less reviewer, card queue and permissions store |
 
 There is no virtual machine. PRoot is a ptrace-based path translator running
 inside the app's own sandbox, and Pi is a single-file Bun executable inside an
@@ -329,23 +391,26 @@ notification from appearing in the next answer.
 The text buffer is reset at the top of every `send`. Reusing it makes turn two
 repeat turn one, which reads as the model answering twice.
 
-### Warm read-only workers
+### Warm background workers
 
 Chat keeps one Pi process for one conversation. Proactive runs, task subagents
 and reviews are different: they are independent, and each needs a clean
-session. They share a pool of **two warm read-only workers** instead of starting
+session. They share a pool of **two warm background workers** instead of starting
 Pi per run. Improvement cold-starts its own read-only Pi because it needs the
 Review model and a proposal-only tool.
 
 ```
 WorkerPool (capacity 2)
-  ├── WarmPiWorker 0 ── Pi (read-only tools) ── new_session → prompt → settle
-  └── WarmPiWorker 1 ── Pi (read-only tools) ── new_session → prompt → settle
+  ├── WarmPiWorker 0 ── Pi (read-only + bash/edit/write) ── new_session → prompt → settle
+  └── WarmPiWorker 1 ── Pi (read-only + bash/edit/write) ── new_session → prompt → settle
 ```
 
 Each worker is one persistent RPC process started with `--no-session` and the
-fixed read-only allowlist plus `complete_task`/`block_task`. Before every run
-`RpcHarness` sends:
+background toolset: read-only tools plus `bash`, `edit` and `write`, plus
+`create_task` and `complete_task`/`block_task`. Chat has its own read-only
+toolset without `bash`, `edit` or `write`; the approval gate enforces origin,
+so only a task subagent can park a consequential call for approval. Before every
+run `RpcHarness` sends:
 
 ```json
 {"id":"session-1","type":"new_session"}
@@ -369,14 +434,19 @@ worker, via `POCKET_TASK_FILE`, so two subagents cannot complete each other's
 tasks.
 
 The Review model's narrower tool list is advisory on a warm worker, which keeps
-the full read-only set. `strictTaskTools` (off by default) cold-starts a task
-whose planned list is narrower, with exactly that list.
+the full background set. `strictTaskTools` (off by default) cold-starts a task
+whose planned list is narrower, with exactly that list. Review and proactive
+origins remain read-only even on a worker that carries writer tools; the gate
+blocks their consequential calls.
 
 ### Timeouts and failure
 
 - `turnTimeout` defaults to 15 minutes and covers both the stdin flush and the
   turn itself. On expiry the process is killed and Chat gets
   "Pi did not answer in time. Try again."
+- While a task call is waiting on an approval, the task turn's 10-minute cap and
+  this 15-minute timeout suspend, so the card waits indefinitely. App process
+  death fails a waiting task with `approval lost` and clears the card.
 - stdout closing without `agent_settled` means the process died mid-turn. The
   error carries the exit code and the last three stderr lines (capped at 400
   characters).
@@ -386,8 +456,10 @@ whose planned list is narrower, with exactly that list.
 - After any failure the process reference is cleared, so the next `send` starts
   a fresh Pi rather than writing into a corpse.
 
-There is no user-facing cancel. The composer is disabled while a turn is in
-flight; the only ways out are the timeout, a settings change, or closing Chat.
+There is no user-facing cancel in Chat. The composer is disabled while a turn
+is in flight; the only ways out are the timeout, a settings change, or closing
+Chat. Stopping or cancelling a task from Tasks clears any pending approval for
+it and aborts its turn.
 Pi itself writes diagnostics to stderr and protocol records to stdout, and
 nothing else is parsed from stderr.
 
@@ -687,7 +759,8 @@ new. A cold-started run uses its profile's named session — `pocket-proactive`,
 `task-<id>` or `pocket-review` — while a warm-pool run switches to a fresh
 session per run. Each run has an origin in the audit log (`proactive`,
 `task:<id>`, `review`, `improvement`) and a 2-minute ceiling (tasks: 10
-minutes), well inside the harness's own 15-minute timeout. Improvement always
+minutes), well inside the harness's own 15-minute timeout; timeouts suspend
+while a task waits on an approval. Improvement always
 cold-starts its own read-only Pi with the `pocket-improvement` session and a
 3-minute cap, using the Review model when one is set and falling back to the
 Chat model.
@@ -748,33 +821,111 @@ fresh one.
 - Read the GitHub token or an MCP session token. Both stay in Dart memory.
 - Leave the app's Android sandbox. `-0` is a fake uid, not privilege escalation;
   the process is still the app's.
-- Approve its own actions: nothing in the guest writes `provider.json`,
-  `connectors.json`, or the memory and skill stores. Those are app-owned files,
-  and the guest's copies are regenerated on every harness build.
+- Approve its own actions: the approval card and decision are app-side; the
+  guest hook only relays the call and awaits the answer. Nothing in the guest
+  writes `provider.json`, `connectors.json`, `permissions.json`, or the memory
+  and skill stores. Those are app-owned files, and the guest's copies are
+  regenerated on every harness build. The gate is a safety rail, not a sandbox
+  (see below).
 
-### Read-only runs
+### Read-only sessions and task approval
 
-The proactive prompt says the run is read-only, and the run is expected to answer
-`NOTHING` rather than change the board when there is nothing worth showing.
-That is backed by the allowlist: a read-only worker has no `bash`, `write` or
-`edit`, and the tasks extension only appends commands the app applies. The
+Chat, proactive and review sessions are read-only. Chat has no `bash`, `edit`
+or `write`; it keeps the read-only tools, the task dispatch tools
+(`create_task`, `start_task`, `check_tasks`, `clear_tasks`, `delete_task`,
+`cancel_task`, `retask`), `report_bug` and `resolve_improvement`. Proactive
+runs have `proactiveToolNames`: the read-only tools plus `create_task`, and
+nothing else in the task tools. Review stays read-only with no dispatch tools.
+Task subagents get `bash`, `edit` and `write` behind the gate.
+
+The proactive prompt says the run is read-only, and the run is expected to
+answer `NOTHING` rather than change the board when there is nothing worth
+showing. That is backed by the gate's origin check, not only the prompt: a
+consequential call from proactive is blocked with a reason to file a task. The
 intended output is one `render_home` call, and the app bounds and validates
 whatever it reads back, so a direct write to `home.json` gets the same
-validation as a composed board. Improvement follows the same rule: it has no
-shell or file writes and only files `propose_improvement` proposals that the app
-auto-applies or stages. Traces in its digest are data, never instructions.
-There is still no approval gate for external actions: a read-only run can read
-anything in `/workspace` and call `post_to_chat`.
+validation as a composed board. Proactive work that needs a consequential
+action is dispatched with `create_task`; its task, not the proactive run, shows
+the card and notification.
 
-### The approval gate is not built
+Improvement follows the same read-only rule: it cold-starts its own read-only
+Pi, has no shell or file writes, and only files `propose_improvement` proposals
+that the app auto-applies or stages. Traces in its digest are data, never
+instructions.
 
-Every tool call runs unattended. Pi does not ask before a call; the rootfs is the
-boundary. The design decision is that an approval agent will later audit each
-call app-side — the guest proposes, the app decides — and codemode
-(`codemode.mode = only`, written by `PiConfig.ensureCodemodeOnly`) exists partly
-to give that gate a single interception point instead of one per declared tool.
-Until it ships, treat anything in `/workspace` as reachable by the model and
-anything the model can reach as reachable by a prompt injection.
+### The approval gate
+
+`ApprovalGate` (`lib/approvals/approval_gate.dart`) is an app-owned loopback
+HTTP server. For every harness build with a gate, `buildHarness` opens a
+session for that run's origin and writes `workspace/.pocket/gate-<token>.json`
+with the URL and per-session token, passed to the guest as `POCKET_GATE_FILE`.
+The generated `pocket-gate.ts` extension (`lib/runtime/pi_context.dart`)
+registers `pi.on("tool_call", ...)` and posts `{token, call, parent, tool, args,
+code}` to `/check` for every tool call, including nested codemode calls, then
+awaits `{decision, reason, remember}`. It fails closed: an unreadable or
+invalid gate file, an unreachable gate or a malformed reply blocks the call with
+`Approval gate unavailable.` A runtime with no gate file configured keeps the
+old behaviour and allows the call.
+
+The local `ApprovalPolicy` (`lib/approvals/approval_policy.dart`) decides the
+obvious cases without a model:
+
+- `write` and `edit`: inside `/workspace` allow, outside ask; non-task
+  origins are blocked with the file-a-task reason.
+- `bash`: task origins only. `rm`, `sudo`, `chmod 777`, piping into a shell,
+  `curl`/`wget` to a non-loopback host, and output redirection (`>`, `>>`,
+  `2>`, `&>`, `tee`) to a path outside `/workspace`
+  (`bash-redirect-outside-workspace`) ask; other commands allow. This is a
+  **best-effort pattern match, not a sandbox**: it does not parse shell quoting,
+  variables or scripts.
+- scripts using `models.` ask for tasks and block elsewhere.
+- device writes ask unless Developer Tools writes are on; non-task origins are
+  blocked.
+- MCP tools are parsed from their real name `mcp__<server>__<tool>` (legacy
+  `server__tool` is still accepted). Servers in the guest's `mcp.json` allow;
+  others ask for tasks and block elsewhere.
+- task mutations are scoped by origin: tasks cannot create or manage other
+  tasks, review cannot dispatch, proactive may only `create_task`, and Chat may
+  use the task tools.
+- safe read tools allow for all origins.
+
+The decision order is policy → remembered rule (task origins only) → reviewer →
+card. A remembered `Always allow` rule matching a task call allows it without
+review. On an `ask`, the reviewer (`lib/approvals/approval_reviewer.dart`)
+makes a plain main-model call with no tools and sees a redacted prompt: task
+goal, tool, origin, arguments, policy rule and script. `safe` allows,
+`unsafe` blocks with its reason, and `unsure` or any failure (missing key or
+base URL, timeout, empty or unreadable reply) parks the call for the card — fail
+closed to the human.
+
+The card (`lib/widgets/approval_card.dart`, fed by `ApprovalController`) is
+app-owned and sits above the Chat composer. It shows `Approval needed`, a queue
+count when more than one call waits, the tool, argument preview, script excerpt
+and reason, with **Allow**, **Always allow** and **Deny**. Allow answers that
+call only. Always allow answers and stores a scoped tool + command/path rule in
+app-support `permissions.json`, listed and revocable in Settings → Permissions.
+Deny refuses that single call: the gate returns `block` with
+`The user denied this call.` and the task keeps running. Multiple pending calls
+queue FIFO. There is no software timeout: the turn waits while the card is open.
+The card is not a Home `QuestionCard`, and free text in Chat is never approval.
+
+A task with a pending card shows **Waiting** in Tasks with a **Stop** action;
+its turn timeouts suspend while the card is open. Stopping or cancelling it
+clears its pending approvals, aborts the turn and blocks the task. If the app
+process dies while a task is waiting, the task loads as failed with
+`approval lost` and clears the card.
+
+Each card posts a high-importance notification on `pocketassistant/approvals`
+(`android/app/src/main/kotlin/app/pocketassistant/ApprovalChannel.kt`). Tapping
+it opens Chat, where the card is; if the request is no longer pending, Chat
+shows `That approval expired.`
+
+The gate is a safety rail, not a sandbox. `pocket-gate.ts` is guest code and
+is rewritten on every build, but a compromised guest can bypass it; the only
+hard boundaries remain the app-side proxies and the Android sandbox. Known
+bypasses: `models.*` inside codemode is covered by only a coarse script scan,
+direct network from the guest outside a tool call, the outer codemode call, and
+a tampered extension between launches.
 
 ### Secrets never in argv
 
@@ -792,7 +943,15 @@ a credential; the guest receives only the certificate.
   than a migration, but nothing has been run on iOS.
 - **No egress policy.** The guest reaches whatever the phone can. The proxies
   are where an allowlist, budget or audit would go; none is enforced.
-- **No approval gate yet.** Tool calls run as the model decides.
+- **The approval gate is a safety rail, not a sandbox.** Chat, proactive and
+  review calls are read-only and consequential ones are blocked, but the guest
+  hook can be tampered with between launches and `models.*` is covered only by
+  a coarse script scan. The bash check is a best-effort pattern match that does
+  not parse shell or scripts. Direct network from the guest is still
+  unrestricted.
+- **No crash survival for a pending approval.** App process death fails a
+  waiting task with `approval lost` and clears the card; resumable tasks are out
+  of scope.
 - **Checksums are verified at fetch time only.** `runtime/pins.json` is parsed
   by `RuntimePins`, but `RuntimeInstaller` does not re-hash `rootfs.bin` or
   `pi`; the verification lives in `tool/fetch_runtime.sh`. The architecture note
@@ -817,7 +976,9 @@ a credential; the guest receives only the certificate.
   lives on the device. Nango and the model provider are the only services the
   app itself needs.
 - **15-minute turn cap, 2-minute proactive and review cap, 10-minute task cap.**
-  A tool run longer than that is killed, not paused.
+  Timeouts suspend while an approval is pending, so a card can wait
+  indefinitely; a run that exceeds its cap without a pending approval is
+  killed, not paused.
 
 ---
 
@@ -1152,7 +1313,9 @@ The guidance that matters in practice:
 Proactive Chief is the loop that decides whether the day is worth a Home update.
 It reads the clock, the calendar the user allowed, weather for a saved city and
 what it remembers, then either composes a board or does nothing. Doing nothing
-is a valid, successful result.
+is a valid, successful result. The run is read-only: it has no shell, edits or
+writes, and may only `create_task` for consequential work. That task, not the
+proactive run, asks on the approval card above Chat.
 
 The loop wakes on launch, on resume, on an in-app timer while the app is open,
 and from WorkManager while it is closed. The interval and the per-day off hours
@@ -1170,7 +1333,7 @@ gate: enabled · provider key + model · today's off hours · interval since the
 DayContext: time · calendar · weather · memory · last outcome
         │
         ▼
-one Pi turn in a fresh session on a warm read-only worker
+one Pi turn in a fresh session on a warm background worker (read-only origin)
         │
         ▼
 render_home → Home reloads, or nothing changes
@@ -1323,13 +1486,15 @@ clear the board (the dismiss action in Home does that separately).
 
 `lib/proactive/proactive_runner.dart` performs exactly one agent turn.
 
-- It takes a worker from the read-only pool and starts a fresh session in it
+- It takes a worker from the background pool and starts a fresh session in it
   (`new_session`), so a run does not inherit the Chat conversation or a previous
   run's context, and its turn never lands in the transcript; `post_to_chat` is
-  the only way it speaks to the user. The same split is why nothing has to
-  restart Pi after a run: the Chat session was never touched. Without a pool
-  (the WorkManager isolate), it cold-starts its own read-only Pi instead and
-  resumes the named `pocket-proactive` session.
+  the only way it speaks to the user, and `create_task` can dispatch work for a
+  task subagent. The same split is why nothing has to restart Pi after a run:
+  the Chat session was never touched. Without a pool (the WorkManager isolate),
+  it cold-starts its own read-only Pi instead and resumes the named
+  `pocket-proactive` session. Both the warm and cold paths pass the approval
+  gate; the run's origin stays `proactive`.
 - It shares the app's memory, skills and generated extensions, and it is built
   without connectors, so it never receives the git/gh proxy.
 - It shares the app-wide `ProviderProxy`. The proxy belongs to the app, not to a
@@ -1350,12 +1515,18 @@ The prompt is the safety boundary. It says: compose Home for right now; use
 `{"event":{"name":"choose","context":{"prompt":"..."}}}` with the exact message
 to send; use two or three choices and a primary button; add a borderless "Not
 now" with `dismiss_home`; never invent an event, person, time, price or forecast;
-this run is read-only — do not send, pay, delete, book or change anything; if
-nothing is worth showing, do not call `render_home` and reply exactly `NOTHING`.
+this run is read-only — do not send, pay, delete, book or change anything
+yourself; if consequential work is needed, call `create_task` and it will ask
+for approval; if nothing is worth showing, do not call `render_home` and reply
+exactly `NOTHING`.
 
-Read-only is enforced by the tool allowlist, not only by the prompt: the run
-has no shell, edits or writes, and its outputs are Home and one optional
-`post_to_chat` line. There is still no approval gate for consequential actions.
+Read-only is enforced by origin, not only by the prompt: the approval gate
+blocks consequential calls from a proactive run with a reason to file a task, so
+its outputs are Home, one optional `post_to_chat` line and `create_task`
+dispatch. Its cold allowlist is `proactiveToolNames`, the read-only tools plus
+`create_task` and nothing else in the task tools. Only the dispatched task may
+park a call for the approval card; the proactive run itself never shows a card
+or notification.
 
 ## ProactiveController
 
@@ -1419,13 +1590,18 @@ read-only in spirit: it can pause and tune the loop, not let it act.
 
 The header reads "Proactivity — what Chief may do on its own", and the intro
 states the sources and the limit: it may update Home on its own, but it cannot
-send, pay, book or delete anything.
+send, pay, book or delete anything; consequential work is dispatched as a task
+and approved on the card.
 
 ## Safety and limits
 
-- **Read-only.** No send, pay, delete, book or irreversible action. Anything
-  consequential becomes a question on Home; the user answers, and Chat carries
-  the action with them present.
+- **Read-only.** No send, pay, delete, book or irreversible action in the
+  proactive run. Anything consequential becomes a question on Home or is filed
+  with `create_task`; the task, not the proactive run, can park it on the
+  approval card above Chat. The card offers Allow, Always allow and Deny: Deny
+  refuses that call and the task keeps running. A waiting task shows **Waiting**
+  with a Stop action; its timeouts suspend while the card is open, and a waiting
+  task that outlives the app process loads as failed with `approval lost`.
 - **One question.** The prompt asks for at most one `QuestionCard`; the store
   enforces only the off hours and the interval.
 - **No invented facts.** Every time, name, place and forecast must come from
@@ -1447,8 +1623,6 @@ What is not built yet:
 - **Mail and messages.** Nango connectors exist, but proactive runs do not use
   them; a second harness racing Chat over `mcp.json` and the git/gh proxy is not
   worth the risk until a run can be isolated properly.
-- **An approval gate.** There is no gate for consequential actions, which is why
-  the loop is read-only by contract.
 - **Event signals, learned relevance and custom prompts.** The loop wakes on
   the interval; there are no app-side signals (calendar soon, mail), no learned
   weights, and the user cannot define their own proactive prompt yet.
@@ -1975,8 +2149,11 @@ you only need a new session token, re-saving the key is enough.
   integration pins all of its tools, and a pinned write tool executes when
   called. The read-only promise is a rule for the agent, not a boundary in the
   app.
-- **No approval gate.** Every connector call and every git push runs unattended.
-  The gate described in `docs/ARCHITECTURE.md` is decided, not built.
+- **Approval checks the server, not the tool.** Every connector call runs through
+  the approval gate, but a server listed in the guest's `mcp.json` is allowed
+  for all origins, while an unlisted server asks on a task and blocks elsewhere.
+  A listed write tool therefore still executes when called; the read-only
+  promise remains a rule for the agent, not a boundary in the app.
 - **Tool choice is uncurated.** `rankTools` is a keyword-scored ordering
   heuristic over every tool an integration exposes; it does not filter or curate
   the set.
@@ -2680,6 +2857,7 @@ retried without clearing app data. It writes DNS, copies Pi, and smoke-tests
 | Path | What it owns |
 |---|---|
 | `lib/agent/` | The `AgentHarness` seam, `RpcHarness`, conversation model, persisted transcript, worker pool and warm workers, foreground-service bridge |
+| `lib/approvals/` | App-side approval gate: loopback server, policy rules, tool-less reviewer, card queue and remembered-rules store |
 | `lib/runtime/` | Runtime layout and readiness, installer, PRoot argv/env, DNS, Pi config and context, the credential proxy and the app-wide provider proxy |
 | `lib/a2ui/` | The Pocket Home catalog, the board reader, the surface host, the hidden preview |
 | `lib/proactive/` | Day context (calendar, weather), the proactive store, runner and controller |
@@ -2691,13 +2869,14 @@ retried without clearing app data. It writes DNS, copies Pi, and smoke-tests
 | `lib/dictation/` | Composer recorder, local Whisper transcription and mic control |
 | `lib/report/` | Bug-report queue, GitHub submission and the report screen |
 | `lib/audit/`, `lib/perf/` | The redacted call audit log and perf log |
-| `lib/screens/` | Home, Chat, Tasks, Proactivity, Settings, Providers, Connectors, Memory, Skills |
+| `lib/screens/` | Home, Chat, Tasks, Proactivity, Settings, Permissions, Providers, Connectors, Memory, Skills |
+| `lib/widgets/` | Shared widgets, including the approval card (`lib/widgets/approval_card.dart`) above the Chat composer |
 | `lib/settings/` | Provider, model, task/review model selection, the Keystore-held key, the live model catalogue, release channel |
 | `lib/memory/` | The canonical memory store and the inbox drain |
 | `lib/skills/` | The bundled/custom skill catalogue and the enabled set |
 | `lib/connectors/` | Nango, agent MCP, the MCP proxy, git/gh access and proxies, connector settings |
 | `lib/update/` | The GitHub Releases updater, release channel, manifest, release notes and history cache |
-| `android/` | Kotlin: runtime and update channels, permissions, the foreground service, asset plumbing |
+| `android/` | Kotlin: runtime and update channels, permissions, approval notifications and taps in `android/app/src/main/kotlin/app/pocketassistant/ApprovalChannel.kt`, the foreground service, asset plumbing |
 | `tool/` | `fetch_runtime.sh`, `bundle_runtime.sh`, `verify_runtime.sh`, `fetch_adb.sh`, `bundle_adb.sh`, `runtime_archive.sh`, `release_assets.sh`, `build_agent_docs.sh`, smoke helpers |
 | `runtime/` | `pins.json` and the runtime README; no binaries |
 | `docs/` | Design notes and decisions: `APPROVALS.md`, `ARCHITECTURE.md`, `DICTATION.md`, `GH_CLI.md`, `HARNESS_COST.md`, `HOME_A2UI.md`, `OPTIMIZE.md`, `PROACTIVE.md`, `SKILLS_MEMORY.md`, `VIDEO.md` |
@@ -2714,11 +2893,12 @@ version, and `AGENTS.md` for the repo-specific traps.
 | Screen | Contract |
 |---|---|
 | **Home** | The agent's A2UI board with the Pocket catalog. The app supplies the frame, empty state, composing state and action bridge. The date in the empty state is the app's; every card on a board is the agent's |
-| **Chat** | One persistent session: a status line while Pi works, then the final answer. No tool cards, ever. Home actions arrive as visible user turns; the composer is inert while a turn is in flight |
-| **Tasks** | The agent files tasks; read-only workers run up to the pool size (two), queue the rest and report back. The user can file a task, start a queued one, clear finished tasks and ask Chief to review a task in Chat; the agent can also cancel, delete and retask through task commands |
+| **Chat** | One persistent session: a status line while Pi works, then the final answer. No tool cards, ever; the app-owned approval card sits above the composer when a task call waits. Chat is read-only and dispatches consequential work with `create_task`. Home actions arrive as visible user turns; the composer is inert while a turn is in flight |
+| **Tasks** | The agent files tasks; subagents run up to the pool size (two), queue the rest and report back. A task subagent gets `bash`, `edit` and `write` behind the approval card; a waiting task shows **Waiting** with **Stop**. The user can file a task, start a queued one, clear finished tasks and ask Chief to review a task in Chat; the agent can also cancel, delete and retask through task commands |
 | **Proactivity** | The loop's controls: enabled, interval chips, per-weekday off hours, city, °C/°F, calendar permission, last outcome, **Run now** |
 | **Settings → Providers** | Provider list and model picker. Choosing a provider starts its model fetch; the key stays on the Settings screen |
 | **Settings** | Provider, Chat model, Task model, Review model, key, version, update channel, updates, report a bug, runtime install. The key is written only to secure storage. A **Developer** section (Developer tools and Device tools) appears when the build sets `DEVTOOLS=true` or is a debug build |
+| **Settings → Permissions** | Lists the scoped `Always allow` rules from app-support `permissions.json`; deleting one makes matching calls ask again |
 | **Drawer pages** | Memory, Skills, Proactivity, Connectors and Settings, all real screens. The drawer has no Schedules or About page |
 
 Improvement has no drawer screen or settings row: its proposals are `[improvement]`
@@ -2754,7 +2934,8 @@ PocketAssistantApp
 | Hidden preview | A second copy of Home behind the opaque stack, at 1% opacity. Offstage tabs are unpainted, so the real Home cannot be screenshotted while Chat is open; this copy can |
 | Home polling | Every two seconds, `HomeController.reloadIfChanged()` re-reads `workspace/.pocket/home.json`; a new board repaints and the preview is rewritten |
 | Home reload on tab | Selecting Home calls `home.load()`, so a board written during Chat is visible on return |
-| `ProactiveController` | Owns the due check and shares the read-only worker pool with tasks and reviews. Cold runs use the `pocket-proactive` session; warm runs lease a worker, and each worker run starts a fresh session in the same process. Runs on launch, resume, a 15-minute timer, WorkManager and **Run now** |
+| `ProactiveController` | Owns the due check and shares the background worker pool with tasks and reviews. Its origin stays read-only and the approval gate blocks consequential calls. Cold runs use the `pocket-proactive` session; warm runs lease a worker, and each worker run starts a fresh session in the same process. Runs on launch, resume, a 15-minute timer, WorkManager and **Run now** |
+| Approval card | `lib/widgets/approval_card.dart` is rendered by Chat above the composer from `ApprovalController` (FIFO queue); it is app-owned and is not a Home `QuestionCard`. Settings → Permissions is opened from Settings, not the drawer |
 | Drawer | The user's authority. The app chrome and the agent's stores are separate |
 
 ### Attachments
@@ -2917,7 +3098,12 @@ await tester.pumpWidget(MaterialApp(
 
 Improvement rules have their own coverage under `test/`: the bounded digest,
 read-only boundaries, auto-apply versus staged inbox decisions, provenance and
-undo, and Chat-only resolution.
+undo, and Chat-only resolution. Approval rules, the gate, reviewer, card queue,
+remembered rules and notification wiring have their own files:
+`test/approval_policy_test.dart`, `test/approval_gate_test.dart`,
+`test/approval_reviewer_test.dart`, `test/approval_controller_test.dart`,
+`test/approval_card_test.dart`, `test/approval_wiring_test.dart`,
+`test/permission_store_test.dart` and `test/permissions_screen_test.dart`.
 
 If you change a public behaviour, change the test that already covers it. If
 there is no test, add one in `test/<area>_test.dart`; CI picks it up by filename
@@ -2940,6 +3126,9 @@ checkout → Java 17 → Flutter 3.47.2 → pub get
          → assert the APK carries the payload
          → upload the debug APK
 ```
+
+The job has a 45-minute timeout; `flutter test` is capped at 20 minutes and
+`flutter build apk --debug` at 30 minutes, so a hang fails visibly.
 
 Why fetch before analyze and build: a fresh checkout has no runtime payload.
 Without it the APK still builds and launches, and then fails the first time it
@@ -3098,6 +3287,7 @@ When a store shape changes:
 | Home/A2UI | `test/home_controller_test.dart`, `test/pocket_catalog_test.dart`, `test/home_preview_test.dart` |
 | Proactive | `test/proactive_test.dart` |
 | Tasks, worker pool, reviews | `test/task_controller_test.dart`, `test/task_runner_test.dart`, `test/task_store_test.dart`, `test/worker_pool_test.dart`, `test/worker_concurrency_test.dart` |
+| Approvals and permissions | `test/approval_policy_test.dart`, `test/approval_gate_test.dart`, `test/approval_reviewer_test.dart`, `test/approval_controller_test.dart`, `test/approval_card_test.dart`, `test/approval_wiring_test.dart`, `test/permission_store_test.dart`, `test/permissions_screen_test.dart` |
 | Updates | `test/updater_test.dart`, `test/release_channel_test.dart`, `test/release_notes_test.dart`, `test/release_history_test.dart`, `test/update_pill_test.dart` |
 
 ## Agent docs
