@@ -3,8 +3,9 @@
 An agent that lives on your phone. Android today; the iOS project is in-tree but not
 built.
 
-**Handbook:** <https://pocket-assistant.github.io/pocket-assistant/> — architecture,
-harness, Home, proactive loop, connectors, releases, development and troubleshooting.
+**Handbook:** <https://pocket-assistant.github.io/pocket-assistant/> — overview, agent
+guide, harness/runtime/security, Home and A2UI, proactive loop, improvement, connectors,
+releases, development and troubleshooting.
 The same chapters ship in the APK and are readable by the agent through `read_docs`.
 
 Pi, the agent, runs **on the device** inside a PRoot Ubuntu rootfs, reached over Pi's
@@ -39,12 +40,14 @@ Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi �
 | `lib/agent/` | The harness seam (`AgentHarness`), the RPC client (each background run starts with `new_session`), the warm read-only Pi worker pool (`pi_worker.dart`, `worker_pool.dart`), the conversation model, persisted transcript/chat store, the background service bridge |
 | `lib/a2ui/` | The Pocket Home catalog, the Home surface host, and the board file reader |
 | `lib/proactive/` | Day context (calendar, weather), the proactive store/runner/controller |
+| `lib/improvement/` | The scheduled read-only improvement profile: digest, proposal validation, inbox/controller and store |
+| `lib/tasks/` | Task scheduler and subagent runner: store, planner, runner, review and approval wait |
 | `lib/approvals/` | Approval gate: loopback server, local policy rules, reviewer, permission store and approval queue |
 | `lib/runtime/` | PRoot runtime: layout and readiness, installer, DNS, argv/env, `ProviderProxy` and the per-request `CredentialProxy` behind it |
 | `lib/screens/` | Home, Chat, Tasks; the drawer's Memory, Skills, Proactivity, Connectors and Settings (including Permissions); Providers, connector settings and the app catalogue |
 | `lib/settings/` | Provider selection, the Keystore-held key, the live model catalogue |
 | `android/` | Kotlin: runtime channel, background service, asset plumbing |
-| `tool/` | Runtime and release scripts: fetch/bundle/verify for the runtime and the optional adb payload, `runtime_archive.sh` and its owner walk, release asset and handbook scripts |
+| `tool/` | Runtime and release scripts: fetch/bundle/verify for the runtime and the optional adb payload, `runtime_archive.sh` and its owner walk, release asset and handbook scripts, remote-adb helpers (`remote_adb_la.sh`, `phone_mcp.py`, `remote_adb_mac.md`) |
 | `runtime/` | `pins.json` — the checksums the runtime is assembled from — and `README.md` (payload map, packaging, measurements) |
 | `docs/` | Design notes: `ARCHITECTURE`, `APPROVALS`, `DICTATION`, `GH_CLI`, `HARNESS_COST`, `HOME_A2UI`, `OPTIMIZE`, `PROACTIVE`, `SKILLS_MEMORY`, `VIDEO` |
 
@@ -134,8 +137,19 @@ rather than believed:
   `mcp__github__*`, not a Nango tool. Measured by asking the agent what it can see,
   after connecting GitHub through the catalogue.
 
-Not yet: slice 7 gate hardening (extension pinning, rule/reviewer tuning), an
-egress policy for the guest, and iOS.
+- **The approval gate, Deny card and permissions.** Chat is read-only; task
+  subagents park consequential calls on an app-owned card (Allow, Always allow with
+  scoped rules revocable in Settings → Permissions, Deny). The gate paths are covered
+  by unit and widget tests but have not run on the S26 yet; see `docs/APPROVALS.md`.
+- **The improvement profile.** The scheduled, read-only `pocket-improvement` observer
+  proposes memory and skill changes through an inbox: low-risk memory additions and
+  updates auto-apply with provenance and undo, while removals and skill changes wait
+  for Chat-only approval.
+
+Not yet: device verification of the approval gate paths (PRoot hook, notification
+tap, card/waiting UI, Permissions, reviewer latency), the connector-write exception
+to Chat read-only, slice 7 gate hardening (extension pinning, rule/reviewer tuning),
+an egress policy for the guest, and iOS.
 
 ## License
 

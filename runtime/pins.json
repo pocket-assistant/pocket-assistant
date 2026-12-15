@@ -1,5 +1,5 @@
 {
-  "_comment": "Pinned third-party artefacts for the on-device runtime. Checksums are verified at fetch time and again at install time; a version bump means editing this file, deliberately.",
+  "_comment": "Pinned third-party artefacts for the on-device runtime. Checksums are verified at fetch time only (not re-checked at install); a version bump means editing this file, deliberately.",
   "pi": {
     "version": "1.8.0",
     "url": "https://github.com/earendil-works/pi/releases/download/v1.8.0/pi-linux-arm64.tar.gz",

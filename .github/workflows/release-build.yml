@@ -16,7 +16,7 @@ on:
         description: Release tag, for example v0.11.2
         required: true
       code:
-        description: Version code override (empty uses YYMMDD*1000)
+        description: Version code override (empty uses unix_seconds - 1500000000)
         required: false
 
 permissions:

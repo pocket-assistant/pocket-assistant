@@ -344,7 +344,7 @@ export default function (pi: ExtensionAPI) {
     name: "read_docs",
     label: "Read docs",
     description:
-      "Read the Pocket Assistant handbook: harness, runtime, Home, proactive, connectors, releases, development, troubleshooting. Omit topic for the section list; use 'all' for the whole book.",
+      "Read the Pocket Assistant handbook: overview, agent guide, harness/runtime/security, Home and A2UI, proactive, improvement, connectors/MCP, releases, development, troubleshooting. Omit topic for the section list; use 'all' for the whole book.",
     promptGuidelines: [
       "Use read_docs when you need to understand your environment, a tool, or where a file lives.",
       "Prefer the section list first, then read only the topic you need."
