@@ -38,10 +38,16 @@ void main() {
     expect(agents.readAsStringSync(), contains('resolve_improvement'));
     expect(
       agents.readAsStringSync(),
-      contains('Chat, proactive and review runs are read-only'),
+      contains('Chat, proactive, review and improvement runs are read-only'),
     );
     expect(agents.readAsStringSync(), contains('create_task'));
     expect(agents.readAsStringSync(), contains('approval gate'));
+    expect(agents.readAsStringSync(), contains('improvement traces'));
+    expect(agents.readAsStringSync(), contains('safety rail, not a sandbox'));
+    expect(
+      agents.readAsStringSync(),
+      contains('never edits code, system prompts, or system or bundled'),
+    );
 
     final skillsDir = Directory('${data.path}/rootfs/root/.pi/agent/skills/pocket');
     expect(File('${skillsDir.path}/morning-brief/SKILL.md').existsSync(), isTrue);

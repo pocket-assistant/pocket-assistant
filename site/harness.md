@@ -575,7 +575,7 @@ fresh one.
 
 ### Read-only sessions and task approval
 
-Chat, proactive and review sessions are read-only. Chat has no `bash`, `edit`
+Chat, proactive, review and improvement sessions are read-only. Chat has no `bash`, `edit`
 or `write`; it keeps the read-only tools, the task dispatch tools
 (`create_task`, `start_task`, `check_tasks`, `clear_tasks`, `delete_task`,
 `cancel_task`, `retask`), `report_bug` and `resolve_improvement`. Proactive
