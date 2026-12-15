@@ -31,11 +31,12 @@
   rules conservative and explicit; the reviewer must not be what catches obvious
   cases.
 - The reviewer is a plain app-side main-model provider call with no tools, given
-  the script, call, task goal, triggering user text (redacted) and rule.
+  the script, call, task goal (passed as both `taskGoal` and `userText`), and
+  rule in a redacted prompt.
   `safe` auto-allows the ask-level call, `unsafe` blocks with a reason, and
   `unsure` or any failure falls through to the human card — fail closed to the
   human, never fail open.
-  Cache verdicts per task and script hash.
+  Cache verdicts by origin plus canonical tool, args and code JSON.
 - `ApprovalController` is app-owned: FIFO queue, the card above the Chat
   composer (`Allow`, scoped `Always allow` and `Deny`), and the high-importance
   notification (`pocketassistant/approvals`, `EXTRA_APPROVAL` opens Chat).
