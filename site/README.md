@@ -35,9 +35,10 @@ Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi �
   decides whether anything is worth showing, and updates Home. It is read-only
   and may only file tasks with `create_task`.
 - **Improvement** watches a bounded digest of recent Chat, tasks, memories and
-  custom skills on idle schedules, proposes memory or skill changes, auto-applies
-  low-risk memory additions and updates, and stages removals and skill changes for
-  approval in Chat.
+  custom skills on a 24-hour idle schedule and after Chat turns whose digest
+  signals a memory request or correction (it keeps the newest 50 proposals),
+  proposes memory or skill changes, auto-applies low-risk memory additions and
+  updates, and stages removals and skill changes for approval in Chat.
 - **Developer Tools** add a device bridge over the pocketd API: adb, shell
   queries, screenshots and perfetto traces, off until enabled in Settings.
 - **Memory and Skills** are app-owned stores; the guest receives generated
@@ -63,8 +64,10 @@ Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi �
 
 ## Status
 
-Open beta. Android 17 (API 37), arm64 only. Chat, proactive and review are
-read-only; task subagents can run `bash`, `edit` and `write` behind the
-app-side approval gate (reviewer, card above Chat, remembered rules revocable in
-Settings → Permissions). Improvement changes stage for approval in Chat. The
-runtime is a downloaded, checksum-pinned payload; it is not committed.
+Open beta. Android 17 (API 37), arm64 only. Chat, proactive, review and
+improvement are read-only; task subagents can run `bash`, `edit` and `write`
+behind the app-side approval gate (reviewer, card above Chat, remembered rules
+revocable in Settings → Permissions). Improvement auto-applies low-risk memory
+additions and updates and stages memory removals and skill changes for approval
+in Chat. The runtime is a downloaded, checksum-pinned payload; it is not
+committed.

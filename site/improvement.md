@@ -1,14 +1,14 @@
 # Improvement
 
 Improvement is the fifth agent profile beside Chat, Proactive, Review and Task.
-It is a scheduled, read-only observer that looks for durable ways to make Chief
-better and proposes them as memory or skill changes instead of editing anything
-itself.
+It is a scheduled and post-turn, read-only observer that looks for durable ways
+to make Chief better and proposes them as memory or skill changes instead of
+editing anything itself.
 
 ## The loop
 
 ```
-idle WorkManager run
+24 h schedule or post-Chat signal
         │
         ▼
 profile: pocket-improvement · Review model, falling back to Chat
@@ -20,7 +20,7 @@ bounded digest: recent Chat · tasks · memories · custom skills
 one read-only turn → propose_improvement → improvement inbox
         │
         ├── low-risk memory addition or update → applied automatically
-        │                                          with provenance and undo
+        │                                          with undo (adds get improvement provenance)
         ├── memory removal                     → staged for approval
         └── any skill change                   → staged for approval
 ```
@@ -44,7 +44,7 @@ only through Chat handoffs and its effects on memory and skills.
 
 | Proposal | What happens |
 |---|---|
-| Low-risk memory addition or update | Applied to memory automatically. The entry keeps provenance and can be undone. |
+| Low-risk memory addition or update | Applied to memory automatically and can be undone. An addition is stamped with `improvement` provenance; an update keeps the entry's original source. |
 | Memory removal | Held in the inbox until the user approves it. |
 | Any change to an agent-created skill | Held in the inbox until the user approves it. |
 
@@ -59,12 +59,20 @@ with the proposal's id. Approval, rejection and undo happen only in Chat: the
 for that id, and the app applies it. Other screens cannot approve or undo
 proposals.
 
-## Scheduled idle runs
+## Scheduled and post-turn runs
 
 Improvement wakes through WorkManager every 24 hours, constrained to charging,
 battery not low and a connected network. WorkManager may delay the wake. Each
 run cold-starts its own read-only Pi; a busy or unavailable device simply runs
 later.
+
+The 24-hour interval gates only the scheduled trigger. After each Chat turn the
+app also runs Improvement when the bounded digest — the last 12 messages,
+excluding Improvement notices — contains `remember`, `forget`, `actually`,
+`correction` or `wrong`. The chat trigger is not rate-limited by the
+24-hour interval.
+
+The store keeps the newest 50 proposals; older ones are trimmed.
 
 ## Safety boundaries
 
@@ -77,6 +85,7 @@ later.
 - **Read-only turn.** The run has no shell, edit or write tools; its only output
   is a `propose_improvement` proposal in the inbox.
 - **The app applies changes.** Low-risk memory additions and updates auto-apply
-  with improvement provenance and undo; memory removals and all skill changes
-  wait for approval in Chat. When memory is off, no memories enter the prompt
-  and memory proposals are rejected.
+  with undo; additions are stamped with `improvement` provenance and updates
+  keep the entry's original source. Memory removals and all skill changes wait
+  for approval in Chat. When memory is off, no memories enter the prompt and
+  memory proposals are rejected.

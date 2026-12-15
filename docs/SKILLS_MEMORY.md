@@ -3,10 +3,11 @@
 > Status: built; the original v1 shipped in 0.5.0. The add/edit memory sheet,
 > custom skill editor and Browse screen use the existing sheet/list patterns.
 > The bundled
-> catalogue is twelve skills, four of them system (always on, locked):
-> morning-brief, home-layout, home-design, home-question, harness-guide,
-> flight-finder, code-review, expense-report, meeting-prep, inbox-triage,
-> research-brief, weekly-review. The "40+" copy is not used.
+> catalogue is twelve skills: four system skills (always on, locked) —
+> home-layout, home-design, home-question, harness-guide — and eight bundled
+> skills — morning-brief, flight-finder, code-review, expense-report,
+> meeting-prep, inbox-triage, research-brief, weekly-review. The "40+" copy is
+> not used.
 
 Source of truth for the screens: Figma `gwIcJDLk8EckJ6mUgfL8dt`, page “Screens”,
 frames `44:2 Memory` and `44:72 Skills`. Both are 384×832 and use the existing
@@ -71,14 +72,15 @@ Two app-owned stores, one generated guest context, one tiny Pi extension.
 ```
 app support dir                         guest (rootfs, rewritten at launch)
   memory.json   ── render ────────────►  /root/.pi/agent/AGENTS.md
-  skills.json   ── copy enabled ──────►  /root/.pi/agent/skills/<name>/SKILL.md
+  skills.json   ── copy enabled ──────►  /root/.pi/agent/skills/pocket/<name>/SKILL.md
   memory inbox  ◄── append ────────────  /root/.pi/agent/extensions/pocket-memory.ts
 ```
 
 - `MemoryStore` (ChangeNotifier) owns the canonical entries. Fields:
   `id`, `text`, `kind` (`about` | `project`, exposed as `category` by the
-  extension tool), `source` (`chat` | `settings` | `tasks`), `createdAt`,
-  `updatedAt`, and `rememberAcrossChats` for the global toggle. Atomic JSON
+  extension tool), `source` (`chat` | `settings` | `tasks` | `improvement`),
+  `createdAt`, `updatedAt`, and `rememberAcrossChats` for the global toggle.
+  Atomic JSON
   writes, corrupt file loads empty, same style as `ChatStore`.
 - `SkillStore` owns the catalogue, the enabled set, and custom skills. A bundled
   skill is metadata + a `SKILL.md` body; a custom skill is the same shape the user
@@ -89,7 +91,7 @@ app support dir                         guest (rootfs, rewritten at launch)
     across chats” is on it also appends the “What you remember” section and the
     instruction to call the memory tool when the user states a durable fact;
     when off it writes the rules only.
-  - `skills/<name>/SKILL.md` for enabled skills plus the system skills. Clear
+  - `skills/pocket/<name>/SKILL.md` for enabled skills plus the system skills. Clear
     the app's generated skills directory first so a disabled or deleted skill
     cannot linger.
   - The memory extension (`remember` and `recall`), only when memory is on.
@@ -209,9 +211,12 @@ Settings and Connectors.
    open.
 4. Memory stays plaintext in app support. Whether it needs Keystore/file
    encryption is still open.
-5. The agent can add and recall memories but not delete or update them; the user
-   edits and deletes in the UI. Whether the agent should get delete/update
-   remains open.
+5. The agent can add and recall memories but has no direct delete or update
+   tool; the user edits and deletes in the UI. Improvement proposals can
+   auto-apply memory updates and stage memory removals and custom-skill changes
+   for Chat approval via `resolve_improvement`; system and bundled skills are
+   never editable. Whether the agent itself should get delete/update remains
+   open.
 6. Injected memory is capped at 80 entries / 4000 characters
    (`MemoryStore`). A cap on the number of enabled skills in the prompt is not
    built.
