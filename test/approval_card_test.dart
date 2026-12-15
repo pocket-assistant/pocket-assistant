@@ -72,7 +72,7 @@ void main() {
     expect(find.text('Writes outside workspace'), findsOneWidget);
     expect(find.byKey(const Key('approval-allow')), findsOneWidget);
     expect(find.byKey(const Key('approval-always')), findsOneWidget);
-    expect(find.textContaining('Deny'), findsNothing);
+    expect(find.byKey(const Key('approval-deny')), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('approval-allow')));
     await tester.pump();
@@ -89,6 +89,95 @@ void main() {
     expect(rules.rules, hasLength(1));
     expect(rules.rules.single.tool, 'bash');
     expect(rules.rules.single.scope, 'command:rm -rf build');
+  });
+
+  testWidgets('shows Deny, Allow and Always allow, and Deny resolves deny', (
+    tester,
+  ) async {
+    final resolved = <String>[];
+    final controller = ApprovalController(
+      rules: rules,
+      onResolved: resolved.add,
+    );
+    addTearDown(controller.dispose);
+    final future = controller.ask(
+      ApprovalRequest(
+        id: 'a-deny',
+        origin: 'task:t-1',
+        tool: 'bash',
+        argsPreview: 'rm -rf build',
+        reason: 'Deletes build output',
+      ),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(),
+        home: Scaffold(body: ApprovalCard(controller: controller)),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byKey(const Key('approval-deny')), findsOneWidget);
+    expect(find.text('Deny'), findsOneWidget);
+    expect(find.byKey(const Key('approval-allow')), findsOneWidget);
+    expect(find.text('Allow'), findsOneWidget);
+    expect(find.byKey(const Key('approval-always')), findsOneWidget);
+    expect(find.text('Always allow'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('approval-deny')));
+    await tester.pump();
+    expect(await future, ApprovalDecision.deny);
+    expect(resolved, ['a-deny']);
+    expect(find.byKey(const Key('approval-card')), findsNothing);
+  });
+
+  testWidgets('denying one of two queued requests shows the next', (
+    tester,
+  ) async {
+    final resolved = <String>[];
+    final controller = ApprovalController(
+      rules: rules,
+      onResolved: resolved.add,
+    );
+    addTearDown(controller.dispose);
+    final first = controller.ask(
+      ApprovalRequest(
+        id: 'a-1',
+        origin: 'task:t-1',
+        tool: 'write',
+        argsPreview: '{"path":"/workspace/a.txt"}',
+      ),
+    );
+    final second = controller.ask(
+      ApprovalRequest(
+        id: 'a-2',
+        origin: 'task:t-1',
+        tool: 'bash',
+        argsPreview: 'rm -rf build',
+      ),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(),
+        home: Scaffold(body: ApprovalCard(controller: controller)),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('1 of 2 waiting'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('approval-deny')));
+    await tester.pump();
+    expect(await first, ApprovalDecision.deny);
+    expect(resolved, ['a-1']);
+    expect(find.byKey(const Key('approval-card')), findsOneWidget);
+    expect(find.text('bash'), findsOneWidget);
+    expect(find.text('rm -rf build'), findsOneWidget);
+    expect(find.text('1 of 2 waiting'), findsNothing);
+
+    controller.allow('a-2');
+    expect(await second, ApprovalDecision.allow);
   });
 
   testWidgets('fits a narrow width without overflowing', (tester) async {
@@ -120,6 +209,7 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.byKey(const Key('approval-card')), findsOneWidget);
+    expect(find.byKey(const Key('approval-deny')), findsOneWidget);
     expect(find.byKey(const Key('approval-allow')), findsOneWidget);
     expect(find.byKey(const Key('approval-always')), findsOneWidget);
     controller.allow('a-long');

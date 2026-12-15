@@ -124,10 +124,17 @@ class ApprovalCard extends StatelessWidget {
                   spacing: 4,
                   children: [
                     TextButton(
-                      key: const Key('approval-always'),
-                      onPressed: () => unawaited(
-                        controller.alwaysAllow(request.id),
+                      key: const Key('approval-deny'),
+                      onPressed: () => controller.cancelIds([request.id]),
+                      child: const Text(
+                        'Deny',
+                        style: TextStyle(fontSize: 12.5, color: Pd.ink),
                       ),
+                    ),
+                    TextButton(
+                      key: const Key('approval-always'),
+                      onPressed: () =>
+                          unawaited(controller.alwaysAllow(request.id)),
                       child: const Text(
                         'Always allow',
                         style: TextStyle(fontSize: 12.5, color: Pd.accentInk),
