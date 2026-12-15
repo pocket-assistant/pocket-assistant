@@ -126,9 +126,11 @@ The runtime payload uses a second pair on the release that owns it:
 
 The APK ships `runtime.json` as `assets/runtime.json`, plus the four PRoot
 jniLibs and the bundled adb client; it does not contain `assets/runtime/`.
-`tool/runtime_archive.sh` identifies the payload by the first 12 characters of
-`sha256(runtime/pins.json)`, walks published tags newest-first, and reuses an
-owner when the pins match: a stable reuses only a stable owner, and a
+`tool/runtime_archive.sh` identifies the payload by a canonical hash of the
+pinned entries in `runtime/pins.json` (a top-level `_` note key is ignored; a
+legacy whole-file sidecar still matches and is copied with `pins_canonical`
+added while its `pins` stays for installed phones), walks published tags
+newest-first, and reuses an owner when the pins match: a stable reuses only a stable owner, and a
 pre-release prefers a stable owner, then the newest pre-release owner, and only
 publishes its own tar when none exists. A published tar is never replaced; the
 sidecar's checksum would no longer match a rebuild. `runtime.json` is uploaded

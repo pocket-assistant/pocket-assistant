@@ -63,7 +63,22 @@ pass() { echo "ok: $*"; }
 
 cp "$ROOT/tool/runtime_archive.sh" "$repo/tool/"
 printf '{"pi":{"version":"1"},"rootfs":{"version":"1"}}\n' > "$repo/runtime/pins.json"
-pins="$(sha256sum "$repo/runtime/pins.json" | cut -c1-12)"
+canonical_pins() {
+  python3 - "$1" <<'PY'
+import hashlib, json, sys
+raw = open(sys.argv[1], 'rb').read()
+def strip(value):
+    if isinstance(value, dict):
+        return {k: strip(v) for k, v in value.items() if not k.startswith('_')}
+    if isinstance(value, list):
+        return [strip(v) for v in value]
+    return value
+canon = json.dumps(strip(json.loads(raw)), sort_keys=True, separators=(',', ':')).encode()
+print(hashlib.sha256(canon).hexdigest()[:12])
+PY
+}
+pins="$(canonical_pins "$repo/runtime/pins.json")"
+legacy_pins="$(sha256sum "$repo/runtime/pins.json" | cut -c1-12)"
 
 seed() {
   mkdir -p "$repo/android/app/src/main/assets/runtime"
@@ -188,5 +203,41 @@ run_tag v0.6.0-pre+1 || fail "the redirect run failed"
 asset_says "" || fail "a reuse run must not report an asset to upload"
 [ ! -e "$repo/dist/runtime-v0.6.0-pre+1.tar.gz" ] || fail "a reuse run built a tar"
 pass "a sidecar behind a release redirect is found and reused"
+
+# A sidecar from the old whole-file scheme still names the owner, and reusing
+# it keeps its "pins" (phones compare it against the installed record) while
+# adding the canonical identity for later builds.
+tag v0.7.0 2026-01-11T00:00:00
+mkdir -p "$serve/v0.7.0"
+cp "$repo/dist/runtime-v0.2.0.tar.gz" "$serve/v0.7.0/runtime-v0.7.0.tar.gz"
+printf '{"url":"%s/v0.7.0/runtime-v0.7.0.tar.gz","sha256":"%s","size":%s,"pins":"%s"}\n' \
+  "$base" "$(sha256sum "$serve/v0.7.0/runtime-v0.7.0.tar.gz" | cut -d' ' -f1)" \
+  "$(stat -c %s "$serve/v0.7.0/runtime-v0.7.0.tar.gz")" "$legacy_pins" \
+  > "$serve/v0.7.0/runtime.json"
+tag v0.8.0 2026-01-12T00:00:00
+run_tag v0.8.0 || fail "the legacy-sidecar run failed"
+[ "$(url_of)" = "$base/v0.7.0/runtime-v0.7.0.tar.gz" ] ||
+  fail "reused $(url_of) instead of the legacy owner"
+asset_says "" || fail "a legacy reuse must not publish a tar"
+grep -q "\"pins\":\"$legacy_pins\"" "$repo/dist/runtime.json" ||
+  fail "pins changed on reuse"
+grep -q "\"pins_canonical\":\"$pins\"" "$repo/dist/runtime.json" ||
+  fail "pins_canonical was not added"
+pass "a legacy whole-file pins sidecar is still reused"
+
+# Editing the pins file's note must not make the release claim a new payload.
+mkdir -p "$serve/v0.8.0"
+cp "$serve/v0.7.0/runtime-v0.7.0.tar.gz" "$serve/v0.8.0/runtime-v0.8.0.tar.gz"
+cp "$repo/dist/runtime.json" "$serve/v0.8.0/runtime.json"
+printf '{"_comment":"edited note","pi":{"version":"1"},"rootfs":{"version":"1"}}\n' \
+  > "$repo/runtime/pins.json"
+[ "$(canonical_pins "$repo/runtime/pins.json")" = "$pins" ] ||
+  fail "a comment edit changed the canonical pins"
+tag v0.9.0 2026-01-13T00:00:00
+run_tag v0.9.0 || fail "the comment-edit run failed"
+[ "$(url_of)" = "$base/v0.7.0/runtime-v0.7.0.tar.gz" ] ||
+  fail "a comment edit changed the owner to $(url_of)"
+asset_says "" || fail "a comment edit published another tar"
+pass "a comment edit in pins.json does not change the payload identity"
 
 echo "all owner-walk cases passed"

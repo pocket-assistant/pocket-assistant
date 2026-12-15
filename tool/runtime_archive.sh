@@ -10,9 +10,14 @@
 # assets/runtime.json), and always deletes the bundled directory so the APK
 # build cannot pick it up.
 #
-# A payload is identified by the hash of runtime/pins.json, not by the tar's
-# sha256: gzip output is not byte-reproducible. The first release that publishes
-# a pins hash owns it, and later releases with the same pins reuse that release:
+# A payload is identified by what it pins, not by the tar's sha256 (gzip output
+# is not byte-reproducible) and not by the pins file's comments: the identity is
+# a canonical hash of runtime/pins.json with top-level "_" keys (notes) omitted,
+# so editing a comment never makes a release publish another 142 MB copy. A
+# sidecar from before this rule carries the old whole-file hash in "pins";
+# reusing it adds "pins_canonical" while keeping "pins" so phones that installed
+# that payload do not see a spurious runtime update. The first release that
+# publishes a payload owns it, and later releases with the same pins reuse it:
 #
 #   stable       reuse the newest stable owner, else publish its own copy
 #   pre-release  reuse a stable owner, else the newest pre-release owner,
@@ -40,7 +45,19 @@ asset="runtime-$RELEASE_TAG.tar.gz"
 test -f "$PAYLOAD/rootfs.bin" || { echo "no rootfs.bin in $PAYLOAD (run tool/bundle_runtime.sh first)" >&2; exit 1; }
 test -f "$PAYLOAD/pi" || { echo "no pi in $PAYLOAD" >&2; exit 1; }
 
-pins="$(sha256sum "$ROOT/runtime/pins.json" | cut -c1-12)"
+read -r pins legacy_pins < <(python3 - "$ROOT/runtime/pins.json" <<'PY'
+import hashlib, json, sys
+raw = open(sys.argv[1], 'rb').read()
+def strip(value):
+    if isinstance(value, dict):
+        return {k: strip(v) for k, v in value.items() if not k.startswith('_')}
+    if isinstance(value, list):
+        return [strip(v) for v in value]
+    return value
+canonical = json.dumps(strip(json.loads(raw)), sort_keys=True, separators=(',', ':')).encode()
+print(hashlib.sha256(canonical).hexdigest()[:12], hashlib.sha256(raw).hexdigest()[:12])
+PY
+)
 mkdir -p "$OUT"
 
 # A release's published sidecar, or empty when that release never published one.
@@ -52,15 +69,23 @@ fetch_sidecar() {
 pins_of() {
   printf '%s' "$1" | sed -n 's/.*"pins"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'
 }
+canonical_of() {
+  printf '%s' "$1" | sed -n 's/.*"pins_canonical"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'
+}
 url_of() {
   printf '%s' "$1" | sed -n 's/.*"url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'
 }
 # A sidecar is an owner only when it is this build's payload and its tar is
 # still downloadable: a deleted release or a half-finished upload is not one.
 reusable() {
-  local json="$1" url
+  local json="$1" url account
   [ -n "$json" ] || return 1
-  [ "$(pins_of "$json")" = "$pins" ] || return 1
+  account="$(canonical_of "$json")"
+  if [ -n "$account" ]; then
+    [ "$account" = "$pins" ] || return 1
+  else
+    [ "$(pins_of "$json")" = "$pins" ] || [ "$(pins_of "$json")" = "$legacy_pins" ] || return 1
+  fi
   url="$(url_of "$json")"
   [ -n "$url" ] || return 1
   curl -fsSI -L --max-time 15 -o /dev/null "$url" 2>/dev/null
@@ -102,7 +127,18 @@ fi
 runtime_asset=""
 if [ -n "$owner" ]; then
   echo "==> $owner already publishes payload $pins"
-  printf '%s\n' "$owner_json" > "$OUT/runtime.json"
+  if [ -n "$(canonical_of "$owner_json")" ]; then
+    printf '%s\n' "$owner_json" > "$OUT/runtime.json"
+  else
+    # Keep the old "pins" value: phones that installed that payload compare it
+    # with the manifest's pins and must not see a spurious runtime update.
+    python3 - "$owner_json" "$pins" > "$OUT/runtime.json" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])
+data["pins_canonical"] = sys.argv[2]
+sys.stdout.write(json.dumps(data, separators=(",", ":")) + "\n")
+PY
+  fi
   cat "$OUT/runtime.json"
 else
   echo "==> $RELEASE_TAG owns payload $pins ($asset)"

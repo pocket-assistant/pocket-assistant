@@ -46,11 +46,17 @@ bundle adb.
 `assets/runtime.json`, and deletes the bundled directory. A local build that
 still has `assets/runtime` uses it and never downloads.
 
-A payload is identified by the first 12 characters of `sha256(pins.json)`, not
-by the tar's own hash: gzip output is not byte-reproducible, so the tar changes
-on every run. The first release that ships a pins hash publishes the tar and is
-its owner; every later release with the same pins copies that release's sidecar
-into `assets/runtime.json` and uploads nothing. A stable only reuses a stable
+A payload is identified by the first 12 characters of a canonical hash of
+`runtime/pins.json` with top-level keys starting with `_` omitted: what the file
+pins, not the tar's own hash (gzip output is not byte-reproducible, so the tar
+changes on every run) and not its comments, so editing a note never publishes
+another copy. A sidecar from the old whole-file scheme still names an owner;
+copying it into `assets/runtime.json` adds `pins_canonical` while keeping the
+old `pins` value, because phones compare that value with the payload they
+installed and must not see a spurious runtime update. The first release that
+ships a payload publishes the tar and is its owner; every later release with
+the same pins copies that release's sidecar into `assets/runtime.json` and
+uploads nothing. A stable only reuses a stable
 owner; a pre-release prefers one and otherwise falls back to the newest
 pre-release that still has the payload, so a stable that owns a payload is the
 durable copy. A published tar is never replaced, and the old `runtime-<hash>`

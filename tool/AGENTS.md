@@ -12,7 +12,7 @@ Do not remove these; each one was a device failure:
 Other rules:
 
 - The runtime sidecar fetch follows redirects (`curl -fLsS`); a release asset URL that redirects is normal.
-- `runtime_archive.sh` picks the owner for a pins hash: a stable reuses the newest stable owner when the pins match and publishes its own copy only when none exists; a pre-release reuses a stable owner, else the newest pre-release owner, else publishes its own copy. A published tar is never replaced.
+- `runtime_archive.sh` picks the owner for a payload identified by a canonical hash of the pinned entries in `runtime/pins.json` (top-level `_` note keys ignored; legacy whole-file sidecars still match, and copying one adds `pins_canonical` while keeping `pins`): a stable reuses the newest stable owner when the pins match and publishes its own copy only when none exists; a pre-release reuses a stable owner, else the newest pre-release owner, else publishes its own copy. A published tar is never replaced.
 - `build_agent_docs.sh` concatenates `site/` into `assets/agent_docs.md`; run it after editing the handbook.
 - Scripts are bash with `python3`, `patchelf`, `readelf` and `dpkg-deb`/`bsdtar`. No npm, no build step.
 - CI fetches and bundles the runtime, runs analyze, the test suite and the owner-walk test (`runtime_archive_test.sh`), then builds and asserts the APK payload. Keep that order: fetch/bundle → analyze → test → owner walk → build → payload check.
