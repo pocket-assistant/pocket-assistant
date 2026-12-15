@@ -70,8 +70,10 @@ assets/runtime/pi
 ```
 
 If the APK is missing them, the bundle step did not run or ran against the wrong
-directory. A *release* APK has the four jniLibs and `assets/runtime.json` only:
-the payload is downloaded from the app release its manifest names
+directory. A *release* APK has the four jniLibs, the bundled adb client
+(`libadb.so` and its libraries) and `assets/runtime.json`, and no
+`assets/runtime/`: the payload is downloaded from the app release its manifest
+names
 (`runtime-v<tag>.tar.gz` in that release, or an older one whose pins match) on
 first install, so "not installed" there means the download or its checksum
 failed, and Settings shows which. For a local build, present but still not
@@ -469,8 +471,11 @@ pocket-assistant.apk
 
 and compares `versionCode` with the installed app. Check:
 
-- `versionCode` in `pubspec.yaml` was increased. Equal or lower means "up to
-  date" forever.
+- The release's `versionCode` is greater than the installed one. Release
+  workflows ignore the `+N` in `pubspec.yaml` and compute a clock code
+  (`unix_seconds - 1500000000`); equal or lower means "up to date" forever.
+  Bump the base version, not the `+N`, so the new tag is unique (tags are never
+  reused); a manual `code` override must also be higher.
 - The release is published and is the latest. A draft or prerelease is not
   served by `releases/latest`.
 - Both assets are attached with those exact names. A differently named APK is
@@ -624,12 +629,15 @@ All paths below are relative to the app support directory unless marked guest.
 |---|---|
 | `provider.json` | Provider id, chat model, task model, review model, release channel, base URL, cached models and fetch time. Never the key |
 | `connectors.json` | Nango base URL, install id, last four key characters, git opt-in |
+| `permissions.json` | Remembered `Always allow` rules (scoped tool and command/path); listed and revocable in Settings → Permissions |
 | `memory.json` | Canonical memory entries; the guest gets a rendered copy |
 | `skills.json` | Enabled skills and custom skill bodies |
 | `proactive.json` | `enabled`, `intervalMinutes`, `offHours`, `city`, `fahrenheit`, `lastRunAt`, `lastOutcome`, `runs`, `runsDate` (no level or seen signals) |
 | `chat.json` | The visible transcript (display only; Pi owns the model session) |
 | `changelog.json` | The last version whose release notes were shown |
 | `release-history.json` | Cached GitHub release history the agent's changelog is built from |
+| `improvement.json` | Improvement loop history: last run, outcome and bounded proposals (pending, applied, rejected, undone) |
+| `runtime-installed.json` | Manifest of the installed runtime payload (`pins`, used to tell whether a newer payload is available) |
 | `workspace/.pocket/home.json` | The A2UI board written by `render_home` |
 | `workspace/.pocket/home.png` | The latest captured Home preview |
 | `workspace/.pocket/home.png.meta.json` | That capture's request id, time, board revision and size |
@@ -640,6 +648,10 @@ All paths below are relative to the app support directory unless marked guest.
 | `workspace/.pocket/perf.jsonl` | Timings written while Developer Tools is on; rotates to `perf.1.jsonl` |
 | `workspace/.pocket/changelog.md` | Release notes the app built for `read_changelog` |
 | `workspace/.pocket/memory-inbox.jsonl` | Facts the agent asked to remember, not yet drained |
+| `workspace/.pocket/improvement-inbox.jsonl` | `propose_improvement` proposals the guest queued for the app |
+| `workspace/.pocket/improvement-commands.jsonl` | `resolve_improvement` commands the guest queued for the app to apply |
+| `workspace/.pocket/gate-<token>.json` | Per-harness-build approval gate URL and session token, passed to the guest as `POCKET_GATE_FILE`; deleted on dispose |
+| `workspace/.pocket/dictation/` | Local WAV takes the composer records for on-device Whisper transcription; deleted after transcription |
 | `workspace/.pocket/docs.md` | The bundled handbook copied from `assets/agent_docs.md` |
 | guest `~/.pi/agent/mcp.json` | The MCP servers Pi reads once per process, with loopback URLs |
 | guest `~/.pi/agent/models.json` | Provider routes, including the loopback provider URL |

@@ -155,12 +155,15 @@ Pi reads `mcp.json` once per process. Rewriting it under a running process is a
 mid-session reload and collapses the toolset, so the app writes at a turn
 boundary and restarts Pi immediately when the file changed.
 
-### Only when changed
+### Change detection: proxies restart on every sync
 
-`write()` compares the exact encoded JSON with the current file and sets
-`changed` only when they differ. An identical rewrite is skipped: Pi watches the
-file, and a pointless rewrite would reload the MCP layer. It also stops the
-previous proxies first, so every server URL in a new file is a live port.
+`write()` stops the previous proxies first, then starts a new `McpProxy` for
+every server, so each server URL is a fresh ephemeral loopback port. It compares
+the exact encoded JSON with the current file and sets `changed` only when they
+differ, but because those ports almost never repeat, the encoded JSON almost
+always differs too: an identical rewrite is effectively never skipped, and
+every sync that writes servers restarts the proxies and then restarts Pi. The
+comparison is on the raw file, not on a port-normalised copy.
 
 The file holds no credentials:
 
@@ -192,8 +195,11 @@ When a sync runs:
   true.
 - If a turn is in flight, it does not interrupt it. The `finally` block of the
   turn calls `_syncMcp()` again.
-- A turn starting with `_mcpDirty` set syncs first, so the new tools are present
-  for that turn.
+- A turn starting with `_mcpDirty` set tries to sync in `_prepareTurn`, but that
+  runs inside `Conversation.send` after the conversation is marked busy and
+  `_syncMcp()` returns while a turn is in flight. The refresh is skipped for
+  that turn; `_mcpDirty` stays set, the turn's `finally` block syncs again, and
+  the new tools appear on the next turn.
 
 There is no mid-session reload. A fresh file alone changes nothing; the process
 restart is what makes the new server visible.
@@ -447,5 +453,7 @@ you only need a new session token, re-saving the key is enough.
 - **No expiry signal in the UI.** A session that expires mid-conversation looks
   like a model that forgot its tools.
 - **Nango is a dependency.** No key or no network means no connectors; the write
-  logs and returns rather than blocking Chat, and it leaves the previous file in
-  place.
+  logs and returns rather than blocking Chat. With no key (client null) or no
+  connections/servers it deletes any previous `mcp.json` (setting `changed` when
+  it removed one); only an exception caught by the outer handler leaves the
+  previous file in place, and `write()` has already stopped its proxies by then.

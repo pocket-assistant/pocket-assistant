@@ -234,7 +234,7 @@ You should see all six entries. CI runs the same assertion; see below. A release
 APK carries the four jniLibs, the bundled adb client (`libadb.so` and its
 libraries) and `assets/runtime.json`, and no `assets/runtime/`.
 
-On device, install the payload from Settings → Runtime → **Install**. The
+On device, install the payload from Settings → About → **Runtime**. The
 installer wipes a partial rootfs before extracting, so a failed attempt can be
 retried without clearing app data. It writes DNS, copies Pi, and smoke-tests
 `pi --version` through PRoot before reporting success.
@@ -346,19 +346,21 @@ photo**, **Photo library** and **Choose file**.
   image would poison the context.
 - `ChatMessage` and `chat.json` carry the attachments; transcripts written
   before the feature still load. Images show a thumbnail, other files a name.
-- Android declares the camera intent in `<queries>`; iOS has camera and photo
-  library usage descriptions. No microphone permission is requested.
+- Android declares the camera intent in `<queries>` and requests
+  `RECORD_AUDIO` for composer dictation in Chat and Tasks: it records a local
+  WAV that whisper.cpp transcribes inside the runtime, and the audio never
+  leaves the phone. iOS has camera and photo library usage descriptions.
 
 Provider and connector processes are app-owned, not screen-owned:
 
 | Proxy | Lifetime | What the guest sees |
 |---|---|---|
-| `ProviderProxy` | One per app, shared by Chat and the proactive run | A loopback base URL; the placeholder key |
+| `ProviderProxy` | One per app, borrowed by every harness build (Chat, task workers, proactive, review, improvement) | A loopback base URL; the placeholder key |
 | `GitHubProxy` | Started and stopped with a harness that opted in | Loopback git and API hosts, a per-launch token and a certificate |
 | `McpProxy` | One per MCP server, for the life of the `AgentMcp` that wrote `mcp.json` | A loopback URL; never the Nango session token |
 
-The shell never starts a provider proxy per harness. Chat and proactive share one
-so a short-lived run cannot leave the other pointing at a dead port. That
+Every harness build borrows the one app-wide proxy instead of starting its own,
+so a short-lived run cannot leave another harness pointing at a dead port. That
 distinction is load-bearing and has its own failure in
 [Troubleshooting](troubleshooting.md#pi-process-errors-and-econnrefused).
 
@@ -698,8 +700,10 @@ site/*.md ──► GitHub Pages (Docsify)
   `https://pocket-assistant.github.io/pocket-assistant/`.
 - `.github/workflows/pages.yml` deploys `site/` to GitHub Pages on a push to
   `main` that touches `site/**`.
-- `tool/build_agent_docs.sh` concatenates `README.md` and the eight chapters
-  in a fixed order into `assets/agent_docs.md`, the agent's bundled copy.
+- `tool/build_agent_docs.sh` concatenates `README.md` and the nine chapters
+  (`agent`, `harness`, `home`, `proactive`, `improvement`, `connectors`,
+  `releases`, `development`, `troubleshooting`), in a fixed order into
+  `assets/agent_docs.md`, the agent's bundled copy.
   `buildHarness` copies it into the workspace before Pi starts, and
   `pocket-docs.ts` registers `read_docs`. `read_docs` lists `#`/`##`/`###` headings, returns one section
   by topic, or the whole book with `all`.

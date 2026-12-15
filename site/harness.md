@@ -12,8 +12,8 @@ changelog (`render_home`, `read_day`, `preview_home`, `read_docs`,
 `read_changelog`), `post_to_chat`, `report_bug`, the task tools
 (`create_task`, `start_task`, `check_tasks`, `clear_tasks`, `delete_task`,
 `cancel_task`, `retask`) and `resolve_improvement`. `remember` and `recall`
-appear when memory is on, and Developer Tools adds the device read tools and
-`perf_report`.
+appear when memory is on, and Developer Tools adds the device read tools,
+`perf_report` and `perf_deep`.
 
 Anything consequential is refused by the approval gate with a reason telling the
 model to file a task with `create_task`. Task subagents are the only origin
@@ -146,7 +146,13 @@ WorkerPool (capacity 2)
 
 Each worker is one persistent RPC process started with `--no-session` and the
 background toolset: read-only tools plus `bash`, `edit` and `write`, plus
-`create_task` and `complete_task`/`block_task`. Chat has its own read-only
+`create_task` and `complete_task`/`block_task`. When Developer Tools is on, the
+worker also carries `perf_report`, `perf_deep` and the device read tools
+(`device_info`, `device_logcat`, `device_dumpsys`, `device_screenshot`,
+`device_packages`, `device_activity`): workers are built with writes enabled, so
+warm proactive runs and reviews lease a worker that carries those device tools, and
+the approval policy allows safe device reads for every origin (device writes
+still ask on tasks and are blocked elsewhere). Chat has its own read-only
 toolset without `bash`, `edit` or `write`; the approval gate enforces origin,
 so only a task subagent can park a consequential call for approval. Before every
 run `RpcHarness` sends:
@@ -575,7 +581,10 @@ or `write`; it keeps the read-only tools, the task dispatch tools
 `cancel_task`, `retask`), `report_bug` and `resolve_improvement`. Proactive
 runs have `proactiveToolNames`: the read-only tools plus `create_task`, and
 nothing else in the task tools. Review stays read-only with no dispatch tools.
-Task subagents get `bash`, `edit` and `write` behind the gate.
+Task subagents get `bash`, `edit` and `write` behind the gate. Read-only
+covers writes and consequential actions; device read tools are safe for every
+origin, so with Developer Tools on, Chat and warm proactive/review workers can
+call them.
 
 The proactive prompt says the run is read-only, and the run is expected to
 answer `NOTHING` rather than change the board when there is nothing worth
@@ -628,10 +637,11 @@ obvious cases without a model:
   use the task tools.
 - safe read tools allow for all origins.
 
-The decision order is policy → remembered rule (task origins only) → reviewer →
-card. A remembered `Always allow` rule matching a task call allows it without
-review. On an `ask`, the reviewer (`lib/approvals/approval_reviewer.dart`)
-makes a plain main-model call with no tools and sees a redacted prompt: task
+The decision order is remembered rule (task origins only) → local policy rules
+→ reviewer → card. A remembered `Always allow` rule matching a task call
+short-circuits the local rules and allows it without review. On an `ask`, the
+reviewer (`lib/approvals/approval_reviewer.dart`) makes a plain main-model call
+with no tools and sees a redacted prompt: task
 goal, tool, origin, arguments, policy rule and script. `safe` allows,
 `unsafe` blocks with its reason, and `unsure` or any failure (missing key or
 base URL, timeout, empty or unreadable reply) parks the call for the card — fail

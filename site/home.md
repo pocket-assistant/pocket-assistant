@@ -250,9 +250,10 @@ captures the real painted surface and hands it back as an image.
   area are what the user sees, even while Chat is in front.
 - `HomePreviewSurface` is a second copy of the board, painted behind the opaque
   tab stack at 1% opacity inside an `IgnorePointer`. It listens to the
-  `HomeController` with the same width, padding and safe area. `IndexedStack`
-  keeps the real Home offstage when Chat is open, so this copy is the one with a
-  live painted layer.
+  `HomeController` with the same width, padding and safe area. `TabStack` keeps
+  the real Home offstage in a `Stack` of `Offstage`/`IgnorePointer` pages (not
+  an `IndexedStack`) when Chat is open, so this copy is the one with a live
+  painted layer.
 - Every accepted load notifies `HomeController`; the shell captures on the next
   frame. The 2-second `reloadIfChanged()` tick is what keeps that flow moving
   while the app is open with Chat in front. It uses the same 32-bit FNV-1a hash

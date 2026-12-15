@@ -64,8 +64,8 @@ Proactivity screen offers 15m, 30m, 1h, 2h and 4h. A run may start when:
   recorded run. A dismiss updates that clock, so it snoozes the loop for one
   interval.
 
-There is no daily cap: the interval is the cap. `runsToday` is recorded in the
-store, not enforced.
+There is no daily cap: the interval is the cap. The `runs` counter is recorded
+in the store, not enforced.
 
 A manual run skips the enabled, off hours and interval checks and records
 `manual`, which is also the trigger the prompt sees; it still stops at the
@@ -162,14 +162,14 @@ snapshot's `summary` is what the agent maps to a `WeatherIcon` condition
 | `fahrenheit` | the chosen unit |
 | `lastRunAt` | when the last run was recorded; also the interval clock |
 | `lastOutcome` | `updated`, `ran`, `failed` or `dismissed` |
-| `runsToday` / `runsDate` | the persisted run counter, not enforced |
+| `runs` / `runsDate` | the persisted run counter, not enforced |
 
 `canRun(now)` answers only the budget question: on, outside today's off hours,
 past the interval.
 
 `dismiss()` sets `lastRunAt` to now and the outcome to `dismissed`; it does not
 clear the board (the dismiss action in Home does that separately).
-`clearHistory()` resets `runsToday` and `runsDate` and clears `lastRunAt` and
+`clearHistory()` resets `runs` and `runsDate` and clears `lastRunAt` and
 `lastOutcome`; it does not delete Home.
 
 ## ProactiveRunner
@@ -178,10 +178,11 @@ clear the board (the dismiss action in Home does that separately).
 
 - It takes a worker from the background pool and starts a fresh session in it
   (`new_session`), so a run does not inherit the Chat conversation or a previous
-  run's context, and its turn never lands in the transcript; `post_to_chat` is
-  the only way it speaks to the user, and `create_task` can dispatch work for a
-  task subagent. The same split is why nothing has to restart Pi after a run:
-  the Chat session was never touched. Without a pool (the WorkManager isolate),
+  run's context, and its turn never lands in the transcript. Its primary output
+  is the Home board via `render_home`, with an optional one-line `post_to_chat`
+  post (the only way it writes a Chat bubble); `create_task` can dispatch work
+  for a task subagent. The same split is why nothing has to restart Pi after a
+  run: the Chat session was never touched. Without a pool (the WorkManager isolate),
   it cold-starts its own read-only Pi instead and resumes the named
   `pocket-proactive` session. Both the warm and cold paths pass the approval
   gate; the run's origin stays `proactive`.

@@ -57,9 +57,11 @@ version: 0.11.4+43
 
 `android/app/build.gradle.kts` passes `flutter.versionName` and
 `flutter.versionCode` straight through, so a plain local build uses
-`0.11.4` and `43`. Release workflows do not use the `+43`: they pass an
-explicit build name and a clock-based build number, and both release channels
-share the same rule.
+`0.11.4` and `43`. Release workflows ignore the `+43` and pass a clock-based
+build number. `pre-release.yml` also passes an explicit `--build-name`
+(`<base>-pre+<n>`); `release-build.yml` passes only `--build-number`, so the
+stable build name comes from `pubspec.yaml`. Both release channels share the
+clock `versionCode` rule.
 
 `lib/app_version.dart` holds the version the app shows and matches changelog
 notes against. Its default matches the current base version:
