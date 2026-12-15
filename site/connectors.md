@@ -434,8 +434,11 @@ you only need a new session token, re-saving the key is enough.
   integration pins all of its tools, and a pinned write tool executes when
   called. The read-only promise is a rule for the agent, not a boundary in the
   app.
-- **No approval gate.** Every connector call and every git push runs unattended.
-  The gate described in `docs/ARCHITECTURE.md` is decided, not built.
+- **Approval checks the server, not the tool.** Every connector call runs through
+  the approval gate, but a server listed in the guest's `mcp.json` is allowed
+  for all origins, while an unlisted server asks on a task and blocks elsewhere.
+  A listed write tool therefore still executes when called; the read-only
+  promise remains a rule for the agent, not a boundary in the app.
 - **Tool choice is uncurated.** `rankTools` is a keyword-scored ordering
   heuristic over every tool an integration exposes; it does not filter or curate
   the set.

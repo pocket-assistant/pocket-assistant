@@ -23,11 +23,17 @@ Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi �
   Pocket catalog, the design tokens, the screenshot preview and the action
   bridge; every card is the agent's.
 - **Chat** is one persistent session: a status line while the agent works, then
-  the final answer. Tool calls never render there.
-- **Tasks** hold work the agent files for itself: read-only workers run up to two
-  at a time, queue the rest, and report back to the list.
+  the final answer. Tool calls never render there. Chat is read-only and
+  dispatches consequential work to Tasks.
+- **Tasks** hold work the agent files for itself: workers run up to two at a
+  time, queue the rest, and report back to the list. A task subagent can use
+  `bash`, `edit` and `write` behind the approval card.
+- **Approvals** are app-side: policy rules, a tool-less reviewer, a card above
+  Chat (Allow, Always allow, Deny) and remembered rules revocable in Settings →
+  Permissions.
 - **Proactive Chief** reads the time, the device calendar, weather and memory,
-  decides whether anything is worth showing, and updates Home. It is read-only.
+  decides whether anything is worth showing, and updates Home. It is read-only
+  and may only file tasks with `create_task`.
 - **Improvement** watches a bounded digest of recent Chat, tasks, memories and
   custom skills on idle schedules, proposes memory or skill changes, auto-applies
   low-risk memory additions and updates, and stages removals and skill changes for
@@ -45,6 +51,7 @@ Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi �
 | If you want to… | Read |
 |---|---|
 | Understand the moving parts | [Harness, runtime and security](harness.md) |
+| Review the approval gate or remembered permissions | [Harness, runtime and security](harness.md) |
 | Work on Home or the A2UI catalog | [Home and A2UI](home.md) |
 | Change the proactive loop | [Proactive Chief](proactive.md) |
 | Review improvement proposals or the idle loop | [Improvement](improvement.md) |
@@ -56,7 +63,8 @@ Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi �
 
 ## Status
 
-Open beta. Android 17 (API 37), arm64 only. No approval gate yet for external
-actions: proactive runs are read-only, and anything consequential is a question
-for Chat. Improvement changes stage for approval in Chat. The runtime is a
-downloaded, checksum-pinned payload; it is not committed.
+Open beta. Android 17 (API 37), arm64 only. Chat, proactive and review are
+read-only; task subagents can run `bash`, `edit` and `write` behind the
+app-side approval gate (reviewer, card above Chat, remembered rules revocable in
+Settings → Permissions). Improvement changes stage for approval in Chat. The
+runtime is a downloaded, checksum-pinned payload; it is not committed.

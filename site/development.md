@@ -244,6 +244,7 @@ retried without clearing app data. It writes DNS, copies Pi, and smoke-tests
 | Path | What it owns |
 |---|---|
 | `lib/agent/` | The `AgentHarness` seam, `RpcHarness`, conversation model, persisted transcript, worker pool and warm workers, foreground-service bridge |
+| `lib/approvals/` | App-side approval gate: loopback server, policy rules, tool-less reviewer, card queue and remembered-rules store |
 | `lib/runtime/` | Runtime layout and readiness, installer, PRoot argv/env, DNS, Pi config and context, the credential proxy and the app-wide provider proxy |
 | `lib/a2ui/` | The Pocket Home catalog, the board reader, the surface host, the hidden preview |
 | `lib/proactive/` | Day context (calendar, weather), the proactive store, runner and controller |
@@ -255,13 +256,14 @@ retried without clearing app data. It writes DNS, copies Pi, and smoke-tests
 | `lib/dictation/` | Composer recorder, local Whisper transcription and mic control |
 | `lib/report/` | Bug-report queue, GitHub submission and the report screen |
 | `lib/audit/`, `lib/perf/` | The redacted call audit log and perf log |
-| `lib/screens/` | Home, Chat, Tasks, Proactivity, Settings, Providers, Connectors, Memory, Skills |
+| `lib/screens/` | Home, Chat, Tasks, Proactivity, Settings, Permissions, Providers, Connectors, Memory, Skills |
+| `lib/widgets/` | Shared widgets, including the approval card (`lib/widgets/approval_card.dart`) above the Chat composer |
 | `lib/settings/` | Provider, model, task/review model selection, the Keystore-held key, the live model catalogue, release channel |
 | `lib/memory/` | The canonical memory store and the inbox drain |
 | `lib/skills/` | The bundled/custom skill catalogue and the enabled set |
 | `lib/connectors/` | Nango, agent MCP, the MCP proxy, git/gh access and proxies, connector settings |
 | `lib/update/` | The GitHub Releases updater, release channel, manifest, release notes and history cache |
-| `android/` | Kotlin: runtime and update channels, permissions, the foreground service, asset plumbing |
+| `android/` | Kotlin: runtime and update channels, permissions, approval notifications and taps in `android/app/src/main/kotlin/app/pocketassistant/ApprovalChannel.kt`, the foreground service, asset plumbing |
 | `tool/` | `fetch_runtime.sh`, `bundle_runtime.sh`, `verify_runtime.sh`, `fetch_adb.sh`, `bundle_adb.sh`, `runtime_archive.sh`, `release_assets.sh`, `build_agent_docs.sh`, smoke helpers |
 | `runtime/` | `pins.json` and the runtime README; no binaries |
 | `docs/` | Design notes and decisions: `APPROVALS.md`, `ARCHITECTURE.md`, `DICTATION.md`, `GH_CLI.md`, `HARNESS_COST.md`, `HOME_A2UI.md`, `OPTIMIZE.md`, `PROACTIVE.md`, `SKILLS_MEMORY.md`, `VIDEO.md` |
@@ -278,11 +280,12 @@ version, and `AGENTS.md` for the repo-specific traps.
 | Screen | Contract |
 |---|---|
 | **Home** | The agent's A2UI board with the Pocket catalog. The app supplies the frame, empty state, composing state and action bridge. The date in the empty state is the app's; every card on a board is the agent's |
-| **Chat** | One persistent session: a status line while Pi works, then the final answer. No tool cards, ever. Home actions arrive as visible user turns; the composer is inert while a turn is in flight |
-| **Tasks** | The agent files tasks; read-only workers run up to the pool size (two), queue the rest and report back. The user can file a task, start a queued one, clear finished tasks and ask Chief to review a task in Chat; the agent can also cancel, delete and retask through task commands |
+| **Chat** | One persistent session: a status line while Pi works, then the final answer. No tool cards, ever; the app-owned approval card sits above the composer when a task call waits. Chat is read-only and dispatches consequential work with `create_task`. Home actions arrive as visible user turns; the composer is inert while a turn is in flight |
+| **Tasks** | The agent files tasks; subagents run up to the pool size (two), queue the rest and report back. A task subagent gets `bash`, `edit` and `write` behind the approval card; a waiting task shows **Waiting** with **Stop**. The user can file a task, start a queued one, clear finished tasks and ask Chief to review a task in Chat; the agent can also cancel, delete and retask through task commands |
 | **Proactivity** | The loop's controls: enabled, interval chips, per-weekday off hours, city, °C/°F, calendar permission, last outcome, **Run now** |
 | **Settings → Providers** | Provider list and model picker. Choosing a provider starts its model fetch; the key stays on the Settings screen |
 | **Settings** | Provider, Chat model, Task model, Review model, key, version, update channel, updates, report a bug, runtime install. The key is written only to secure storage. A **Developer** section (Developer tools and Device tools) appears when the build sets `DEVTOOLS=true` or is a debug build |
+| **Settings → Permissions** | Lists the scoped `Always allow` rules from app-support `permissions.json`; deleting one makes matching calls ask again |
 | **Drawer pages** | Memory, Skills, Proactivity, Connectors and Settings, all real screens. The drawer has no Schedules or About page |
 
 Improvement has no drawer screen or settings row: its proposals are `[improvement]`
@@ -318,7 +321,8 @@ PocketAssistantApp
 | Hidden preview | A second copy of Home behind the opaque stack, at 1% opacity. Offstage tabs are unpainted, so the real Home cannot be screenshotted while Chat is open; this copy can |
 | Home polling | Every two seconds, `HomeController.reloadIfChanged()` re-reads `workspace/.pocket/home.json`; a new board repaints and the preview is rewritten |
 | Home reload on tab | Selecting Home calls `home.load()`, so a board written during Chat is visible on return |
-| `ProactiveController` | Owns the due check and shares the read-only worker pool with tasks and reviews. Cold runs use the `pocket-proactive` session; warm runs lease a worker, and each worker run starts a fresh session in the same process. Runs on launch, resume, a 15-minute timer, WorkManager and **Run now** |
+| `ProactiveController` | Owns the due check and shares the background worker pool with tasks and reviews. Its origin stays read-only and the approval gate blocks consequential calls. Cold runs use the `pocket-proactive` session; warm runs lease a worker, and each worker run starts a fresh session in the same process. Runs on launch, resume, a 15-minute timer, WorkManager and **Run now** |
+| Approval card | `lib/widgets/approval_card.dart` is rendered by Chat above the composer from `ApprovalController` (FIFO queue); it is app-owned and is not a Home `QuestionCard`. Settings → Permissions is opened from Settings, not the drawer |
 | Drawer | The user's authority. The app chrome and the agent's stores are separate |
 
 ### Attachments
@@ -481,7 +485,12 @@ await tester.pumpWidget(MaterialApp(
 
 Improvement rules have their own coverage under `test/`: the bounded digest,
 read-only boundaries, auto-apply versus staged inbox decisions, provenance and
-undo, and Chat-only resolution.
+undo, and Chat-only resolution. Approval rules, the gate, reviewer, card queue,
+remembered rules and notification wiring have their own files:
+`test/approval_policy_test.dart`, `test/approval_gate_test.dart`,
+`test/approval_reviewer_test.dart`, `test/approval_controller_test.dart`,
+`test/approval_card_test.dart`, `test/approval_wiring_test.dart`,
+`test/permission_store_test.dart` and `test/permissions_screen_test.dart`.
 
 If you change a public behaviour, change the test that already covers it. If
 there is no test, add one in `test/<area>_test.dart`; CI picks it up by filename
@@ -504,6 +513,9 @@ checkout → Java 17 → Flutter 3.47.2 → pub get
          → assert the APK carries the payload
          → upload the debug APK
 ```
+
+The job has a 45-minute timeout; `flutter test` is capped at 20 minutes and
+`flutter build apk --debug` at 30 minutes, so a hang fails visibly.
 
 Why fetch before analyze and build: a fresh checkout has no runtime payload.
 Without it the APK still builds and launches, and then fails the first time it
@@ -662,6 +674,7 @@ When a store shape changes:
 | Home/A2UI | `test/home_controller_test.dart`, `test/pocket_catalog_test.dart`, `test/home_preview_test.dart` |
 | Proactive | `test/proactive_test.dart` |
 | Tasks, worker pool, reviews | `test/task_controller_test.dart`, `test/task_runner_test.dart`, `test/task_store_test.dart`, `test/worker_pool_test.dart`, `test/worker_concurrency_test.dart` |
+| Approvals and permissions | `test/approval_policy_test.dart`, `test/approval_gate_test.dart`, `test/approval_reviewer_test.dart`, `test/approval_controller_test.dart`, `test/approval_card_test.dart`, `test/approval_wiring_test.dart`, `test/permission_store_test.dart`, `test/permissions_screen_test.dart` |
 | Updates | `test/updater_test.dart`, `test/release_channel_test.dart`, `test/release_notes_test.dart`, `test/release_history_test.dart`, `test/update_pill_test.dart` |
 
 ## Agent docs
