@@ -169,6 +169,64 @@ void main() {
     );
   });
 
+  test('task bash redirections outside /workspace ask', () {
+    for (final command in [
+      'echo x > /etc/motd',
+      'echo x >> /root/.bashrc',
+      'cat a 1> /tmp/out',
+      'cat a 1>>/tmp/out',
+      'cat a 2> /var/log/x',
+      'cat a 2>> /var/log/x',
+      'echo x &> /tmp/all',
+      'echo x &>> /tmp/all',
+      'tee /etc/hosts',
+      'echo x | tee -a /root/log',
+      'echo x > /workspace/../etc/passwd',
+      'echo x > "/etc/quoted path"',
+    ]) {
+      final result = policy.evaluate(call('bash', args: {'command': command}));
+      expect(result.action, PolicyAction.ask, reason: command);
+      expect(result.ruleId, 'bash-redirect-outside-workspace', reason: command);
+      expect(result.reason, isNotEmpty);
+    }
+    final named = policy.evaluate(
+      call('bash', args: const {'command': 'echo x > /etc/motd'}),
+    );
+    expect(named.reason, contains('/etc/motd'));
+
+    for (final command in [
+      'echo x > /dev/null',
+      'cat a 2>/dev/null',
+      'echo x >> /dev/null',
+      'echo x > out.txt',
+      'echo x > /workspace/out.txt',
+      'echo x >> /workspace/out.txt',
+      'echo x | tee /workspace/out.txt',
+      'tee -a /workspace/out.txt',
+      'tee /dev/null',
+      'echo "a > b"',
+      "echo 'x >> /etc/y'",
+      'echo hi 2>&1',
+      'echo hi >&2',
+      'echo hi 1>&2',
+      'echo hi &>-',
+      'echo "a > /etc/b" | tee /workspace/c',
+    ]) {
+      final result = policy.evaluate(call('bash', args: {'command': command}));
+      expect(result.action, PolicyAction.allow, reason: command);
+    }
+  });
+
+  test('improvement tools are safe outside tasks', () {
+    for (final tool in ['resolve_improvement', 'propose_improvement']) {
+      expect(
+        policy.evaluate(call(tool, origin: 'chat')).action,
+        PolicyAction.allow,
+        reason: tool,
+      );
+    }
+  });
+
   test('models scripts ask in tasks and block outside', () {
     for (final c in [
       call('models.list'),
@@ -216,10 +274,41 @@ void main() {
   });
 
   test('MCP servers ask only when unlisted in tasks', () {
-    final unlisted = policy.evaluate(call('github__search'));
+    final unlisted = policy.evaluate(call('mcp__github__list_issues'));
     expect(unlisted.action, PolicyAction.ask);
     expect(unlisted.ruleId, 'mcp-unlisted');
 
+    expect(
+      policy.evaluate(
+        call(
+          'mcp__github__list_issues',
+          allowedMcpServers: const {'github'},
+        ),
+      ).action,
+      PolicyAction.allow,
+    );
+    // Server names can contain underscores or hyphens.
+    for (final name in [
+      'mcp__google_drive__list_files',
+      'mcp__google-drive__list_files',
+    ]) {
+      final server = name.split('__')[1];
+      expect(
+        policy.evaluate(
+          call(name, allowedMcpServers: {server}),
+        ).action,
+        PolicyAction.allow,
+        reason: name,
+      );
+      expect(
+        policy.evaluate(
+          call(name, allowedMcpServers: const {'mcp'}),
+        ).action,
+        PolicyAction.ask,
+        reason: name,
+      );
+    }
+    // Legacy bare server__tool names still work.
     expect(
       policy.evaluate(
         call('github__search', allowedMcpServers: const {'github'}),
@@ -227,15 +316,25 @@ void main() {
       PolicyAction.allow,
     );
     expect(
+      policy.evaluate(call('github__search')).action,
+      PolicyAction.ask,
+    );
+    // No second separator: unlisted, not a crash.
+    final malformed = policy.evaluate(
+      call('mcp__github', allowedMcpServers: const {'github'}),
+    );
+    expect(malformed.action, PolicyAction.ask);
+    expect(malformed.ruleId, 'mcp-unlisted');
+    expect(
       policy.evaluate(
-        call('github__search', origin: 'chat'),
+        call('mcp__github__list_issues', origin: 'chat'),
       ).action,
       PolicyAction.block,
     );
     expect(
       policy.evaluate(
         call(
-          'github__search',
+          'mcp__github__list_issues',
           origin: 'chat',
           allowedMcpServers: const {'github'},
         ),

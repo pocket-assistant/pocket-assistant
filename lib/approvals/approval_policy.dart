@@ -30,6 +30,8 @@ class ApprovalPolicy {
     'device_packages',
     'device_activity',
     'perf_deep',
+    'resolve_improvement',
+    'propose_improvement',
   };
 
   static const _taskMutations = {
@@ -138,6 +140,14 @@ class ApprovalPolicy {
           ruleId: 'bash-risky',
         );
       }
+      final outside = _outsideRedirect(command) ?? _outsideTee(command);
+      if (outside != null) {
+        return PolicyResult(
+          PolicyAction.ask,
+          reason: 'Writing outside /workspace needs approval: $outside',
+          ruleId: 'bash-redirect-outside-workspace',
+        );
+      }
       return const PolicyResult(PolicyAction.allow);
     }
 
@@ -156,16 +166,17 @@ class ApprovalPolicy {
     }
 
     if (tool.contains('__')) {
-      final server = tool.substring(0, tool.indexOf('__'));
-      if (!call.allowedMcpServers.contains(server)) {
+      final server = _mcpServer(tool);
+      if (server == null || !call.allowedMcpServers.contains(server)) {
+        final label = server == null ? 'tool "$tool"' : 'server "$server"';
         if (task) {
           return PolicyResult(
             PolicyAction.ask,
-            reason: 'MCP server "$server" is not on this task allowlist.',
+            reason: 'MCP $label is not on this task allowlist.',
             ruleId: 'mcp-unlisted',
           );
         }
-        return _blockNonTask(call.origin, 'calling MCP server "$server"');
+        return _blockNonTask(call.origin, 'calling MCP $label');
       }
       return const PolicyResult(PolicyAction.allow);
     }
@@ -191,7 +202,9 @@ class ApprovalPolicy {
     }
 
     if (task) return const PolicyResult(PolicyAction.allow);
-    if (_safeTools.contains(tool)) return const PolicyResult(PolicyAction.allow);
+    if (_safeTools.contains(tool)) {
+      return const PolicyResult(PolicyAction.allow);
+    }
     return _blockNonTask(
       call.origin,
       'calling tool "$tool" which is not on the read-only allowlist',
@@ -229,6 +242,239 @@ class ApprovalPolicy {
       }
     }
     return parts.isNotEmpty && parts.first == 'workspace';
+  }
+
+  /// `mcp__<server>__<tool>` is how Pi names MCP tools; the bare
+  /// `server__tool` form is kept for legacy names. Null means unparseable.
+  String? _mcpServer(String tool) {
+    if (tool.startsWith('mcp__')) {
+      final rest = tool.substring(5);
+      final end = rest.indexOf('__');
+      return end <= 0 ? null : rest.substring(0, end);
+    }
+    final end = tool.indexOf('__');
+    return end <= 0 ? null : tool.substring(0, end);
+  }
+
+  /// The first bash redirection target outside /workspace, if any. Quoted
+  /// strings are skipped and fd duplications (`2>&1`, `>&2`, `&>-`) are not
+  /// files; a full shell parser is out of scope, so expansions (`~`, `$VAR`)
+  /// and `cd` are not modelled.
+  String? _outsideRedirect(String command) {
+    final n = command.length;
+    var i = 0;
+    while (i < n) {
+      final c = command[i];
+      if (c == "'" || c == '"') {
+        final quote = c;
+        i++;
+        while (i < n && command[i] != quote) {
+          if (quote == '"' && command[i] == '\\' && i + 1 < n) i++;
+          i++;
+        }
+        i++;
+        continue;
+      }
+      if (c == '\\' && i + 1 < n) {
+        i += 2;
+        continue;
+      }
+      var opLen = 0;
+      if (c == '&' && i + 1 < n && command[i + 1] == '>') {
+        opLen = i + 2 < n && command[i + 2] == '>' ? 3 : 2;
+      } else if ((c == '1' || c == '2') &&
+          i + 1 < n &&
+          command[i + 1] == '>' &&
+          (i == 0 || ' \t\r\n;|&()'.contains(command[i - 1]))) {
+        opLen = i + 2 < n && command[i + 2] == '>' ? 3 : 2;
+      } else if (c == '>') {
+        opLen = i + 1 < n && command[i + 1] == '>' ? 2 : 1;
+      }
+      if (opLen == 0) {
+        i++;
+        continue;
+      }
+      var j = i + opLen;
+      // `2>&1`, `>&2`, `>&-`: duplicating or closing a descriptor, not a file.
+      if (j < n && command[j] == '&') {
+        i = j + 1;
+        continue;
+      }
+      while (j < n && (command[j] == ' ' || command[j] == '\t')) {
+        j++;
+      }
+      final target = StringBuffer();
+      while (j < n) {
+        final ch = command[j];
+        if (ch == "'" || ch == '"') {
+          final quote = ch;
+          j++;
+          while (j < n && command[j] != quote) {
+            if (quote == '"' && command[j] == '\\' && j + 1 < n) j++;
+            target.write(command[j]);
+            j++;
+          }
+          if (j < n) j++;
+          continue;
+        }
+        if (ch == '\\' && j + 1 < n) {
+          target.write(command[j + 1]);
+          j += 2;
+          continue;
+        }
+        if (' \t\r\n;|&<>()'.contains(ch)) break;
+        target.write(ch);
+        j++;
+      }
+      final path = target.toString();
+      if (path == '-' || path == '&-') {
+        i = j;
+        continue;
+      }
+      if (path.isNotEmpty && path != '/dev/null' && !_isInsideWorkspace(path)) {
+        return path;
+      }
+      i = j;
+    }
+    return null;
+  }
+
+  /// The first `tee` path argument outside /workspace, if any. Redirection
+  /// operators and fd duplications are tokenized but not treated as commands;
+  /// expansions and env prefixes are out of scope like above.
+  String? _outsideTee(String command) {
+    final words = _bashWords(command);
+    var commandStart = true;
+    var skipNext = false;
+    for (var i = 0; i < words.length; i++) {
+      final word = words[i];
+      if (word == ';' || word == '|' || word == '&&' || word == '||') {
+        commandStart = true;
+        skipNext = false;
+        continue;
+      }
+      if (word == '>' || word == '<') {
+        skipNext = true;
+        continue;
+      }
+      if (skipNext) {
+        skipNext = false;
+        continue;
+      }
+      if (!commandStart) continue;
+      commandStart = false;
+      if (word != 'tee') continue;
+      for (var j = i + 1; j < words.length; j++) {
+        final arg = words[j];
+        if (arg == ';' ||
+            arg == '|' ||
+            arg == '&&' ||
+            arg == '||' ||
+            arg == '>' ||
+            arg == '<') {
+          break;
+        }
+        if (arg.isEmpty || arg.startsWith('-')) continue;
+        if (arg != '/dev/null' && !_isInsideWorkspace(arg)) return arg;
+      }
+    }
+    return null;
+  }
+
+  List<String> _bashWords(String command) {
+    final words = <String>[];
+    final n = command.length;
+    var i = 0;
+    while (i < n) {
+      final c = command[i];
+      if (c == ' ' || c == '\t' || c == '\r') {
+        i++;
+        continue;
+      }
+      if (c == '\n' || c == ';') {
+        words.add(';');
+        i++;
+        continue;
+      }
+      if (c == '|') {
+        if (i + 1 < n && command[i + 1] == '|') {
+          words.add('||');
+          i += 2;
+        } else {
+          words.add('|');
+          i++;
+        }
+        continue;
+      }
+      if (c == '&') {
+        if (i + 1 < n && command[i + 1] == '&') {
+          words.add('&&');
+          i += 2;
+          continue;
+        }
+        if (i + 1 < n && command[i + 1] == '>') {
+          i += i + 2 < n && command[i + 2] == '>' ? 3 : 2;
+          words.add('>');
+          continue;
+        }
+        words.add(';');
+        i++;
+        continue;
+      }
+      var opLen = 0;
+      if (c == '<') {
+        opLen = i + 1 < n && command[i + 1] == '<' ? 2 : 1;
+      } else if (c == '>') {
+        opLen = i + 1 < n && command[i + 1] == '>' ? 2 : 1;
+      } else if ((c == '1' || c == '2') &&
+          i + 1 < n &&
+          command[i + 1] == '>' &&
+          (i == 0 || ' \t\r\n;|&()'.contains(command[i - 1]))) {
+        opLen = i + 2 < n && command[i + 2] == '>' ? 3 : 2;
+      }
+      if (opLen > 0) {
+        i += opLen;
+        if (i < n && command[i] == '&') {
+          i++;
+          while (i < n && !' \t\r\n;|&<>()'.contains(command[i])) {
+            i++;
+          }
+          continue;
+        }
+        words.add(c == '<' ? '<' : '>');
+        continue;
+      }
+      if (c == '(' || c == ')') {
+        words.add(';');
+        i++;
+        continue;
+      }
+      final word = StringBuffer();
+      while (i < n) {
+        final ch = command[i];
+        if (' \t\r\n;|&<>()'.contains(ch)) break;
+        if (ch == "'" || ch == '"') {
+          final quote = ch;
+          i++;
+          while (i < n && command[i] != quote) {
+            if (quote == '"' && command[i] == '\\' && i + 1 < n) i++;
+            word.write(command[i]);
+            i++;
+          }
+          if (i < n) i++;
+          continue;
+        }
+        if (ch == '\\' && i + 1 < n) {
+          word.write(command[i + 1]);
+          i += 2;
+          continue;
+        }
+        word.write(ch);
+        i++;
+      }
+      words.add(word.toString());
+    }
+    return words;
   }
 
   bool _isRiskyBash(String command) {
@@ -278,10 +524,7 @@ class ApprovalPolicy {
   }
 
   bool _isLoopbackHost(String host) {
-    final h = host
-        .toLowerCase()
-        .replaceAll('[', '')
-        .replaceAll(']', '');
+    final h = host.toLowerCase().replaceAll('[', '').replaceAll(']', '');
     return h == 'localhost' ||
         h == '::1' ||
         h == '0.0.0.0' ||
