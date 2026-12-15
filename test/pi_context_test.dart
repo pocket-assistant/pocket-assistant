@@ -36,6 +36,12 @@ void main() {
     expect(agents.readAsStringSync(), contains('[improvement]'));
     expect(agents.readAsStringSync(), contains('approval card'));
     expect(agents.readAsStringSync(), contains('resolve_improvement'));
+    expect(
+      agents.readAsStringSync(),
+      contains('Chat, proactive and review runs are read-only'),
+    );
+    expect(agents.readAsStringSync(), contains('create_task'));
+    expect(agents.readAsStringSync(), contains('approval gate'));
 
     final skillsDir = Directory('${data.path}/rootfs/root/.pi/agent/skills/pocket');
     expect(File('${skillsDir.path}/morning-brief/SKILL.md').existsSync(), isTrue);
@@ -74,6 +80,18 @@ void main() {
     expect(tasks.existsSync(), isTrue);
     expect(tasks.readAsStringSync(), contains('create_task'));
     expect(tasks.readAsStringSync(), contains('complete_task'));
+    expect(tasks.readAsStringSync(), contains('approval card'));
+    expect(tasks.readAsStringSync(), contains('bash, edit, write'));
+    expect(tasks.readAsStringSync(), isNot(contains('Writes are refused')));
+
+    final gate = File('${data.path}/rootfs/root/.pi/agent/extensions/pocket-gate.ts');
+    expect(gate.existsSync(), isTrue);
+    final gateSource = gate.readAsStringSync();
+    expect(gateSource, contains('tool_call'));
+    expect(gateSource, contains('POCKET_GATE_FILE'));
+    expect(gateSource, contains('setTimeout(0)'));
+    expect(gateSource, contains('node:http'));
+    expect(gateSource, contains('/check'));
 
     final improvement = File(
       '${data.path}/rootfs/root/.pi/agent/extensions/pocket-improvement.ts',

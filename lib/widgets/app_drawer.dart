@@ -3,6 +3,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 import '../a2ui/home_controller.dart';
 import '../app_version.dart';
+import '../approvals/permission_store.dart';
 import '../connectors/connector_settings.dart';
 import '../devtools/devtools_controller.dart';
 import '../memory/memory_store.dart';
@@ -25,6 +26,7 @@ class AppDrawer extends StatelessWidget {
     this.memory,
     this.skills,
     this.devtools,
+    this.permissions,
     this.proactive,
     this.home,
     super.key,
@@ -35,6 +37,7 @@ class AppDrawer extends StatelessWidget {
   final MemoryStore? memory;
   final SkillStore? skills;
   final DevToolsController? devtools;
+  final PermissionStore? permissions;
   final ProactiveController? proactive;
   final HomeController? home;
 
@@ -135,7 +138,11 @@ class AppDrawer extends StatelessWidget {
     navigator.pop();
     navigator.push(
       MaterialPageRoute(
-        builder: (_) => SettingsScreen(settings: settings, devtools: devtools),
+        builder: (_) => SettingsScreen(
+          settings: settings,
+          devtools: devtools,
+          permissions: permissions,
+        ),
       ),
     );
   }

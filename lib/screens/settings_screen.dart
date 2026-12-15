@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../agent/harness_factory.dart';
+import '../approvals/permission_store.dart';
 import '../devtools/developer_adb_screen.dart';
 import '../devtools/devtools_controller.dart';
 import '../devtools/devtools_settings.dart';
@@ -14,15 +15,22 @@ import '../theme/tokens.dart';
 import '../update/release_channel.dart';
 import '../update/updater.dart';
 import '../widgets/update_banner.dart';
+import 'permissions_screen.dart';
 import 'providers_screen.dart';
 
 /// App chrome, not agent-driven. The Provider section lives here because it is
 /// the setting that decides whether anything works at all.
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({required this.settings, this.devtools, super.key});
+  const SettingsScreen({
+    required this.settings,
+    this.devtools,
+    this.permissions,
+    super.key,
+  });
 
   final AppSettings settings;
   final DevToolsController? devtools;
+  final PermissionStore? permissions;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -115,6 +123,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ],
                     ),
+                    if (widget.permissions != null) ...[
+                      const SizedBox(height: 20),
+                      const _SectionLabel('Permissions'),
+                      ListenableBuilder(
+                        listenable: widget.permissions!,
+                        builder: (context) {
+                          final rules = widget.permissions!;
+                          final count = rules.rules.length;
+                          return _Card(
+                            children: [
+                              _Row(
+                                label: 'Permissions',
+                                value: count == 0
+                                    ? 'none'
+                                    : '$count remembered',
+                                onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) =>
+                                        PermissionsScreen(rules: rules),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                    ],
                     const SizedBox(height: 20),
                     const _SectionLabel('About'),
                     _Card(
@@ -139,13 +174,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           label: 'Report a bug',
                           value: 'GitHub',
                           onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(builder: (_) => const ReportBugScreen()),
+                            MaterialPageRoute(
+                              builder: (_) => const ReportBugScreen(),
+                            ),
                           ),
                         ),
                         _Row(
                           label: 'Runtime',
                           value: _runtimeStatus ?? 'checking…',
-                          accent: _runtimeStatus != null &&
+                          accent:
+                              _runtimeStatus != null &&
                               _runtimeStatus != 'installed',
                           onTap: () => _installRuntime(context),
                         ),
@@ -177,7 +215,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     color: Pd.muted,
                                   ),
                                 ),
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                ),
                               ),
                               _Row(
                                 label: 'Device tools',
@@ -232,7 +272,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 '${ReleaseChannel.canary.label} follows main and updates on every '
                 'push. Android will not downgrade a version code, so switching '
                 'back to Stable installs the next daily stable release.',
-                style: const TextStyle(fontSize: 11, height: 1.4, color: Pd.faint),
+                style: const TextStyle(
+                  fontSize: 11,
+                  height: 1.4,
+                  color: Pd.faint,
+                ),
               ),
             ),
           ],
@@ -393,7 +437,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 settings.lastFetchError ??
                                     (settings.modelsFetchedAt != null
                                         ? '${list.length} models'
-                                        : fetches ? 'not fetched yet' : 'built in'),
+                                        : fetches
+                                        ? 'not fetched yet'
+                                        : 'built in'),
                                 style: TextStyle(
                                   fontSize: 11,
                                   color: settings.lastFetchError == null

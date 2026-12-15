@@ -6,6 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pocketassistant/agent/agent_harness.dart';
 import 'package:pocketassistant/agent/pi_worker.dart';
 import 'package:pocketassistant/agent/worker_pool.dart';
+import 'package:pocketassistant/approvals/approval_controller.dart';
+import 'package:pocketassistant/approvals/approval_types.dart';
+import 'package:pocketassistant/approvals/permission_store.dart';
 import 'package:pocketassistant/settings/app_settings.dart';
 import 'package:pocketassistant/tasks/task.dart';
 import 'package:pocketassistant/tasks/task_controller.dart';
@@ -43,6 +46,27 @@ class _DoneHarness implements AgentHarness {
 
   @override
   Future<void> dispose() async {}
+}
+
+class _BlockedHarness implements AgentHarness {
+  final started = Completer<void>();
+  final release = Completer<void>();
+  bool disposed = false;
+
+  @override
+  Stream<AgentEvent> send(String text) async* {
+    started.complete();
+    await release.future;
+    yield const AgentSettled();
+  }
+
+  @override
+  Future<void> restart() async {}
+
+  @override
+  Future<void> dispose() async {
+    disposed = true;
+  }
 }
 
 class _HangingWorker implements AgentWorker {
@@ -117,6 +141,38 @@ void main() {
       '${jsonEncode({'op': 'done', 'id': id, 'result': 'ok'})}\n',
     );
   }
+
+  Future<ApprovalController> approvalQueue() async {
+    final rules = PermissionStore(dataDir: data);
+    await rules.load();
+    final approvals = ApprovalController(rules: rules);
+    addTearDown(approvals.dispose);
+    return approvals;
+  }
+
+  ApprovalRequest approvalRequest(String id, String taskId) => ApprovalRequest(
+    id: id,
+    origin: 'task:$taskId',
+    tool: 'bash',
+    argsPreview: '{}',
+    reason: 'Risky command',
+    createdAt: DateTime(2026, 12, 14),
+  );
+
+  TaskController withApprovals(
+    ApprovalController approvals,
+    AgentHarness harness,
+  ) => TaskController(
+    settings: settings,
+    store: store,
+    runner: TaskRunner(
+      settings: settings,
+      harnessOverride: () => harness,
+      approvals: approvals,
+    ),
+    planner: _FakePlanner(),
+    approvals: approvals,
+  );
 
   TaskController withPlanner(_FakePlanner planner) {
     final runner = TaskRunner(
@@ -262,16 +318,18 @@ void main() {
     store.upsert(task('blocked', status: TaskStatus.blocked));
     store.upsert(task('todo', status: TaskStatus.todo));
     store.upsert(task('running', status: TaskStatus.running));
+    store.upsert(task('waiting', status: TaskStatus.waiting));
     controller = withPlanner(_FakePlanner());
 
     final result = controller.clearTasks();
 
     expect(result.removed, 2);
-    expect(result.skipped, 2);
+    expect(result.skipped, 3);
     expect(store.byId('done'), isNull);
     expect(store.byId('blocked'), isNull);
     expect(store.byId('todo'), isNotNull);
     expect(store.byId('running'), isNotNull);
+    expect(store.byId('waiting'), isNotNull);
   });
 
   test('clearTasks honours status and olderThanDays', () {
@@ -291,16 +349,161 @@ void main() {
     expect(store.byId('new'), isNotNull);
   });
 
-  test('deleteTask refuses a running task and removes a finished one', () {
+  test('deleteTask refuses running and waiting tasks, removes a finished one', () {
     store.upsert(task('running', status: TaskStatus.running));
+    store.upsert(task('waiting', status: TaskStatus.waiting));
     store.upsert(task('done', status: TaskStatus.done));
     controller = withPlanner(_FakePlanner());
 
     expect(controller.deleteTask('running'), isFalse);
     expect(store.byId('running'), isNotNull);
+    expect(controller.deleteTask('waiting'), isFalse);
+    expect(store.byId('waiting'), isNotNull);
     expect(controller.deleteTask('done'), isTrue);
     expect(store.byId('done'), isNull);
   });
+
+  test('the delete command refuses running and waiting tasks', () async {
+    store.upsert(task('running', status: TaskStatus.running));
+    store.upsert(task('waiting', status: TaskStatus.waiting));
+    store.upsert(task('done', status: TaskStatus.done));
+    commands.parent.createSync(recursive: true);
+    commands.writeAsStringSync([
+      jsonEncode({'op': 'delete', 'id': 'running'}),
+      jsonEncode({'op': 'delete', 'id': 'waiting'}),
+      jsonEncode({'op': 'delete', 'id': 'done'}),
+    ].join('\n'));
+    controller = withPlanner(_FakePlanner());
+
+    expect(await controller.drain(), isTrue);
+    expect(store.byId('running'), isNotNull);
+    expect(store.byId('waiting'), isNotNull);
+    expect(store.byId('done'), isNull);
+  });
+
+  test('a persisted waiting task fails as approval lost on load', () async {
+    store.upsert(
+      task(
+        't-wait',
+        status: TaskStatus.waiting,
+        at: DateTime(2020, 1, 1),
+      ),
+    );
+    controller = withPlanner(_FakePlanner());
+
+    await controller.load();
+
+    final failed = store.byId('t-wait')!;
+    expect(failed.status, TaskStatus.failed);
+    expect(failed.blockReason, 'approval lost');
+    expect(failed.updatedAt.isAfter(DateTime(2020, 1, 1)), isTrue);
+
+    final reloaded = TaskStore(dataDir: data);
+    await reloaded.load();
+    expect(reloaded.byId('t-wait')!.status, TaskStatus.failed);
+    expect(reloaded.byId('t-wait')!.blockReason, 'approval lost');
+  });
+
+  test('a waiting task can be stopped, but never runs or is reviewed', () async {
+    store.upsert(
+      task('t-wait', status: TaskStatus.waiting, reviewed: false),
+    );
+    final planner = _FakePlanner();
+    controller = withPlanner(planner);
+
+    await controller.pump();
+    await controller.start('t-wait');
+
+    expect(store.byId('t-wait')!.status, TaskStatus.waiting);
+    expect(store.byId('t-wait')!.reviewed, isFalse);
+
+    expect(await controller.cancelTask('t-wait'), isTrue);
+    expect(store.byId('t-wait')!.status, TaskStatus.blocked);
+    expect(store.byId('t-wait')!.blockReason, 'stopped');
+  });
+
+  test(
+    'a task waits while its approval is pending and runs again when allowed',
+    () async {
+      final approvals = await approvalQueue();
+      final harness = _BlockedHarness();
+      store.upsert(task('t-1', planned: true));
+      controller = withApprovals(approvals, harness);
+
+      final pumping = controller.pump();
+      await harness.started.future.timeout(const Duration(seconds: 5));
+      expect(store.byId('t-1')!.status, TaskStatus.running);
+
+      final decision = approvals.ask(approvalRequest('a-1', 't-1'));
+      expect(store.byId('t-1')!.status, TaskStatus.waiting);
+
+      expect(approvals.allow('a-1'), isTrue);
+      expect(await decision, ApprovalDecision.allow);
+      expect(store.byId('t-1')!.status, TaskStatus.running);
+
+      await writeDone();
+      harness.release.complete();
+      await pumping.timeout(const Duration(seconds: 5));
+
+      expect(store.byId('t-1')!.status, TaskStatus.done);
+      expect(approvals.pending, isEmpty);
+    },
+  );
+
+  test('stopping a waiting task blocks it, denies the approval and aborts the turn', () async {
+    final approvals = await approvalQueue();
+    final harness = _BlockedHarness();
+    store.upsert(task('t-1', planned: true));
+    controller = withApprovals(approvals, harness);
+
+    final pumping = controller.pump();
+    await harness.started.future.timeout(const Duration(seconds: 5));
+    final decision = approvals.ask(approvalRequest('a-1', 't-1'));
+    expect(store.byId('t-1')!.status, TaskStatus.waiting);
+
+    expect(await controller.cancelTask('t-1'), isTrue);
+    expect(store.byId('t-1')!.status, TaskStatus.blocked);
+    expect(store.byId('t-1')!.blockReason, 'stopped');
+    expect(approvals.pending, isEmpty);
+    expect(
+      await decision.timeout(const Duration(seconds: 5)),
+      ApprovalDecision.deny,
+    );
+
+    harness.release.complete();
+    await pumping.timeout(const Duration(seconds: 5));
+    expect(store.byId('t-1')!.status, TaskStatus.blocked);
+    expect(harness.disposed, isTrue);
+  });
+
+  test(
+    'cancel stops every running task and clears its pending approvals',
+    () async {
+      final approvals = await approvalQueue();
+      final harness = _BlockedHarness();
+      store.upsert(task('t-1', planned: true));
+      controller = withApprovals(approvals, harness);
+
+      final pumping = controller.pump();
+      await harness.started.future.timeout(const Duration(seconds: 5));
+      final decision = approvals.ask(approvalRequest('a-1', 't-1'));
+      expect(store.byId('t-1')!.status, TaskStatus.waiting);
+
+      await controller.cancel();
+      expect(store.byId('t-1')!.status, TaskStatus.blocked);
+      expect(store.byId('t-1')!.blockReason, 'stopped');
+      expect(approvals.pending, isEmpty);
+      expect(
+        await decision.timeout(const Duration(seconds: 5)),
+        ApprovalDecision.deny,
+      );
+
+      harness.release.complete();
+      await pumping.timeout(const Duration(seconds: 5));
+      expect(store.byId('t-1')!.status, TaskStatus.blocked);
+      expect(harness.disposed, isTrue);
+    },
+  );
 
   test('cancelling one task leaves the other running', () async {
     final workers = <_HangingWorker>[];

@@ -26,6 +26,22 @@ void main() {
     updatedAt: DateTime(2026, 12, 13, 9),
   );
 
+  test('waiting is open and round-trips in JSON', () {
+    expect(TaskStatus.waiting.label, 'Waiting');
+    expect(TaskStatus.byName('waiting'), TaskStatus.waiting);
+    expect(TaskStatus.byName('unknown'), TaskStatus.todo);
+
+    for (final status in TaskStatus.values) {
+      final open = status == TaskStatus.todo ||
+          status == TaskStatus.running ||
+          status == TaskStatus.waiting;
+      expect(status.isFinished, !open, reason: status.name);
+    }
+
+    final created = task().copyWith(status: TaskStatus.waiting);
+    expect(Task.fromJson(created.toJson())!.status, TaskStatus.waiting);
+  });
+
   /// The model Pi is launched with, as buildPiArgs would pass it.
   String? launched(String? model) {
     final args = buildPiArgs(settings, readOnly: true, model: model);

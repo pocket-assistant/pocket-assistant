@@ -2,6 +2,7 @@
 enum TaskStatus {
   todo('Todo'),
   running('Running'),
+  waiting('Waiting'),
   done('Done'),
   blocked('Blocked'),
   failed('Failed');
@@ -12,9 +13,9 @@ enum TaskStatus {
   final String label;
 
   /// Nothing is still using the task: it can be cleared, deleted or retasked.
-  /// Todo and running are open and are never removed by a clear.
+  /// Todo, running and waiting are open and are never removed by a clear.
   bool get isFinished => switch (this) {
-    TaskStatus.todo || TaskStatus.running => false,
+    TaskStatus.todo || TaskStatus.running || TaskStatus.waiting => false,
     TaskStatus.done || TaskStatus.blocked || TaskStatus.failed => true,
   };
 

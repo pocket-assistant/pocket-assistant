@@ -24,6 +24,7 @@ class RpcHarness implements AgentHarness, RunOrigin {
     this.sessionId = 'pocket',
     this.origin = 'chat',
     this.freshSession = false,
+    this.approvalPending,
   });
 
   /// Usually the proot binary; it launches Pi inside the Alpine rootfs.
@@ -32,9 +33,14 @@ class RpcHarness implements AgentHarness, RunOrigin {
   final String? workingDirectory;
   final Map<String, String>? environment;
 
-  /// No single turn may outlive this. A dead process, or a prompt Pi never
-  /// answered, must not leave Chat spinning forever.
+  /// No single turn may outlive this while it is not waiting for approval. A
+  /// dead process, or a prompt Pi never answered, must not leave Chat spinning
+  /// forever.
   final Duration turnTimeout;
+
+  /// True while the current turn is waiting on an approval card. The turn
+  /// timeout is re-armed instead of failing while approval is pending.
+  final bool Function()? approvalPending;
 
   /// Side channel for the call audit. Null keeps the old behaviour: tool events
   /// stay invisible to the app.
@@ -135,9 +141,20 @@ class RpcHarness implements AgentHarness, RunOrigin {
       // /proc is only worth reading while timings are recorded.
       cpuBefore = PerfLog.enabled ? _cpuMs(process.pid) : null;
       yield const AgentStatusChanged('Working…');
-      deadline = Timer(turnTimeout, () {
-        if (!turn.isClosed) turn.addError(TimeoutException('turn timed out'));
-      });
+      void armDeadline() {
+        deadline = Timer(turnTimeout, () {
+          if (turn.isClosed) return;
+          // An approval card waits indefinitely, so the turn timeout suspends
+          // while one is pending and starts a fresh interval once it clears.
+          if (approvalPending?.call() == true) {
+            armDeadline();
+            return;
+          }
+          turn.addError(TimeoutException('turn timed out'));
+        });
+      }
+
+      armDeadline();
 
       await for (final record in turn.stream) {
         if (!sawRecord) {

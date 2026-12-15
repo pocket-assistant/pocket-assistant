@@ -16,8 +16,8 @@ class TaskPlan {
 }
 
 abstract class TaskPlanner {
-  /// Names the task, and when [reviewTools] is set also chooses its read-only
-  /// tools. A failure returns an empty plan; it never blocks the task.
+  /// Names the task, and when [reviewTools] is set also chooses its tools.
+  /// A failure returns an empty plan; it never blocks the task.
   Future<TaskPlan> plan(Task task, {required bool reviewTools});
 }
 
@@ -115,15 +115,16 @@ String buildTaskTitlePrompt(Task task) =>
     'Title hint: ${task.title}\n'
     'Goal: ${task.goal}';
 
-/// The Review model sees the task and every read-only tool it could grant.
+/// The Review model sees the task and every tool it could grant.
 String buildTaskToolsPrompt(Task task) {
   final catalog = taskToolCatalog.entries
       .map((tool) => '- ${tool.key}: ${tool.value}')
       .join('\n');
-  return 'Choose the read-only tools this task needs.\n'
+  return 'Choose the tools this task needs.\n'
       'Task: ${task.title}\n'
       'Goal: ${task.goal}\n\n'
       'Available tools:\n$catalog\n\n'
+      'Writer tools (bash, edit, write) make changes and may require the user\'s approval.\n'
       'Reply with JSON only, like {"tools":["read","grep"]}. '
       'Use only names from the list; never invent a tool.';
 }

@@ -4,6 +4,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pocketassistant/agent/agent_harness.dart';
+import 'package:pocketassistant/approvals/approval_controller.dart';
+import 'package:pocketassistant/approvals/approval_types.dart';
+import 'package:pocketassistant/approvals/permission_store.dart';
 import 'package:pocketassistant/settings/app_settings.dart';
 import 'package:pocketassistant/tasks/task.dart';
 import 'package:pocketassistant/tasks/task_controller.dart';
@@ -61,6 +64,23 @@ void main() {
     commands.parent.createSync(recursive: true);
     commands.writeAsStringSync('${jsonEncode({...command, 'id': resolved})}\n');
   }
+
+  Future<ApprovalController> approvalQueue() async {
+    final rules = PermissionStore(dataDir: data);
+    await rules.load();
+    final approvals = ApprovalController(rules: rules);
+    addTearDown(approvals.dispose);
+    return approvals;
+  }
+
+  ApprovalRequest approvalRequest(String id, String taskId) => ApprovalRequest(
+    id: id,
+    origin: 'task:$taskId',
+    tool: 'bash',
+    argsPreview: '{}',
+    reason: 'Risky command',
+    createdAt: DateTime(2026, 12, 14),
+  );
 
   test('writes the current task for the run and clears it after', () async {
     String? seen;
@@ -248,6 +268,82 @@ void main() {
 
   test('a review runs in a session of its own', () {
     expect(reviewSessionId, 'pocket-review');
+  });
+
+  test('a turn does not time out while its approval is pending', () async {
+    final approvals = await approvalQueue();
+    final started = Completer<void>();
+    final release = Completer<void>();
+    final harness = _CommandHarness(() async {
+      started.complete();
+      await release.future;
+    });
+    final runner = TaskRunner(
+      settings: settings,
+      approvals: approvals,
+      turnTimeout: const Duration(milliseconds: 50),
+      harnessOverride: () => harness,
+    );
+
+    var settled = false;
+    final running = runner.run(task('t-1'));
+    unawaited(running.then((_) => settled = true));
+    await started.future.timeout(const Duration(seconds: 5));
+    final decision = approvals.ask(approvalRequest('a-1', 't-1'));
+
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(settled, isFalse, reason: 'the timeout pauses while pending');
+    expect(harness.disposed, isFalse);
+
+    expect(approvals.allow('a-1'), isTrue);
+    expect(await decision, ApprovalDecision.allow);
+    release.complete();
+    expect(await running, TaskStatus.running);
+    expect(harness.disposed, isTrue);
+  });
+
+  test('a turn times out once no approval is pending', () async {
+    final approvals = await approvalQueue();
+    final started = Completer<void>();
+    final release = Completer<void>();
+    final harness = _CommandHarness(() async {
+      started.complete();
+      await release.future;
+    });
+    final runner = TaskRunner(
+      settings: settings,
+      approvals: approvals,
+      turnTimeout: const Duration(milliseconds: 50),
+      harnessOverride: () => harness,
+    );
+
+    final running = runner.run(task('t-1'));
+    await started.future.timeout(const Duration(seconds: 5));
+    final decision = approvals.ask(approvalRequest('a-1', 't-1'));
+    expect(approvals.allow('a-1'), isTrue);
+    expect(await decision, ApprovalDecision.allow);
+
+    expect(
+      await running.timeout(const Duration(seconds: 5)),
+      TaskStatus.failed,
+    );
+    expect(harness.disposed, isTrue);
+    release.complete();
+    await Future<void>.delayed(Duration.zero);
+  });
+
+  test('a finished turn clears a pending approval for its task', () async {
+    final approvals = await approvalQueue();
+    final pending = approvals.ask(approvalRequest('a-1', 't-1'));
+    final runner = TaskRunner(
+      settings: settings,
+      approvals: approvals,
+      harnessOverride: () => _CommandHarness(() async {}),
+    );
+
+    expect(await runner.run(task('t-1')), TaskStatus.running);
+    expect(approvals.hasPendingForTask('t-1'), isFalse);
+    expect(await pending, ApprovalDecision.deny);
   });
 
   test('a turn that reports nothing fails the task', () async {

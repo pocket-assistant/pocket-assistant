@@ -23,11 +23,16 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         DevToolsChannel(this).register(flutterEngine.dartExecutor.binaryMessenger)
         PairingChannel(this).register(flutterEngine.dartExecutor.binaryMessenger)
+        ApprovalChannel(this).register(flutterEngine.dartExecutor.binaryMessenger)
         // The pairing notification starts this activity with the extra; it is
         // read here so a cold start still reaches the screen.
         if (intent?.getBooleanExtra(EXTRA_PAIR, false) == true) {
             intent?.removeExtra(EXTRA_PAIR)
             PairingChannel.requestPairing()
+        }
+        intent?.getStringExtra(EXTRA_APPROVAL)?.let { id ->
+            intent?.removeExtra(EXTRA_APPROVAL)
+            ApprovalChannel.requestApproval(id)
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pocketassistant/permissions")
             .setMethodCallHandler { call, result ->
@@ -64,11 +69,18 @@ class MainActivity : FlutterActivity() {
             intent.removeExtra(EXTRA_PAIR)
             PairingChannel.requestPairing()
         }
+        intent.getStringExtra(EXTRA_APPROVAL)?.let { id ->
+            intent.removeExtra(EXTRA_APPROVAL)
+            ApprovalChannel.requestApproval(id)
+        }
     }
 
     companion object {
         /// Set by [PairingService]'s notification.
         const val EXTRA_PAIR = "pair"
+
+        /// Set by [ApprovalChannel]'s notification.
+        const val EXTRA_APPROVAL = "approval"
     }
 
     private fun hasCalendar(): Boolean =

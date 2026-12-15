@@ -40,6 +40,8 @@ class PiContextWriter {
       File('${_agentDir.path}/extensions/pocket-post.ts');
   File get _tasksExtensionFile =>
       File('${_agentDir.path}/extensions/pocket-tasks.ts');
+  File get _gateExtensionFile =>
+      File('${_agentDir.path}/extensions/pocket-gate.ts');
   File get _reportExtensionFile =>
       File('${_agentDir.path}/extensions/pocket-report.ts');
   File get _perfExtensionFile =>
@@ -57,6 +59,7 @@ class PiContextWriter {
       _writeChangelogExtension();
       _writePostExtension();
       _writeTasksExtension();
+      _writeGateExtension();
       _writeReportExtension();
       _writeImprovementExtension();
       _writePerfExtension(devtools);
@@ -98,6 +101,13 @@ class PiContextWriter {
   void _writeTasksExtension() {
     _tasksExtensionFile.parent.createSync(recursive: true);
     _tasksExtensionFile.writeAsStringSync(tasksExtensionSource);
+  }
+
+  /// The approval gate runs on every Pi tool call. Chat, proactive and review
+  /// workers have no writer tools, so the gate is the task worker's consent step.
+  void _writeGateExtension() {
+    _gateExtensionFile.parent.createSync(recursive: true);
+    _gateExtensionFile.writeAsStringSync(gateExtensionSource);
   }
 
   void _writeReportExtension() {
@@ -222,6 +232,10 @@ const agentRules = '''
   actions.
 - A task subagent does not see the chat. Block and state what is missing
   rather than guess.
+- Chat, proactive and review runs are read-only. To perform a write,
+  deletion or any consequential action, file a task with create_task.
+- Task subagents may use bash, edit and write; consequential calls are
+  decided by the approval gate and the approval card.
 ''';
 
 /// A Pi extension that gives the agent one way to replace Home. The guest only
@@ -881,7 +895,7 @@ export default function (pi: ExtensionAPI) {
     name: "create_task",
     label: "Create task",
     description:
-      "File a task for a subagent that works read-only: it can read and report, never run a shell, edit or write. The app starts it after this turn ends.",
+      "File a self-contained task for a subagent. It can use read-only tools, and for write, delete or sensitive work it can use bash, edit and write, which are gated by the approval card. The app starts it after this turn ends.",
     promptGuidelines: [
       "Use create_task when the work is self-contained and the conversation should stay with the user.",
       "The goal must stand on its own: the subagent sees only the title and the goal, and cannot ask a question.",
@@ -893,7 +907,7 @@ export default function (pi: ExtensionAPI) {
       tools: Type.Optional(
         Type.Array(Type.String(), {
           description:
-            "A subset of: read, grep, find, ls, codemode, read_day, preview_home, read_docs, read_changelog, post_to_chat. Writes are refused."
+            "A subset of: read, grep, find, ls, codemode, render_home, read_day, preview_home, read_docs, read_changelog, post_to_chat, bash, edit, write. Read-only tools run freely; bash, edit and write are gated by the approval card."
         })
       ),
       skills: Type.Optional(Type.Array(Type.String(), { description: "Skill ids the task relies on." })),
@@ -1110,7 +1124,7 @@ export default function (pi: ExtensionAPI) {
       ),
       tools: Type.Optional(
         Type.Array(Type.String(), {
-          description: "A different read-only tool list; omit to reuse the task's own."
+          description: "A different tool list; omit to reuse the task's own."
         })
       ),
       model: Type.Optional(
@@ -1304,6 +1318,112 @@ export default function (pi: ExtensionAPI) {
         }) + "\n"
       );
       return text("Resolution queued: " + decision + " " + id + ".");
+    }
+  });
+}
+''';
+
+const gateExtensionSource = r'''
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { existsSync, readFileSync } from "node:fs";
+import { request } from "node:http";
+
+type GateConfig = { url: string; token: string };
+type GateReply = { decision?: string; reason?: string; remember?: boolean };
+
+let lastCode: string | undefined;
+
+function readConfig(): GateConfig | null {
+  const envPath = process.env.POCKET_GATE_FILE;
+  const path = envPath || "/workspace/.pocket/gate.json";
+  if (!envPath && !existsSync(path)) return null;
+  const parsed = JSON.parse(readFileSync(path, "utf8")) as GateConfig;
+  if (!parsed || typeof parsed.url !== "string" || typeof parsed.token !== "string") {
+    throw new Error("invalid gate config");
+  }
+  return parsed;
+}
+
+function check(config: GateConfig, payload: Record<string, unknown>): Promise<GateReply> {
+  return new Promise((resolve, reject) => {
+    const target = new URL(config.url.replace(/\/+$/, "") + "/check");
+    const body = JSON.stringify(payload);
+    const req = request(
+      {
+        protocol: target.protocol,
+        hostname: target.hostname,
+        port: target.port,
+        path: target.pathname + target.search,
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(body)
+        }
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+        res.on("error", reject);
+        res.on("end", () => {
+          try {
+            const reply = JSON.parse(Buffer.concat(chunks).toString("utf8")) as GateReply;
+            if (!reply || typeof reply !== "object" || Array.isArray(reply)) {
+              reject(new Error("invalid gate reply"));
+              return;
+            }
+            resolve(reply);
+          } catch (error) {
+            reject(error);
+          }
+        });
+      }
+    );
+    // A card stays open until the user answers; never let the request time out.
+    req.setTimeout(0);
+    req.on("error", reject);
+    req.end(body);
+  });
+}
+
+export default function (pi: ExtensionAPI) {
+  pi.on("tool_call", async (event: any) => {
+    const tool = event?.toolName ?? event?.tool ?? event?.name ?? "unknown";
+    const args =
+      event?.args && typeof event.args === "object"
+        ? event.args
+        : event?.input && typeof event.input === "object"
+          ? event.input
+          : {};
+    const call = event?.toolCallId ?? event?.id ?? "";
+    const parent = event?.parentToolCallId ?? event?.parent ?? null;
+    if (tool === "codemode" && typeof args.code === "string") lastCode = args.code;
+    const code = typeof args.code === "string" ? args.code : lastCode;
+
+    let config: GateConfig | null;
+    try {
+      config = readConfig();
+    } catch {
+      return { block: true, reason: "Approval gate unavailable." };
+    }
+    // No gate configured means a legacy runtime: allow as before.
+    if (!config) return undefined;
+
+    try {
+      const reply = await check(config, {
+        token: config.token,
+        call,
+        parent,
+        tool,
+        args,
+        code
+      });
+      if (reply.decision === "allow" || reply.remember === true) return undefined;
+      return {
+        block: true,
+        reason: reply.reason || "Blocked by approval gate."
+      };
+    } catch {
+      return { block: true, reason: "Approval gate unavailable." };
     }
   });
 }
