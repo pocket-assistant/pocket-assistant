@@ -78,8 +78,11 @@ Two tools, both read-only:
 - `perf_report({ window })` — per-layer spans for the last N turns: frames,
   harness build, cold start, first token, model headers, tool durations, guest
   CPU. Returns one compact JSON with p50/p95 and the slowest spans, not a trace.
-  Only Chat's run gets it in the allowlist (a Developer Tools build); the
-  proactive and task runs never do.
+  It is added to the allowlist whenever Developer Tools is on, for every build
+  that passes `devtools` (`buildPiArgs`): Chat, task cold builds, and the
+  warm workers shared by tasks, reviews and proactive runs. Those builds also
+  receive `device_*` and `perf_deep` when they allow writes (Chat, tasks and
+  warm workers); only a cold proactive or review build omits Developer Tools.
 - `perf_deep({ seconds })` (built) — a system trace through the phone's own
   perfetto (`sched`, `freq`, `binder_driver`, `gfx`, `view`), 2–30 s with a
   10 s default. It writes to `/data/misc/perfetto-traces` and falls back to

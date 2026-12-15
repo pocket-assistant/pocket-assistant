@@ -33,9 +33,10 @@ supplies, not a feedback loop for actions.
    Today video requires a platform API key on `api.openai.com`.
 
 So the integration is not a provider feature. It is **one app-side model call,
-exposed to the agent as one tool** — the same shape as `DevToolsProxy`: the guest
-gets a loopback URL and a per-launch token; the app holds the credential and does
-the privileged work.
+exposed to the agent as one tool** — the same shape as the device API
+(`PocketdServer`, exposed through `DevToolsController`): the guest gets a
+loopback URL and a per-launch token; the app holds the credential and does the
+privileged work.
 
 ```text
 user question ─┐
@@ -76,8 +77,8 @@ acceptable to make it silent or automatic.
 
 ## The seam in the app
 
-Pattern is already built twice (`DevToolsProxy`, `ProviderProxy`) and should be
-copied rather than reinvented:
+Pattern is already built twice (`PocketdServer` behind `DevToolsController`, and
+`ProviderProxy`) and should be copied rather than reinvented:
 
 | Piece | What it does |
 |---|---|

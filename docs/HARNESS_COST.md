@@ -20,12 +20,16 @@ inline. The 10–30 s split still needs on-device timing.
   `completionTokens` and `cachedTokens` when the provider returns usage; a
   streaming `/chat/completions` body is the only request mutation, adding
   `stream_options.include_usage`.
-- **Warm read-only workers.** `WorkerPool` (`lib/agent/worker_pool.dart`)
-  keeps two read-only Pi processes warm; tasks, reviews and proactive runs
-  borrow one and switch sessions with `new_session` + `get_state`
-  (`lib/agent/rpc_harness.dart`), so they no longer build the harness or cold
-  start per run. `strictTaskTools` (off by default) still cold-starts a task
-  whose planned tool list is narrower.
+- **Warm workers.** `WorkerPool` (`lib/agent/worker_pool.dart`) keeps two Pi
+  processes warm; tasks, reviews and proactive runs borrow one and switch
+  sessions with `new_session` + `get_state` (`lib/agent/rpc_harness.dart`),
+  so they no longer build the harness or cold start per run. Workers are built
+  with `allowWrites: true, allowTasks: true` and the approval gate
+  (`lib/app.dart`, `lib/agent/harness_factory.dart`). Tasks, reviews and
+  proactive runs share them; review and proactive consequential calls are
+  refused by the gate's origin policy, not by a missing tool.
+  `strictTaskTools` (off by default) still cold-starts a task whose planned
+  tool list is narrower.
 - **Changelog refresh.** `ReleaseHistoryStore` refetches a cache that does not
   contain the installed build (`checkedFor` stops retries for a tag that is not
   published), and offline keeps the stale cache
@@ -40,30 +44,34 @@ inline. The 10–30 s split still needs on-device timing.
 the pool builds it (up to two), and for a task, review or proactive run without
 a pool (or a `strictTaskTools` task). With the warm pool, tasks, reviews and
 proactive runs do not build the harness. Sizes in the table are from the
-`bc5af37` baseline.
+`bc5af37` baseline, except the extension count/size and `docs.md` size, which
+are refreshed from the current tree (`assets/agent_docs.md`).
 
 | Write | Size | Conditional | Identical? |
 |---|---|---|---|
-| 8 core extension `.ts` files | ~25 KB | **always** for the core 8; `pocket-memory.ts` when memory is on, `pocket-devtools.ts` and `pocket-perf.ts` when Developer Tools is on | yes |
+| 10 core extension `.ts` files | ~40 KB | **always** for the core 10; `pocket-memory.ts` when memory is on, `pocket-devtools.ts` and `pocket-perf.ts` when Developer Tools is on | yes |
 | `skills/pocket/` tree | ~14 KB | **always** (delete + recreate) | yes |
 | `AGENTS.md` | ≤4 KB | **always** carries `agentRules`; user memory appended only when memory is on | yes |
-| `workspace/.pocket/docs.md` | 165 KB | **always** | yes |
+| `workspace/.pocket/docs.md` | ~206 KiB (210,830 bytes) | **always** | yes |
 | `workspace/.pocket/changelog.md` | ≤120 KB | **always** | yes |
 | `settings.json` (codemode) | small | **always** | yes |
 | kernel key / git config / proxies | small | conditions | often |
 
-The 8 core extensions are `home`, `day`, `preview`, `docs`, `changelog`,
-`post`, `tasks` and `report`; memory, devtools and perf are conditional.
+The 10 core extensions are `home`, `day`, `preview`, `docs`, `changelog`,
+`post`, `tasks`, `gate`, `report` and `improvement`; memory, devtools and
+perf are conditional. The docs size is today's generated handbook; it grows as
+`site/` grows.
 
 `PiContextWriter.write` catches all failures into one `debugPrint`; a failed
 write is invisible. The bytes are identical when nothing changed, so most of
 the file work is pure churn. It is tens of milliseconds, not the 10–30 s — but
 it makes every mtime a lie ("docs.md at 22:10" is the last harness build).
 
-The blocking costs on the same path are: two platform lookups, a 162 KB
-`rootBundle.loadString`, a Keystore read (5 s timeout), and now the changelog
+The blocking costs on the same path are: two platform lookups, a ~206 KiB
+`rootBundle.loadString` (today's 210,830-byte handbook), a Keystore read (5 s
+timeout), and now the changelog
 fetch (8 s per request, worst ~24 s). The dominant unknown is Pi's cold start
-(a 118 MB binary, the 8 core extensions plus conditional memory/devtools/perf,
+(a 118 MB binary, the 10 core extensions plus conditional memory/devtools/perf,
 skills, MCP connect; baseline measurement).
 
 ## MCP: the drop and the turn-late bug
@@ -102,7 +110,7 @@ skills, MCP connect; baseline measurement).
 
 ## Task overhead
 
-With the warm pool, tasks and reviews take a warm read-only worker and start a
+With the warm pool, tasks and reviews take a warm worker and start a
 fresh session with `new_session` + `get_state`; they do not call
 `buildHarness` or cold-start Pi. A proactive run uses the same pool. The old
 two-build, two-cold-start path only remains when there is no pool, for a
@@ -157,7 +165,7 @@ and warm worker/task reuse already have tests in the suite.
 
 ## Open decisions
 
-- Task isolation: decided — warm read-only workers with a fresh `new_session`
+- Task isolation: decided — warm workers with a fresh `new_session`
   per run (audit rows carry the run's origin and the session id from
   `get_state`).
 - MCP session TTL and whether to refresh on resume vs on the next turn.

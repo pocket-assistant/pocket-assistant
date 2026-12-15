@@ -74,8 +74,9 @@ successful result, not an empty screen to fill.
   approval card above Chat. The proactive turn itself never sends, pays,
   deletes, purchases or messages; a decision for the user can stay a question on
   Home.
-- Home is the delivery surface and it does not interrupt. Notifications are not
-  built yet.
+- Home is the delivery surface and it does not interrupt. Approval
+  notifications are built (`ApprovalChannel`, `ApprovalPlatform`); proactive
+  runs themselves do not post notifications.
 
 ## Architecture
 
@@ -87,7 +88,7 @@ Chat keeps its `Conversation` and owns the user session
 after an answered `QuestionCard` is removed from the rendered board.
 
 A proactive run never sees the Chat transcript. In the app it borrows a warm
-read-only worker from the shared pool; the worker starts Pi with
+worker from the shared pool; the worker starts Pi with
 `--no-session` and starts a fresh session (`new_session`) inside the live
 process for every run. The WorkManager isolate has no pool, so
 `ProactiveRunner` cold-starts its own read-only Pi with the named
@@ -149,11 +150,14 @@ to the app, not to a harness, so a run cannot leave Chat pointing at a dead port
     times, no invented facts, read-only, at most one short `post_to_chat` line,
     and reply exactly `NOTHING` without calling `render_home` when nothing is
     worth showing).
-  - Read-only enforced by Pi's tool allowlist and the approval gate:
-    `read`, `grep`, `find`, `ls`, `codemode`, `render_home`, `read_day`,
-    `preview_home`, `read_docs`, `read_changelog`, `post_to_chat` and
-    `create_task`; no shell, edits, writes or device tools. The gate blocks
-    every consequential call from the proactive origin.
+  - On the cold `proactiveToolNames` path, read-only is enforced by Pi's
+    tool allowlist: `read`, `grep`, `find`, `ls`, `codemode`,
+    `render_home`, `read_day`, `preview_home`, `read_docs`,
+    `read_changelog`, `post_to_chat` and `create_task`; no shell, edits,
+    writes or device tools. The warm worker from the shared pool is built with
+    writer and device tools (it is shared with tasks), so for that path
+    enforcement is the approval gate's origin policy: it blocks every
+    consequential call from the proactive origin.
   - Returns `ran`, `failed` or `unavailable`. `unavailable` means no real
     harness or no worker lease; a timeout, thrown error or `AgentFailed` marks
     the turn failed, then the worker is released or the cold harness disposed.

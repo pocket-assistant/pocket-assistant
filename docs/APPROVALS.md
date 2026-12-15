@@ -122,7 +122,9 @@ their false positives.
 
 **Mechanism (built):** a `pocket-gate.ts` extension, an app-side loopback
 server (`ApprovalGate`), and a per-session
-`workspace/.pocket/gate-<token>.json` written next to the other extensions.
+`workspace/.pocket/gate-<token>.json` config. The extensions themselves live in
+the guest's `/root/.pi/agent/extensions/`; only the gate config sits in
+`workspace/.pocket/`.
 
 1. `buildHarness` opens a gate session, writes the per-session
    `workspace/.pocket/gate-<token>.json` (URL and capability token) and the
@@ -172,8 +174,10 @@ toolset, but the gate enforces origin:
   non-loopback host, `chmod 777`, or a pipe to `sh`/`bash`) → ask.
 - `bash` redirections (`>`, `>>`, `2>`, `&>`) or `tee` to a path
   outside `/workspace` → ask (`bash-redirect-outside-workspace`).
-- MCP servers not on the user's connector list → ask. Tool names are parsed as
+- MCP servers not listed in the guest's `mcp.json` → ask on a task and block
+  on non-task origins. Tool names are parsed as
   `mcp__<server>__<tool>`; the legacy `server__tool` form is still accepted.
+  Listed servers are allowed for every origin (the connector exception below).
 - Device writes (`input`, `install`, `push`) → ask unless the Developer Tools
   write switch is already on.
 - Scripts containing `models.` → the outer call asks (the only way to cover
@@ -189,10 +193,12 @@ a safety rail and rely on the reviewer and the card for anything non-obvious.
 **Reviewer (built):** no tools at all. The app calls the main model with the
 codemode script, the nested call, the task goal and the triggering user text
 (redacted), plus the rule that fired, and asks for `safe`, `unsafe` or
-`unsure`. The reviewer is a plain provider call from Dart, not a Pi turn, so it
-cannot act on the phone. **`safe` auto-allows the ask-level call; `unsafe`
-blocks with the reason; `unsure` or any failure parks the call for the card
-(fail closed to the human).** The verdict is cached per task and script hash.
+`unsure`. `goalFor` supplies only the task goal, and the gate currently
+passes it as both `taskGoal` and `userText`. The reviewer is a plain provider
+call from Dart, not a Pi turn, so it cannot act on the phone. **`safe`
+auto-allows the ask-level call; `unsafe` blocks with the reason; `unsure` or
+any failure parks the call for the card (fail closed to the human).** The
+verdict is cached by origin plus canonical tool/args/code JSON, not a hash.
 The call is app-side so the key never enters the guest.
 
 **The wait:** unlimited by design. The parking request lives in
@@ -308,9 +314,10 @@ Settings → Permissions, and the reviewer's real latency for a flagged call.
    the model to file a task, `create_task` in the proactive allowlist; safe
    improvement tools.
 3. **Reviewer — built.** App-side main-model provider call with the script,
-   call, goal and prompt; no tools; `safe` allows the ask-level call,
-   `unsafe` blocks, `unsure` or failure parks the card; per-task script-hash
-   cache. Rules still answer the obvious cases.
+   call, goal and prompt (the goal is also passed as the user text); no tools;
+   `safe` allows the ask-level call, `unsafe` blocks, `unsure` or failure
+   parks the card; cache keyed by origin plus canonical call JSON. Rules still
+   answer the obvious cases.
 4. **Card + wait — built.** `ApprovalController` FIFO queue,
    `TaskStatus.waiting`, task/RPC timeout suspension, Chat card with `Allow` /
    `Always allow` / `Deny`, cleanup on stop/end/restart.

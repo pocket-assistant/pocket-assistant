@@ -28,6 +28,13 @@ The agent runs **on the phone**, in a Linux userland, with **no virtual machine*
 `RuntimeLayout` owns where each artefact lives and what counts as ready, and
 `isReady` is the only place allowed to decide whether the app may claim an agent.
 
+Packaging is built both ways: a local build can bundle the payload in the APK,
+while release builds ship `assets/runtime.json` and download the tarball
+(`tool/runtime_archive.sh`, `RuntimeInstaller`). Background execution is built on
+Android through `ProactiveWorker` and `ImprovementWorker` (WorkManager with the
+cached Flutter engine), with due checks in `lib/background/` and `AgentService`
+for the foreground-sharing case; iOS has no equivalent and is not built.
+
 ## The agent boundary
 
 `AgentHarness` is the only seam between the app and Pi: status label, text deltas,
@@ -179,13 +186,8 @@ more.
 
 ## Not decided
 
-1. **Packaging the runtime in the APK.** Bundled assets versus first-run extraction;
-   affects install size and first-launch time.
-2. **The Pipedream token service.** Which host, and what authenticates the app to it.
-3. **Background execution.** Android wants a foreground service with a visible
-   notification; iOS has no equivalent. An always-on promise cannot be the same promise
-   on both platforms.
-4. **Video analysis.** Scoped in `docs/VIDEO.md`: an app-side analyst behind a
+1. **The Pipedream token service.** Which host, and what authenticates the app to it.
+2. **Video analysis.** Scoped in `docs/VIDEO.md`: an app-side analyst behind a
    loopback tool, not a Pi provider path. It needs a platform API key, because the
    ChatGPT plan flow rejects video input.
 
@@ -193,6 +195,6 @@ more.
 
 State management beyond `ChangeNotifier`, routing beyond a three-tab stack, DI,
 localisation and dark mode. Native Kotlin is kept to a few narrow method channels
-(runtime, update, developer tools/pairing, background work, permissions); there is
-no general plugin or bridge layer. Each is a decision, and the runtime above
-constrains all of them.
+(runtime, update, developer tools/pairing, approvals, background work, and
+permissions for notifications and calendar); there is no general plugin or bridge
+layer. Each is a decision, and the runtime above constrains all of them.

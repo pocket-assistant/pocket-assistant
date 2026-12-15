@@ -42,12 +42,12 @@ pixel size.
 | Component | Props | Rendering |
 |---|---|---|
 | `Column` / `Row` | children, gap 8/12/16/24, justify, align, weight | flex with the design gap |
-| `List` | children, direction, gap, align | vertical or horizontal flex |
+| `List` | children, direction, gap, align, weight | vertical or horizontal flex |
 | `Card` | child, tone surface/sand | 16 radius, hairline, 16 padding, no elevation |
 | `QuestionCard` | question, choices, primary, dismiss, label, pill | the white asking card, kicker, pill and action row |
 | `Text` | text, variant display/title/heading/body/label/caption, tone ink/muted/faint | Inter scale; label is uppercase 9.5 |
 | `Pill` | text, tone accent/neutral/green | 9.5 uppercase, accentSoft or liveSoft |
-| `WeatherIcon` | condition clear/partly/cloudy/rain/snow/storm/fog, size medium/large | 64px condition icon in the weather card |
+| `WeatherIcon` | condition clear/partly/cloudy/rain/snow/storm/fog, size medium/large, weight | condition icon, 28px (medium) or 64px (large) |
 | `Choice` | title, subtitle, value, selected, action | radio row, accent selected |
 | `Button` | child, variant primary/borderless, action | accent filled or text-only |
 | `Divider`, `Icon`, `Image` | basic schemas; Image is https only | Pd hairline, fixed icon set, rounded image |
@@ -86,8 +86,8 @@ carries the one-question contract. All three are **system skills**: always
 written to the guest, never switchable in the Skills screen. The design contract
 is not a preference.
 
-The proactive loop uses the same tool. In the app it borrows a warm read-only
-worker that starts a fresh session per run (`new_session`); the WorkManager
+The proactive loop uses the same tool. In the app it borrows a warm worker
+from the shared pool that starts a fresh session per run (`new_session`); the WorkManager
 isolate has no pool and cold-starts its own read-only Pi with the named
 `pocket-proactive` session. Either path writes the same file, and Home picks it
 up on the 2-second poll or when the controller reloads after the run.
