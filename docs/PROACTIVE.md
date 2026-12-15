@@ -67,9 +67,13 @@ successful result, not an empty screen to fill.
   alive; background work needs Android scheduling, not an always-on server.
 - The credential proxies protect provider and GitHub tokens. Proactive runs use
   no connectors and never hold a GitHub token.
-- There is no approval gate yet. **Proactive runs are read-only.** Any send, pay,
-  delete, purchase or message is a question on Home; the user answers, and Chat
-  carries the action with them present.
+- **Proactive runs are read-only, and the approval gate enforces it.** The gate
+  blocks consequential calls from the proactive origin with a reason to file a
+  task. `create_task` is the only task tool in its allowlist, so the run can
+  dispatch consequential work; only that task subagent can park a call on the
+  approval card above Chat. The proactive turn itself never sends, pays,
+  deletes, purchases or messages; a decision for the user can stay a question on
+  Home.
 - Home is the delivery surface and it does not interrupt. Notifications are not
   built yet.
 
@@ -145,10 +149,11 @@ to the app, not to a harness, so a run cannot leave Chat pointing at a dead port
     times, no invented facts, read-only, at most one short `post_to_chat` line,
     and reply exactly `NOTHING` without calling `render_home` when nothing is
     worth showing).
-  - Read-only enforced by Pi's tool allowlist: `read`, `grep`, `find`, `ls`,
-    `codemode`, `render_home`, `read_day`, `preview_home`, `read_docs`,
-    `read_changelog` and `post_to_chat`; no shell, edits, writes or device
-    tools.
+  - Read-only enforced by Pi's tool allowlist and the approval gate:
+    `read`, `grep`, `find`, `ls`, `codemode`, `render_home`, `read_day`,
+    `preview_home`, `read_docs`, `read_changelog`, `post_to_chat` and
+    `create_task`; no shell, edits, writes or device tools. The gate blocks
+    every consequential call from the proactive origin.
   - Returns `ran`, `failed` or `unavailable`. `unavailable` means no real
     harness or no worker lease; a timeout, thrown error or `AgentFailed` marks
     the turn failed, then the worker is released or the cold harness disposed.
@@ -191,9 +196,11 @@ I help today?"
 
 ## Safety rules
 
-- **Read-only background.** No send, pay, delete, book, or irreversible action
-  without the user in Chat. The tool allowlist enforces read-only; the approval
-  gate is still the long-term fix.
+- **Read-only background, gated.** No send, pay, delete, book, or irreversible
+  action from the proactive turn. The tool allowlist and the approval gate
+  enforce read-only; consequential work is dispatched with `create_task`, and
+  only a task subagent may park a call on the approval card (`Allow`,
+  `Always allow` or `Deny`).
 - **One question card per board.** The prompt enforces it. There is no daily
   cap, cooldown or duplicate-signal machinery.
 - **No invented facts.** Every time, name, place and forecast must come from
@@ -256,7 +263,8 @@ The resolved weather place is the city name plus region and country code.
   `post_to_chat` line; the no-key/model skip; 5-second calendar timeout.
 - The Proactivity screen: on/off, interval, per-weekday off hours, city, units,
   calendar permission, last run, Run now, Clear Home and Reset.
-- Read-only runs enforced by the Pi tool allowlist.
+- Read-only runs enforced by the Pi tool allowlist and the approval gate; a run
+  may only `create_task` among consequential tools.
 
 ## What it does not do yet
 
@@ -274,8 +282,6 @@ The resolved weather place is the city name plus region and country code.
   `DayContext` or the proactive prompt.
 - **Exact timing.** WorkManager may delay a run, and there are no exact alarms
   for calendar events or notification triggers.
-- **An approval gate.** There is no gate for consequential actions, which is why
-  the loop is read-only by contract.
 
 ## Open questions
 
@@ -283,8 +289,6 @@ The resolved weather place is the city name plus region and country code.
   a periodic model judgement?
 - Can connectors or mail be exposed to a proactive run without racing Chat over
   `mcp.json` and the git/gh proxy?
-- What approval mechanism lets a run prepare a send, payment or booking while
-  only the user in Chat executes it?
 - Should notifications and exact alarms exist, and what is urgent enough to
   interrupt?
 - What should a user-defined proactive prompt expose, and how is it bounded?
@@ -307,7 +311,8 @@ The resolved weather place is the city name plus region and country code.
    cancels a live run before a user turn.
 7. **No signals yet:** the loop wakes on the interval and the model decides
    whether anything is worth Home; the output may be nothing.
-8. **Read-only:** no send, pay, delete, book or irreversible action; the tool
-   allowlist enforces it.
+8. **Read-only:** no send, pay, delete, book or irreversible action from the
+   proactive turn; the tool allowlist and the approval gate enforce it, and
+   consequential work goes to a task via `create_task`.
 
 Cloud/VM parity is not a goal; this is an on-device assistant.

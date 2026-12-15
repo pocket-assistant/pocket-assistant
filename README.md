@@ -24,9 +24,13 @@ Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi �
   Codemode runs in `only` mode, so every tool is a `tools.*` call inside a script.
 - **Chat** is one persistent session: a status line while the agent works, then the
   final answer. Tool calls never render there.
+- **Chat is read-only; writes go to tasks behind an approval card.** Consequential
+  calls are blocked with a reason to file a task. A task subagent that needs one
+  parks it on the app-owned card above the Chat composer: **Allow**, **Always allow**
+  (a scoped rule revocable in Settings → Permissions), or **Deny**.
 - **Tasks** is shared: the agent files work, the user completes it.
 - **Drawer** is the user's authority: Memory, Skills, Proactivity, Connectors, and
-  Settings (including providers).
+  Settings (including Providers and Permissions).
 
 ## Repository layout
 
@@ -35,8 +39,9 @@ Flutter app ── RpcHarness ──stdin/stdout JSONL──> PRoot ──> Pi �
 | `lib/agent/` | The harness seam (`AgentHarness`), the RPC client (each background run starts with `new_session`), the warm read-only Pi worker pool (`pi_worker.dart`, `worker_pool.dart`), the conversation model, persisted transcript/chat store, the background service bridge |
 | `lib/a2ui/` | The Pocket Home catalog, the Home surface host, and the board file reader |
 | `lib/proactive/` | Day context (calendar, weather), the proactive store/runner/controller |
+| `lib/approvals/` | Approval gate: loopback server, local policy rules, reviewer, permission store and approval queue |
 | `lib/runtime/` | PRoot runtime: layout and readiness, installer, DNS, argv/env, `ProviderProxy` and the per-request `CredentialProxy` behind it |
-| `lib/screens/` | Home, Chat, Tasks; the drawer's Memory, Skills, Proactivity, Connectors and Settings; Providers, connector settings and the app catalogue |
+| `lib/screens/` | Home, Chat, Tasks; the drawer's Memory, Skills, Proactivity, Connectors and Settings (including Permissions); Providers, connector settings and the app catalogue |
 | `lib/settings/` | Provider selection, the Keystore-held key, the live model catalogue |
 | `android/` | Kotlin: runtime channel, background service, asset plumbing |
 | `tool/` | Runtime and release scripts: fetch/bundle/verify for the runtime and the optional adb payload, `runtime_archive.sh` and its owner walk, release asset and handbook scripts |
@@ -129,7 +134,8 @@ rather than believed:
   `mcp__github__*`, not a Nango tool. Measured by asking the agent what it can see,
   after connecting GitHub through the catalogue.
 
-Not yet: the approval gate, an egress policy for the guest, and iOS.
+Not yet: slice 7 gate hardening (extension pinning, rule/reviewer tuning), an
+egress policy for the guest, and iOS.
 
 ## License
 

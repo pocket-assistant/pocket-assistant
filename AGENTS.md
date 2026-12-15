@@ -15,6 +15,7 @@ Pocket Assistant is a Flutter app (Android only) that runs an on-device agent â€
 | Runtime, generated agent context | `lib/runtime/runtime_layout.dart` | `lib/runtime/AGENTS.md` |
 | Tasks, subagents, reviews | `lib/tasks/task_controller.dart` | `lib/tasks/AGENTS.md` |
 | Proactivity | `lib/proactive/proactive_controller.dart` | `lib/proactive/AGENTS.md` |
+| Approval gate, reviewer, permissions | `lib/approvals/` | `lib/approvals/AGENTS.md` |
 | Improvement profile, inbox, scheduled runs | `lib/improvement/` | `site/improvement.md` (no local `AGENTS.md`) |
 | Home surface, catalog | `lib/a2ui/pocket_catalog.dart` | `lib/a2ui/AGENTS.md` |
 | Updater, releases, notes | `lib/update/updater.dart` | `lib/update/AGENTS.md` |
@@ -74,6 +75,8 @@ Needs `python3`, `patchelf`, `readelf` (binutils) and `dpkg-deb` or `bsdtar`. `t
 - Exception: the GitHub bug-report token (`lib/report/github_report.dart`) reads, writes and deletes secure storage with no timeout yet.
 - `runtime/pins.json` claims checksums are verified at install time; today they are verified at fetch time only. Do not rely on the app re-checking.
 - No codegen, no migrations, no backend. Never commit runtime binaries.
+- Chat is read-only: consequential calls are blocked with a reason to file a task through `create_task`; proactive runs may only `create_task`; review and improvement are read-only. Only `task:<id>` origins may park a consequential call for approval; the approval gate is fail-closed (guest blocks if the gate is unreachable, app blocks on error), `resolve_improvement` is in Chat's tool set, and both improvement tools (`resolve_improvement`, `propose_improvement`) are safe.
+- The bash gate is a best-effort pattern match, not a shell parser: risky patterns and bash redirections/`tee` outside `/workspace` ask (`bash-redirect-outside-workspace`), but scripts, variables and encodings can slip past. MCP tools parse `mcp__<server>__<tool>` with legacy `server__tool` fallback.
 - Improvement is a fifth profile (`pocket-improvement`), not a screen or settings row: only low-risk memory additions/updates auto-apply with provenance and undo; memory removals and all skill changes stage for Chat-only approval via `resolve_improvement`; system/bundled skills are never editable.
 
 ## How to work here

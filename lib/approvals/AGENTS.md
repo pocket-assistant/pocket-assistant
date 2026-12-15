@@ -1,32 +1,46 @@
 # lib/approvals — approval gate, reviewer, permissions
 
-- `ApprovalGate` is an app-owned loopback HTTP server. Each harness build writes
-  `workspace/.pocket/gate-<token>.json` and passes it to the guest as
-  `POCKET_GATE_FILE`; every `/check` must present the matching token. The token
-  is a per-build capability, not a credential; never log it or put it anywhere
-  but the guest config.
+- `ApprovalGate` is an app-owned loopback HTTP server. Each harness session
+  writes `workspace/.pocket/gate-<token>.json` and passes it to the guest as
+  `POCKET_GATE_FILE`; every `/check` must present that session's token. The
+  token is a per-session capability, not a credential; never log it or put it
+  anywhere but the guest config. The gate is fail-closed: malformed input,
+  unknown tokens, exceptions and unreachable-gate requests block.
 - `pocket-gate.ts` is the guest `tool_call` hook; it must await the app's
   `{decision, reason, remember}` before the tool runs, including nested
-  codemode calls. There is no gate timeout in the guest or the app.
-- Origin is enforced app-side: Chat, proactive and review are read-only origins;
-  their consequential calls are blocked with a reason to file a task and never
-  create a card. Only `task:<id>` origins may park for approval.
+  codemode calls. There is no gate timeout in the guest or the app. The guest
+  blocks with `Approval gate unavailable.` on a bad/missing referenced config or
+  request failure; only a legacy runtime with no gate file configured is allowed
+  through as before.
+- Origin is enforced app-side: Chat, proactive, review and improvement are
+  read-only origins; their consequential calls are blocked with a reason to file
+  a task and never create a card. Proactive may only `create_task` among
+  mutations. Only `task:<id>` origins may park for approval, and remembered
+  rules only apply there.
 - Rules run first and are local: write/edit outside `/workspace`, risky bash
-  patterns, `models.` script scan, device writes unless the Developer Tools
-  write switch is on, and unlisted MCP servers ask; safe calls inside
-  `/workspace` allow. Keep the rules conservative and explicit; the reviewer
-  must not be what catches obvious cases.
+  patterns, bash redirections/`tee` outside `/workspace`
+  (`bash-redirect-outside-workspace`), `models.` script scan, device writes
+  unless the Developer Tools write switch is on, and unlisted MCP servers ask;
+  safe calls inside `/workspace` allow. The bash gate is a best-effort pattern
+  match, not a shell parser: scripts, variables and encodings can slip past.
+  MCP tool names parse `mcp__<server>__<tool>` with legacy `server__tool`
+  fallback. `resolve_improvement` and `propose_improvement` are safe. Keep the
+  rules conservative and explicit; the reviewer must not be what catches obvious
+  cases.
 - The reviewer is a plain app-side main-model provider call with no tools, given
   the script, call, task goal, triggering user text (redacted) and rule.
-  `safe` allows, `unsafe` blocks with a reason, and `unsure` or any failure
-  falls through to the human card — fail closed to the human, never fail open.
+  `safe` auto-allows the ask-level call, `unsafe` blocks with a reason, and
+  `unsure` or any failure falls through to the human card — fail closed to the
+  human, never fail open.
   Cache verdicts per task and script hash.
 - `ApprovalController` is app-owned: FIFO queue, the card above the Chat
-  composer (`Allow` / scoped `Always allow`, no Deny), and the high-importance
+  composer (`Allow`, scoped `Always allow` and `Deny`), and the high-importance
   notification (`pocketassistant/approvals`, `EXTRA_APPROVAL` opens Chat).
-  `Always allow` only writes a scoped tool + exact command/path (tool-wide when there is no target) rule to app
-  support `permissions.json`, listed and revoked in Settings → Permissions;
-  never a blanket rule.
+  `Allow` answers one call; `Deny` refuses that single call (the gate blocks
+  with "The user denied this call.") and the task continues. `Always allow` only
+  writes a scoped tool + exact command/path (tool-wide when there is no target)
+  rule to app support `permissions.json`, listed and revoked in
+  Settings → Permissions; never a blanket rule.
 - A task waiting on approval is `TaskStatus.waiting`. The task turn's 10-minute
   timeout and `RpcHarness`'s 15-minute timeout suspend while pending, so there
   is no software timeout. Stopping/cancelling clears pending approvals and
